@@ -9,6 +9,7 @@
 
 use crate::cfg::FunctionCfg;
 use crate::ir::{EdgeKind, FunctionIr, IrStmt, ProgramIr, RuleId, SourceSpan, TaintMask};
+use crate::registry::RuleRegistry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +57,10 @@ impl WorkspaceSummaries {
     }
 
     pub fn compute(program: &ProgramIr) -> Self {
+        Self::compute_with(program, RuleRegistry::builtin())
+    }
+
+    pub fn compute_with(program: &ProgramIr, registry: &RuleRegistry) -> Self {
         let mut map: HashMap<String, FunctionSummary> = HashMap::new();
         seed_builtin_summaries(&mut map);
 
@@ -64,7 +69,7 @@ impl WorkspaceSummaries {
             if f.is_test {
                 continue;
             }
-            let sum = summarize_single_function(f);
+            let sum = summarize_single_function(f, registry);
             map.insert(f.name.clone(), sum);
         }
 
@@ -155,30 +160,15 @@ impl WorkspaceSummaries {
     }
 }
 
-fn summarize_single_function(f: &FunctionIr) -> FunctionSummary {
+fn summarize_single_function(f: &FunctionIr, registry: &RuleRegistry) -> FunctionSummary {
     let lower = f.name.to_ascii_lowercase();
     let mut sum = FunctionSummary::default();
 
-    if lower.contains("resolve_session")
-        || lower.contains("authenticate")
-        || lower.contains("require_auth")
-        || lower.contains("require_session")
-        || lower.contains("verify_jwt")
-        || lower.contains("verify_token")
-        || lower.contains("verify_api_key")
-        || lower.contains("auth_bearer")
-        || lower.contains("auth_fleet")
-        || lower.contains("verify_stripe_signature")
-        || lower.contains("evaluate_signed_request")
-    {
+    if registry.is_auth_function(&lower) {
         sum.establishes_auth = true;
     }
 
-    if lower.contains("verify_csrf")
-        || lower.contains("require_csrf")
-        || lower.contains("check_csrf")
-        || lower.contains("verify_origin")
-    {
+    if registry.is_csrf_function(&lower) {
         sum.establishes_csrf = true;
     }
 

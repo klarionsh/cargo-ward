@@ -380,7 +380,167 @@ fn proves_tls_jwt_xss_hash_prng_zip_cookie_regex_log_and_header_rules() {
     assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("vuln_header_injection")));
     assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("safe_header_injection")));
 
-    assert_eq!(RuleId::ALL.len(), 55);
+    assert_eq!(RuleId::ALL.len(), 70);
+}
+
+#[test]
+fn proves_smart_registry_custom_rulepacks_ward_toml_suppressions_and_phase2_rules() {
+    use cargo_ward::analyze_path_with;
+    use cargo_ward::config::WardConfig;
+    use cargo_ward::registry::{shannon_entropy, RuleRegistry};
+
+    // 1. Verify built-in JSON registry loads cleanly with 900+ matchers
+    let builtin = RuleRegistry::builtin();
+    let st = builtin.stats();
+    assert_eq!(st.cwe_rules, 70);
+    assert!(
+        st.total_concrete_rules() >= 900,
+        "expected >= 900 concrete matchers, got {}",
+        st.total_concrete_rules()
+    );
+    assert!(shannon_entropy("aaaaaaaaaaaaaaaaaaaaaaaa") < 1.0);
+    assert!(shannon_entropy("k9X#mP2vQ7zL4nR8wB5cF1jH") > 3.5);
+
+    // 2. Test Phase 2 rules (WARD-056..070) + inline `// ward:allow` suppression
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+evil_dep = { git = "https://github.com/example/evil" }
+wild_dep = "*"
+pinned_dep = { git = "https://github.com/example/good", rev = "0123456789abcdef0123456789abcdef01234567" }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        r#"
+        struct MyPtr(*mut u8);
+        unsafe impl Send for MyPtr {}
+
+        async fn vuln_phase2(
+            Query(q): Query<Params>,
+            headers: HeaderMap,
+            ws: WebSocketUpgrade,
+            mut csv_wtr: csv::Writer<Vec<u8>>,
+            mu: std::sync::Mutex<u32>,
+        ) {
+            let _ = cel_interpreter::Program::compile(&q.expr);
+            let _ = csv_wtr.write_record(&q.row);
+            let _ = libxml::parser::Parser::parse_string(&q.xml);
+            let _ = Command::new("git").arg("clone").arg(&q.repo);
+            let host = headers.get("host").unwrap_or(&default);
+            let _ = format!("https://{host}/reset?t=1");
+            let _ = reqwest::Client::new();
+            if path.exists() {
+                let _ = fs::write(&path, "hi");
+            }
+            let _ = 100 / q.divisor;
+            let _ = mu.lock().unwrap();
+            let _ = q.password.len();
+            let _ = ws;
+        }
+
+        async fn safe_suppressed_and_custom_sanitizer(Query(q): Query<Params>) {
+            let safe_q = company_clean_sql(&q.expr);
+            let _ = sqlx::raw_sql(&safe_q);
+
+            // ward:allow WARD-NOTIMEOUT-063 -- intentional local test client
+            let _ = reqwest::Client::new();
+        }
+
+        async fn custom_sink_caller(Query(q): Query<Params>) {
+            company_internal_exec(&q.expr);
+        }
+        "#,
+    )
+    .unwrap();
+
+    // 3. Test `ward.toml` custom sanitizer + external JSON rulepack custom sink
+    let pack_path = dir.path().join("company-rules.json");
+    std::fs::write(
+        &pack_path,
+        r#"{
+            "call_sinks": [
+                {
+                    "path": "company_internal_exec",
+                    "rule": "COMMAND_INJECTION",
+                    "arg_idx": 0,
+                    "literal_proves_safe": false,
+                    "safe_reason": ""
+                }
+            ]
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ward.toml"),
+        format!(
+            r#"
+extra_rulepacks = ["{}"]
+[[custom_sanitizers]]
+pattern = "company_clean_sql("
+clears = ["SQLI"]
+reason = "company strict SQL sanitizer"
+"#,
+            pack_path.display().to_string().replace('\\', "\\\\")
+        ),
+    )
+    .unwrap();
+
+    let cfg = WardConfig::load_from_root(dir.path()).unwrap();
+    let reg = RuleRegistry::with_extensions(&cfg, &[]).unwrap();
+    let (_, rep) = analyze_path_with(dir.path(), false, &cfg, &reg);
+
+    let has = |r: RuleId| rep.findings.iter().any(|f| f.rule == r);
+    assert!(has(RuleId::UnpinnedCargoDependency), "missing WARD-CARGOTOML-070");
+    assert!(has(RuleId::UnsafeSendSyncImpl), "missing WARD-UNSAFESEND-066");
+    assert!(has(RuleId::ExpressionInjection), "missing WARD-EXPR-056");
+    assert!(has(RuleId::CsvFormulaInjection), "missing WARD-CSV-057");
+    assert!(has(RuleId::XmlXxe), "missing WARD-XXE-058");
+    assert!(has(RuleId::CommandArgumentInjection), "missing WARD-ARG-060");
+    assert!(has(RuleId::HostHeaderInjection), "missing WARD-HOST-061");
+    assert!(has(RuleId::WebSocketOriginMissing), "missing WARD-WSORIG-062");
+    assert!(has(RuleId::HttpClientNoTimeout), "missing WARD-NOTIMEOUT-063");
+    assert!(has(RuleId::FilesystemToctou), "missing WARD-TOCTOU-064");
+    assert!(has(RuleId::UntrustedDivideByZero), "missing WARD-DIVZERO-067");
+    assert!(has(RuleId::HandlerLockPoisoning), "missing WARD-LOCKPOISON-068");
+    assert!(has(RuleId::SecretInQueryParam), "missing WARD-QUERYSECRET-069");
+
+    // Verify custom rulepack sink fired!
+    assert!(
+        rep.findings
+            .iter()
+            .any(|f| f.rule == RuleId::CommandInjection && f.function.contains("custom_sink_caller")),
+        "custom JSON rulepack sink must fire on custom_sink_caller: {:?}",
+        rep.findings
+    );
+    // Verify `ward.toml` custom sanitizer neutralized SQLI!
+    assert!(
+        !rep.findings
+            .iter()
+            .any(|f| f.rule == RuleId::SqlInjection && f.function.contains("safe_suppressed")),
+        "ward.toml custom_sanitizers must neutralize SQLI"
+    );
+    // Verify `// ward:allow WARD-NOTIMEOUT-063` suppressed the annotated Client::new()!
+    assert!(
+        rep.suppressed_count >= 1,
+        "expected inline suppression count >= 1"
+    );
+    assert!(
+        !rep.findings
+            .iter()
+            .any(|f| f.rule == RuleId::HttpClientNoTimeout && f.function.contains("safe_suppressed")),
+        "inline ward:allow must suppress WARD-NOTIMEOUT-063"
+    );
 }
 
 #[test]

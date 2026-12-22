@@ -1,9 +1,11 @@
 //! Formal security verification runner producing proved unsafe witnesses and proved safe certificates.
 
 use crate::cfg::FunctionCfg;
+use crate::config::WardConfig;
 use crate::interproc::WorkspaceSummaries;
 use crate::ir::{IrStmt, ProgramIr, RuleId, Severity, SourceSpan};
 use crate::lattice::{solve_function_lattice, TraceStep};
+use crate::registry::RuleRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -52,6 +54,8 @@ pub struct VerificationReport {
     pub sinks_checked: usize,
     pub elapsed_ms: u128,
     pub findings: Vec<Finding>,
+    #[serde(default)]
+    pub suppressed_count: usize,
     pub proofs: Vec<SafetyProof>,
     pub route_audits: Vec<RouteAudit>,
     pub parse_errors: Vec<String>,
@@ -74,7 +78,23 @@ impl VerificationReport {
 }
 
 pub fn verify_program(program: &ProgramIr, elapsed_ms: u128, include_tests: bool) -> VerificationReport {
-    let summaries = WorkspaceSummaries::compute(program);
+    verify_program_with(
+        program,
+        elapsed_ms,
+        include_tests,
+        &WardConfig::default(),
+        RuleRegistry::builtin(),
+    )
+}
+
+pub fn verify_program_with(
+    program: &ProgramIr,
+    elapsed_ms: u128,
+    include_tests: bool,
+    config: &WardConfig,
+    registry: &RuleRegistry,
+) -> VerificationReport {
+    let summaries = WorkspaceSummaries::compute_with(program, registry);
     let mut findings = Vec::new();
     let mut proofs = Vec::new();
     let mut sinks_checked = 0usize;
@@ -601,6 +621,33 @@ pub fn verify_program(program: &ProgramIr, elapsed_ms: u128, include_tests: bool
         seen_key.insert(key, true).is_none()
     });
 
+    // Apply `ward.toml` global ignore_rules and inline `// ward:allow WARD-XXX-NNN` suppressions
+    let config_ignored: HashSet<String> = config
+        .ignore_rules
+        .iter()
+        .map(|r| r.to_ascii_uppercase())
+        .collect();
+    let before_suppression = findings.len();
+    findings.retain(|f| {
+        let code_up = f.code.to_ascii_uppercase();
+        let cwe_up = f.cwe.to_ascii_uppercase();
+        if config_ignored.contains(&code_up) || config_ignored.contains(&cwe_up) {
+            return false;
+        }
+        if let Some(file_sup) = program.inline_suppressions.get(&f.span.file) {
+            if let Some(line_sup) = file_sup.get(&f.span.line) {
+                if line_sup.contains("ALL")
+                    || line_sup.contains(&code_up)
+                    || line_sup.contains(&cwe_up)
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    let suppressed_count = before_suppression.saturating_sub(findings.len());
+
     // Sort findings by severity desc, then file/line
     findings.sort_by(|a, b| {
         b.severity
@@ -618,13 +665,14 @@ pub fn verify_program(program: &ProgramIr, elapsed_ms: u128, include_tests: bool
         sinks_checked,
         elapsed_ms,
         findings,
+        suppressed_count,
         proofs,
         route_audits,
         parse_errors: program.parse_errors.clone(),
     }
 }
 
-fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
+pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
     match rule {
         RuleId::SqlInjection => {
             format!("{var} = \"' OR 1=1 --\" reaches dynamic SQL sink `{sink}` without parameterized `.bind()`")
@@ -789,10 +837,55 @@ fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         RuleId::BuildScriptSupplyChain => {
             "Build script executes remote download or outbound network call at `cargo build` time".into()
         }
+        RuleId::ExpressionInjection => {
+            format!("Attacker expression `{var}` reaches dynamic evaluator `{sink}`")
+        }
+        RuleId::CsvFormulaInjection => {
+            format!("{var} = \"=HYPERLINK(\\\"https://evil\\\")\" executes spreadsheet formula via `{sink}`")
+        }
+        RuleId::XmlXxe => {
+            format!("External entity `<!ENTITY xxe SYSTEM \"file:///etc/passwd\">` parsed in `{sink}`")
+        }
+        RuleId::UnrestrictedFileUpload => {
+            format!("Client multipart filename `{var}` controls upload destination path or extension")
+        }
+        RuleId::CommandArgumentInjection => {
+            format!("{var} = \"--upload-pack=sh -c id\" injects arbitrary CLI option into `{sink}`")
+        }
+        RuleId::HostHeaderInjection => {
+            "Forged `Host: evil.example` header poisons generated password-reset or OAuth callback link".into()
+        }
+        RuleId::WebSocketOriginMissing => {
+            "Cross-site attacker page opens authenticated WebSocket session via browser cookies (CSWSH)".into()
+        }
+        RuleId::HttpClientNoTimeout => {
+            "Slowloris upstream holds socket open forever, exhausting worker pool without client timeout".into()
+        }
+        RuleId::FilesystemToctou => {
+            "Local attacker swaps target file with symlink between `exists()` check and `write`/`open`".into()
+        }
+        RuleId::UnsafeNullPtrDeref => {
+            format!("Null pointer `{var}` dereferenced in `unsafe` without dominating `.is_null()` check")
+        }
+        RuleId::UnsafeSendSyncImpl => {
+            "Manual `unsafe impl Send`/`Sync` can introduce data races if inner pointers lack synchronization".into()
+        }
+        RuleId::UntrustedDivideByZero => {
+            format!("{var} = 0 triggers runtime integer divide-by-zero panic in handler")
+        }
+        RuleId::HandlerLockPoisoning => {
+            "Single panic while holding `std::sync::Mutex` poisons lock and panics every future request".into()
+        }
+        RuleId::SecretInQueryParam => {
+            format!("Sensitive query parameter `{var}` is recorded in reverse-proxy, CDN and browser history logs")
+        }
+        RuleId::UnpinnedCargoDependency => {
+            "Unpinned git branch or `*` dependency silently pulls tampered upstream commits on build".into()
+        }
     }
 }
 
-fn remediation_for(rule: RuleId) -> &'static str {
+pub fn remediation_for(rule: RuleId) -> &'static str {
     match rule {
         RuleId::SqlInjection => {
             "Use compile-time checked or parameterized queries (`sqlx::query(\"SELECT ... WHERE id = $1\").bind(val)`), never `format!()` into SQL."
@@ -958,6 +1051,51 @@ fn remediation_for(rule: RuleId) -> &'static str {
         }
         RuleId::BuildScriptSupplyChain => {
             "Avoid network downloads or shell scripts in `build.rs`; vendor audited sources or verify cryptographic SHA-256 digests."
+        }
+        RuleId::ExpressionInjection => {
+            "Compile expressions from trusted static configuration or enforce strict AST/function allowlists before evaluation."
+        }
+        RuleId::CsvFormulaInjection => {
+            "Prefix untrusted CSV cells starting with `=`, `+`, `-`, `@`, `\\t` or `\\r` with a leading single quote (`'`)."
+        }
+        RuleId::XmlXxe => {
+            "Disable DTD and external entity resolution or use a non-validating parser (`quick-xml`) with strict size limits."
+        }
+        RuleId::UnrestrictedFileUpload => {
+            "Generate a random UUID storage filename on the server and validate allowed MIME types and file sizes."
+        }
+        RuleId::CommandArgumentInjection => {
+            "Insert `--` before untrusted positional arguments or reject arguments starting with `-`."
+        }
+        RuleId::HostHeaderInjection => {
+            "Use a configured static `PUBLIC_ORIGIN` environment variable instead of trusting the HTTP `Host` header."
+        }
+        RuleId::WebSocketOriginMissing => {
+            "Check `headers.get(ORIGIN)` against an explicit allowlist of trusted origins before calling `ws.on_upgrade(...)`."
+        }
+        RuleId::HttpClientNoTimeout => {
+            "Build a shared `reqwest::Client::builder().timeout(Duration::from_secs(15)).connect_timeout(Duration::from_secs(5)).build()`."
+        }
+        RuleId::FilesystemToctou => {
+            "Use atomic `OpenOptions::new().write(true).create_new(true).open(path)` instead of checking `.exists()` first."
+        }
+        RuleId::UnsafeNullPtrDeref => {
+            "Verify `if ptr.is_null() { return ...; }` (or use `ptr.as_ref()`) before dereferencing raw pointers in `unsafe`."
+        }
+        RuleId::UnsafeSendSyncImpl => {
+            "Document a `// SAFETY:` proof verifying exclusive ownership or atomic/mutex synchronization, or use safe wrappers."
+        }
+        RuleId::UntrustedDivideByZero => {
+            "Use `checked_div` / `checked_rem` or reject zero with `if divisor == 0 { return Err(...); }` before dividing."
+        }
+        RuleId::HandlerLockPoisoning => {
+            "Use `parking_lot::Mutex`, `tokio::sync::Mutex`, or recover cleanly via `.unwrap_or_else(|e| e.into_inner())`."
+        }
+        RuleId::SecretInQueryParam => {
+            "Transmit credentials in `Authorization: Bearer ...` headers or HTTPS POST request bodies, never URL query strings."
+        }
+        RuleId::UnpinnedCargoDependency => {
+            "Pin git dependencies to an exact commit hash (`rev = \"<40-char-sha>\"`) and specify explicit semver versions."
         }
     }
 }

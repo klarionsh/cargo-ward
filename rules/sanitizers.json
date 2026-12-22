@@ -1,0 +1,318 @@
+{
+  "auth_extractors": [
+    "authsession",
+    "authenticateduser",
+    "adminuser",
+    "requireauth",
+    "currentuser",
+    "jwtclaims",
+    "sessionuser",
+    "verifieduser",
+    "apiuser",
+    "authtoken",
+    "bearerauth",
+    "signedrequest",
+    "principal"
+  ],
+  "auth_functions": [
+    "resolve_session",
+    "authenticate",
+    "require_auth",
+    "require_session",
+    "require_admin",
+    "verify_jwt",
+    "verify_token",
+    "verify_api_key",
+    "auth_bearer",
+    "auth_fleet",
+    "verify_stripe_signature",
+    "verify_webhook_signature",
+    "evaluate_signed_request",
+    "check_auth"
+  ],
+  "csrf_functions": [
+    "verify_csrf",
+    "require_csrf",
+    "check_csrf",
+    "verify_origin",
+    "validate_csrf",
+    "check_same_origin"
+  ],
+  "sanitizers": [
+    {
+      "pattern": "uuid::parse_str",
+      "clears": [
+        "SQLI",
+        "PATH",
+        "CMD",
+        "SSRF",
+        "REDIRECT",
+        "XSS",
+        "REGEX",
+        "HEADER",
+        "ZIP",
+        "NOSQL",
+        "SSTI",
+        "SCRIPT",
+        "LDAP",
+        "EMAIL",
+        "ALLOC",
+        "PROMPT"
+      ],
+      "reason": "strict UUID parsing"
+    },
+    {
+      "pattern": ".parse::<u",
+      "clears": [
+        "SQLI",
+        "PATH",
+        "CMD",
+        "SSRF",
+        "REDIRECT",
+        "XSS",
+        "REGEX",
+        "HEADER",
+        "ZIP",
+        "NOSQL",
+        "SSTI",
+        "SCRIPT",
+        "LDAP",
+        "EMAIL"
+      ],
+      "reason": "strict unsigned integer parsing"
+    },
+    {
+      "pattern": ".parse::<i",
+      "clears": [
+        "SQLI",
+        "PATH",
+        "CMD",
+        "SSRF",
+        "REDIRECT",
+        "XSS",
+        "REGEX",
+        "HEADER",
+        "ZIP",
+        "NOSQL",
+        "SSTI",
+        "SCRIPT",
+        "LDAP",
+        "EMAIL"
+      ],
+      "reason": "strict signed integer parsing"
+    },
+    {
+      "pattern": ".parse::<bool",
+      "clears": [
+        "SQLI",
+        "PATH",
+        "CMD",
+        "SSRF",
+        "REDIRECT",
+        "XSS",
+        "REGEX",
+        "HEADER",
+        "ZIP",
+        "NOSQL",
+        "SSTI",
+        "SCRIPT",
+        "LDAP",
+        "EMAIL"
+      ],
+      "reason": "strict boolean parsing"
+    },
+    {
+      "pattern": ".parse::<f",
+      "clears": [
+        "SQLI",
+        "PATH",
+        "CMD",
+        "SSRF",
+        "REDIRECT",
+        "XSS",
+        "REGEX",
+        "HEADER",
+        "ZIP",
+        "NOSQL",
+        "SSTI",
+        "SCRIPT",
+        "LDAP",
+        "EMAIL"
+      ],
+      "reason": "strict float parsing"
+    },
+    {
+      "pattern": ".file_name()",
+      "clears": [
+        "PATH",
+        "ZIP",
+        "HEADER"
+      ],
+      "reason": "Path::file_name() strips directory components"
+    },
+    {
+      "pattern": ".enclosed_name()",
+      "clears": [
+        "PATH",
+        "ZIP"
+      ],
+      "reason": "ZipFile::enclosed_name() prevents Zip Slip"
+    },
+    {
+      "pattern": "html_escape::",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "html_escape encoding"
+    },
+    {
+      "pattern": "encode_text(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "HTML text encoding"
+    },
+    {
+      "pattern": "encode_safe(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "HTML safe encoding"
+    },
+    {
+      "pattern": "encode_double_quoted_attribute(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "HTML attribute encoding"
+    },
+    {
+      "pattern": "ammonia::clean",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "ammonia HTML sanitization"
+    },
+    {
+      "pattern": "escape_html(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "HTML escaping helper"
+    },
+    {
+      "pattern": "regex::escape(",
+      "clears": [
+        "REGEX"
+      ],
+      "reason": "regex::escape() neutralizes metacharacters"
+    },
+    {
+      "pattern": ".size_limit(",
+      "clears": [
+        "REGEX"
+      ],
+      "reason": "bounded RegexBuilder size_limit()"
+    },
+    {
+      "pattern": "ldap_escape(",
+      "clears": [
+        "LDAP"
+      ],
+      "reason": "LDAP filter escaping"
+    },
+    {
+      "pattern": "sanitize_header",
+      "clears": [
+        "HEADER",
+        "EMAIL"
+      ],
+      "reason": "header/CRLF sanitization"
+    },
+    {
+      "pattern": "sanitize_filename",
+      "clears": [
+        "HEADER",
+        "PATH"
+      ],
+      "reason": "filename sanitization"
+    },
+    {
+      "pattern": "urlencoding::encode",
+      "clears": [
+        "HEADER",
+        "REDIRECT"
+      ],
+      "reason": "URL percent-encoding"
+    },
+    {
+      "pattern": "percent_encode",
+      "clears": [
+        "HEADER",
+        "REDIRECT"
+      ],
+      "reason": "URL percent-encoding"
+    },
+    {
+      "pattern": "safe_return_to",
+      "clears": [
+        "REDIRECT"
+      ],
+      "reason": "safe_return_to() relative-path validation"
+    },
+    {
+      "pattern": ".min(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "capacity capped via .min()"
+    },
+    {
+      "pattern": ".clamp(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "capacity capped via .clamp()"
+    },
+    {
+      "pattern": "sha256",
+      "clears": [
+        "ALL_INPUT"
+      ],
+      "reason": "cryptographic SHA-256 digest"
+    },
+    {
+      "pattern": "blake3::hash",
+      "clears": [
+        "ALL_INPUT"
+      ],
+      "reason": "cryptographic BLAKE3 digest"
+    },
+    {
+      "pattern": "hex::encode",
+      "clears": [
+        "ALL_INPUT"
+      ],
+      "reason": "strict hex encoding"
+    },
+    {
+      "pattern": "base64::encode",
+      "clears": [
+        "SQLI",
+        "PATH",
+        "CMD",
+        "XSS",
+        "HEADER",
+        "LDAP"
+      ],
+      "reason": "Base64 encoding"
+    },
+    {
+      "pattern": "sanitize_csv",
+      "clears": [
+        "CSV"
+      ],
+      "reason": "CSV formula prefix escaping"
+    }
+  ]
+}

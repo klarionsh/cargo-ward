@@ -1,5 +1,6 @@
 pub mod cert;
 pub mod cfg;
+pub mod config;
 pub mod interproc;
 pub mod ir;
 pub mod klarion_export;
@@ -9,12 +10,29 @@ pub mod registry;
 pub mod rust_frontend;
 pub mod sarif;
 
+use crate::config::WardConfig;
+use crate::registry::RuleRegistry;
 use std::path::Path;
 use std::time::Instant;
 
+/// End-to-end verification entrypoint using default built-in registry + `ward.toml` if present.
 pub fn analyze_path(root: &Path, include_tests: bool) -> (ir::ProgramIr, prover::VerificationReport) {
-    let started = Instant::now();
-    let program = rust_frontend::parse_workspace(root);
-    let report = prover::verify_program(&program, started.elapsed().as_millis(), include_tests);
+    let config = WardConfig::load_from_root(root).unwrap_or_default();
+    let reg = RuleRegistry::with_extensions(&config, &[])
+        .unwrap_or_else(|_| RuleRegistry::builtin().clone());
+    analyze_path_with(root, include_tests, &config, &reg)
+}
+
+/// End-to-end verification entrypoint with explicit config and extended `RuleRegistry`.
+pub fn analyze_path_with(
+    root: &Path,
+    include_tests: bool,
+    config: &WardConfig,
+    registry: &RuleRegistry,
+) -> (ir::ProgramIr, prover::VerificationReport) {
+    let start = Instant::now();
+    let program = rust_frontend::parse_workspace_with(root, config, registry);
+    let elapsed_ms = start.elapsed().as_millis();
+    let report = prover::verify_program_with(&program, elapsed_ms, include_tests, config, registry);
     (program, report)
 }

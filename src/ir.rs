@@ -5,7 +5,7 @@
 //! call-graph solver to operate identically across languages.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Bitmask of security taint classes tracked through the dataflow lattice.
@@ -34,6 +34,10 @@ impl TaintMask {
     pub const ALLOC: Self = Self(1 << 17);
     pub const PROMPT: Self = Self(1 << 18);
     pub const MCP_TOOL: Self = Self(1 << 19);
+    pub const EXPR: Self = Self(1 << 20);
+    pub const CSV: Self = Self(1 << 21);
+    pub const XML: Self = Self(1 << 22);
+    pub const UPLOAD: Self = Self(1 << 23);
 
     pub const ALL_INPUT: Self = Self(
         Self::SQLI.0
@@ -53,7 +57,11 @@ impl TaintMask {
             | Self::LDAP.0
             | Self::EMAIL.0
             | Self::ALLOC.0
-            | Self::PROMPT.0,
+            | Self::PROMPT.0
+            | Self::EXPR.0
+            | Self::CSV.0
+            | Self::XML.0
+            | Self::UPLOAD.0,
     );
 
     #[inline]
@@ -150,6 +158,22 @@ pub enum RuleId {
     McpToolCommandInjection,
     SystemPromptInjection,
     BuildScriptSupplyChain,
+    // Phase 2 Registry Expansion (WARD-056 through WARD-070)
+    ExpressionInjection,
+    CsvFormulaInjection,
+    XmlXxe,
+    UnrestrictedFileUpload,
+    CommandArgumentInjection,
+    HostHeaderInjection,
+    WebSocketOriginMissing,
+    HttpClientNoTimeout,
+    FilesystemToctou,
+    UnsafeNullPtrDeref,
+    UnsafeSendSyncImpl,
+    UntrustedDivideByZero,
+    HandlerLockPoisoning,
+    SecretInQueryParam,
+    UnpinnedCargoDependency,
 }
 
 impl RuleId {
@@ -209,7 +233,30 @@ impl RuleId {
         Self::McpToolCommandInjection,
         Self::SystemPromptInjection,
         Self::BuildScriptSupplyChain,
+        Self::ExpressionInjection,
+        Self::CsvFormulaInjection,
+        Self::XmlXxe,
+        Self::UnrestrictedFileUpload,
+        Self::CommandArgumentInjection,
+        Self::HostHeaderInjection,
+        Self::WebSocketOriginMissing,
+        Self::HttpClientNoTimeout,
+        Self::FilesystemToctou,
+        Self::UnsafeNullPtrDeref,
+        Self::UnsafeSendSyncImpl,
+        Self::UntrustedDivideByZero,
+        Self::HandlerLockPoisoning,
+        Self::SecretInQueryParam,
+        Self::UnpinnedCargoDependency,
     ];
+
+    pub fn from_code(input: &str) -> Option<Self> {
+        let up = input.trim().to_ascii_uppercase();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|r| r.code() == up || r.cwe() == up)
+    }
 
     pub const fn code(self) -> &'static str {
         match self {
@@ -268,6 +315,21 @@ impl RuleId {
             Self::McpToolCommandInjection => "WARD-MCPCMD-053",
             Self::SystemPromptInjection => "WARD-PROMPTINJ-054",
             Self::BuildScriptSupplyChain => "WARD-BUILDRS-055",
+            Self::ExpressionInjection => "WARD-EXPR-056",
+            Self::CsvFormulaInjection => "WARD-CSV-057",
+            Self::XmlXxe => "WARD-XXE-058",
+            Self::UnrestrictedFileUpload => "WARD-UPLOAD-059",
+            Self::CommandArgumentInjection => "WARD-ARG-060",
+            Self::HostHeaderInjection => "WARD-HOST-061",
+            Self::WebSocketOriginMissing => "WARD-WSORIG-062",
+            Self::HttpClientNoTimeout => "WARD-NOTIMEOUT-063",
+            Self::FilesystemToctou => "WARD-TOCTOU-064",
+            Self::UnsafeNullPtrDeref => "WARD-RAWDEREF-065",
+            Self::UnsafeSendSyncImpl => "WARD-UNSAFESEND-066",
+            Self::UntrustedDivideByZero => "WARD-DIVZERO-067",
+            Self::HandlerLockPoisoning => "WARD-LOCKPOISON-068",
+            Self::SecretInQueryParam => "WARD-QUERYSECRET-069",
+            Self::UnpinnedCargoDependency => "WARD-CARGOTOML-070",
         }
     }
 
@@ -328,6 +390,21 @@ impl RuleId {
             Self::McpToolCommandInjection => "CWE-77",
             Self::SystemPromptInjection => "CWE-74",
             Self::BuildScriptSupplyChain => "CWE-506",
+            Self::ExpressionInjection => "CWE-917",
+            Self::CsvFormulaInjection => "CWE-1236",
+            Self::XmlXxe => "CWE-611",
+            Self::UnrestrictedFileUpload => "CWE-434",
+            Self::CommandArgumentInjection => "CWE-88",
+            Self::HostHeaderInjection => "CWE-644",
+            Self::WebSocketOriginMissing => "CWE-346",
+            Self::HttpClientNoTimeout => "CWE-400",
+            Self::FilesystemToctou => "CWE-367",
+            Self::UnsafeNullPtrDeref => "CWE-824",
+            Self::UnsafeSendSyncImpl => "CWE-362",
+            Self::UntrustedDivideByZero => "CWE-369",
+            Self::HandlerLockPoisoning => "CWE-662",
+            Self::SecretInQueryParam => "CWE-598",
+            Self::UnpinnedCargoDependency => "CWE-829",
         }
     }
 
@@ -341,7 +418,10 @@ impl RuleId {
             | Self::TemplateInjection
             | Self::CodeScriptInjection
             | Self::LdapInjection
-            | Self::EmailHeaderInjection => "Injection",
+            | Self::EmailHeaderInjection
+            | Self::ExpressionInjection
+            | Self::CsvFormulaInjection
+            | Self::CommandArgumentInjection => "Injection",
             Self::MissingRouteAuth
             | Self::JwtSignatureBypass
             | Self::JwtExpirationDisabled
@@ -362,29 +442,42 @@ impl RuleId {
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
             | Self::FfiUncaughtPanicUb
-            | Self::MutableStaticGlobalUb => "Unsafe & FFI",
+            | Self::MutableStaticGlobalUb
+            | Self::UnsafeNullPtrDeref
+            | Self::UnsafeSendSyncImpl => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
             | Self::UncheckedZeroCopyDeser
             | Self::DecompressionBomb
             | Self::InsecureTempFile
-            | Self::WorldWritablePermissions => "FS & Deser",
-            Self::Ssrf | Self::OpenRedirect | Self::PermissiveCors => "Web & Network",
+            | Self::WorldWritablePermissions
+            | Self::XmlXxe
+            | Self::UnrestrictedFileUpload
+            | Self::FilesystemToctou => "FS & Deser",
+            Self::Ssrf
+            | Self::OpenRedirect
+            | Self::PermissiveCors
+            | Self::HostHeaderInjection
+            | Self::WebSocketOriginMissing
+            | Self::HttpClientNoTimeout => "Web & Network",
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::DisabledBodyLimit
             | Self::UnboundedAllocation
             | Self::HandlerMemoryLeak
             | Self::BlockingCallInAsync
-            | Self::StdMutexAcrossAwait => "Async & DoS",
+            | Self::StdMutexAcrossAwait
+            | Self::UntrustedDivideByZero
+            | Self::HandlerLockPoisoning => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
             | Self::HardcodedDbUriPassword
-            | Self::ErrorDebugLeakInResponse => "Secrets & PII",
+            | Self::ErrorDebugLeakInResponse
+            | Self::SecretInQueryParam => "Secrets & PII",
             Self::McpToolCommandInjection | Self::SystemPromptInjection => "AI & MCP",
-            Self::BuildScriptSupplyChain => "Supply Chain",
+            Self::BuildScriptSupplyChain | Self::UnpinnedCargoDependency => "Supply Chain",
         }
     }
 
@@ -445,6 +538,21 @@ impl RuleId {
             Self::McpToolCommandInjection => "Untrusted AI/MCP tool argument reaches OS command, filesystem or SSRF sink",
             Self::SystemPromptInjection => "Untrusted input interpolated into LLM system prompt",
             Self::BuildScriptSupplyChain => "Suspicious network or shell download inside `build.rs` or proc-macro",
+            Self::ExpressionInjection => "Expression / filter language (CEL / JMESPath / JSONPath) injection",
+            Self::CsvFormulaInjection => "CSV formula injection (`=`, `+`, `-`, `@`) via untrusted record export",
+            Self::XmlXxe => "Unsafe XML parser configuration risks XXE or entity expansion",
+            Self::UnrestrictedFileUpload => "Unvalidated multipart upload filename used directly in storage path",
+            Self::CommandArgumentInjection => "OS command argument injection (`git`/`tar`/`rsync`/`ssh` without `--`)",
+            Self::HostHeaderInjection => "HTTP `Host` header interpolated directly into URL or reset link",
+            Self::WebSocketOriginMissing => "WebSocket upgrade handler lacks `Origin` header validation (CSWSH)",
+            Self::HttpClientNoTimeout => "Outbound HTTP client constructed without explicit request timeout",
+            Self::FilesystemToctou => "Filesystem TOCTOU race (`if path.exists()` before file create/write)",
+            Self::UnsafeNullPtrDeref => "Raw pointer dereference in `unsafe` without dominating `.is_null()` check",
+            Self::UnsafeSendSyncImpl => "`unsafe impl Send` / `Sync` requires explicit thread-safety review",
+            Self::UntrustedDivideByZero => "Untrusted integer divisor in handler without `!= 0` or `checked_div`",
+            Self::HandlerLockPoisoning => "`std::sync::Mutex::lock().unwrap()` in handler risks cascading lock-poison DoS",
+            Self::SecretInQueryParam => "Sensitive credential accepted via URL query string (leaks in logs/proxies)",
+            Self::UnpinnedCargoDependency => "`Cargo.toml` contains unpinned git branch or wildcard `*` dependency",
         }
     }
 
@@ -467,7 +575,8 @@ impl RuleId {
             | Self::UncheckedZeroCopyDeser
             | Self::HardcodedDbUriPassword
             | Self::McpToolCommandInjection
-            | Self::BuildScriptSupplyChain => Severity::Critical,
+            | Self::BuildScriptSupplyChain
+            | Self::UnsafeNullPtrDeref => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -499,12 +608,26 @@ impl RuleId {
             | Self::HandlerMemoryLeak
             | Self::StdMutexAcrossAwait
             | Self::DebugDeriveOnSecretStruct
-            | Self::SystemPromptInjection => Severity::High,
+            | Self::SystemPromptInjection
+            | Self::ExpressionInjection
+            | Self::XmlXxe
+            | Self::UnrestrictedFileUpload
+            | Self::CommandArgumentInjection
+            | Self::WebSocketOriginMissing
+            | Self::UnsafeSendSyncImpl
+            | Self::SecretInQueryParam
+            | Self::UnpinnedCargoDependency => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
             | Self::BlockingCallInAsync
-            | Self::ErrorDebugLeakInResponse => Severity::Medium,
+            | Self::ErrorDebugLeakInResponse
+            | Self::CsvFormulaInjection
+            | Self::HostHeaderInjection
+            | Self::HttpClientNoTimeout
+            | Self::FilesystemToctou
+            | Self::UntrustedDivideByZero
+            | Self::HandlerLockPoisoning => Severity::Medium,
         }
     }
 
@@ -512,11 +635,11 @@ impl RuleId {
         match self {
             Self::SqlInjection => TaintMask::SQLI,
             Self::PathTraversal => TaintMask::PATH,
-            Self::CommandInjection => TaintMask::CMD,
+            Self::CommandInjection | Self::CommandArgumentInjection => TaintMask::CMD,
             Self::Ssrf => TaintMask::SSRF,
             Self::OpenRedirect => TaintMask::REDIRECT,
-            Self::RemotePanicDos => TaintMask::PANIC,
-            Self::UnsafeTaintedReach => TaintMask::UNSAFE_MEM,
+            Self::RemotePanicDos | Self::UntrustedDivideByZero => TaintMask::PANIC,
+            Self::UnsafeTaintedReach | Self::UnsafeNullPtrDeref => TaintMask::UNSAFE_MEM,
             Self::UnboundedDeserialization | Self::UncheckedZeroCopyDeser => TaintMask::DESER,
             Self::HtmlXss => TaintMask::XSS,
             Self::DynamicRegexDos => TaintMask::REGEX,
@@ -530,6 +653,10 @@ impl RuleId {
             Self::UnboundedAllocation => TaintMask::ALLOC,
             Self::SystemPromptInjection => TaintMask::PROMPT,
             Self::McpToolCommandInjection => TaintMask::MCP_TOOL,
+            Self::ExpressionInjection => TaintMask::EXPR,
+            Self::CsvFormulaInjection => TaintMask::CSV,
+            Self::XmlXxe => TaintMask::XML,
+            Self::UnrestrictedFileUpload => TaintMask::UPLOAD,
             _ => TaintMask::EMPTY,
         }
     }
@@ -702,6 +829,8 @@ pub struct ProgramIr {
     pub routes: Vec<RouteIr>,
     pub hardcoded_secrets: Vec<HardcodedSecretIr>,
     pub module_findings: Vec<ModuleFindingIr>,
+    #[serde(skip)]
+    pub inline_suppressions: HashMap<PathBuf, HashMap<usize, HashSet<String>>>,
     pub parse_errors: Vec<String>,
     pub file_hashes: BTreeSet<(String, String)>,
 }

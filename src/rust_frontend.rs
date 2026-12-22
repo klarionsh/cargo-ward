@@ -3,11 +3,12 @@
 //! Zero code execution, zero `cargo build` required, zero external network calls.
 //! Preserves exact line/column spans via `proc-macro2` span-locations.
 
+use crate::config::{parse_inline_suppressions, WardConfig};
 use crate::ir::{
     BasicBlock, BlockId, EdgeKind, FunctionIr, GuardFact, HardcodedSecretIr, IrStmt,
     ModuleFindingIr, ProgramIr, RouteIr, RuleId, SourceSpan, TaintMask,
 };
-use crate::registry;
+use crate::registry::RuleRegistry;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,14 @@ use syn::{
 use walkdir::WalkDir;
 
 pub fn parse_workspace(root: &Path) -> ProgramIr {
+    parse_workspace_with(root, &WardConfig::default(), RuleRegistry::builtin())
+}
+
+pub fn parse_workspace_with(
+    root: &Path,
+    config: &WardConfig,
+    registry: &RuleRegistry,
+) -> ProgramIr {
     let mut program = ProgramIr::default();
     let mut const_paths: HashMap<String, String> = HashMap::new();
     let mut parsed_files: Vec<(PathBuf, syn::File)> = Vec::new();
@@ -26,19 +35,48 @@ pub fn parse_workspace(root: &Path) -> ProgramIr {
     for entry in WalkDir::new(root)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !is_ignored_dir(e.file_name().to_str().unwrap_or("")))
+        .filter_entry(|e| {
+            let name = e.file_name().to_str().unwrap_or("");
+            if is_ignored_dir(name) {
+                return false;
+            }
+            if !config.exclude_paths.is_empty() {
+                let rel = e
+                    .path()
+                    .strip_prefix(root)
+                    .unwrap_or(e.path())
+                    .display()
+                    .to_string();
+                if config
+                    .exclude_paths
+                    .iter()
+                    .any(|ex| name == ex.trim_matches('/') || rel.starts_with(ex.trim_matches('/')))
+                {
+                    return false;
+                }
+            }
+            true
+        })
         .filter_map(Result::ok)
     {
         if !entry.file_type().is_file() {
             continue;
         }
         let path = entry.path();
+        if path.file_name().and_then(|s| s.to_str()) == Some("Cargo.toml") {
+            audit_cargo_toml(path, &mut program);
+            continue;
+        }
         if path.extension().and_then(|s| s.to_str()) != Some("rs") {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(path) else {
             continue;
         };
+        let sup = parse_inline_suppressions(&src);
+        if !sup.is_empty() {
+            program.inline_suppressions.insert(path.to_path_buf(), sup);
+        }
         let rel = path
             .strip_prefix(root)
             .unwrap_or(path)
@@ -61,7 +99,7 @@ pub fn parse_workspace(root: &Path) -> ProgramIr {
         }
     }
 
-        for (file_path, ast) in parsed_files {
+    for (file_path, ast) in parsed_files {
         let is_build_script = file_path
             .file_name()
             .and_then(|s| s.to_str())
@@ -70,6 +108,7 @@ pub fn parse_workspace(root: &Path) -> ProgramIr {
         let mut ctx = FileLoweringCtx {
             file: file_path,
             const_paths: &const_paths,
+            registry,
             program: &mut program,
             is_build_script,
         };
@@ -77,6 +116,78 @@ pub fn parse_workspace(root: &Path) -> ProgramIr {
     }
 
     program
+}
+
+/// Audits `Cargo.toml` for unpinned git dependencies (missing `rev`) and wildcard `*` versions (`WARD-CARGOTOML-070` / CWE-829).
+fn audit_cargo_toml(path: &Path, program: &mut ProgramIr) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let sup = parse_inline_suppressions(&raw);
+    if !sup.is_empty() {
+        program.inline_suppressions.insert(path.to_path_buf(), sup);
+    }
+    let Ok(doc) = raw.parse::<toml::Table>() else {
+        return;
+    };
+    let find_line = |dep_name: &str| -> usize {
+        raw.lines()
+            .enumerate()
+            .find(|(_, l)| l.trim_start().starts_with(dep_name))
+            .map(|(i, _)| i + 1)
+            .unwrap_or(1)
+    };
+    for section in ["dependencies", "build-dependencies"] {
+        let Some(toml::Value::Table(deps)) = doc.get(section) else {
+            continue;
+        };
+        for (dep_name, val) in deps {
+            match val {
+                toml::Value::String(ver) if ver.trim() == "*" => {
+                    program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::UnpinnedCargoDependency,
+                        subject: format!("Cargo.toml:{dep_name}"),
+                        detail: format!("Dependency `{dep_name}` uses wildcard version `\"*\"` in [{section}]."),
+                        witness: format!("Wildcard `*` allows arbitrary untrusted major versions of `{dep_name}`."),
+                        span: SourceSpan {
+                            file: path.to_path_buf(),
+                            line: find_line(dep_name),
+                            col: 1,
+                        },
+                    });
+                }
+                toml::Value::Table(tbl) => {
+                    if tbl.get("version").and_then(|v| v.as_str()).map(|s| s.trim() == "*").unwrap_or(false) {
+                        program.module_findings.push(ModuleFindingIr {
+                            rule: RuleId::UnpinnedCargoDependency,
+                            subject: format!("Cargo.toml:{dep_name}"),
+                            detail: format!("Dependency `{dep_name}` uses wildcard version `\"*\"` in [{section}]."),
+                            witness: format!("Wildcard `*` allows arbitrary untrusted major versions of `{dep_name}`."),
+                            span: SourceSpan {
+                                file: path.to_path_buf(),
+                                line: find_line(dep_name),
+                                col: 1,
+                            },
+                        });
+                    }
+                    if tbl.contains_key("git") && !tbl.contains_key("rev") && !tbl.contains_key("tag") {
+                        program.module_findings.push(ModuleFindingIr {
+                            rule: RuleId::UnpinnedCargoDependency,
+                            subject: format!("Cargo.toml:{dep_name}"),
+                            detail: format!("Git dependency `{dep_name}` is not pinned to an immutable `rev` or `tag`."),
+                            witness: format!("Unpinned git branch for `{dep_name}` can silently pull tampered commits."),
+                            span: SourceSpan {
+                                file: path.to_path_buf(),
+                                line: find_line(dep_name),
+                                col: 1,
+                            },
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn is_ignored_dir(name: &str) -> bool {
@@ -122,6 +233,7 @@ fn collect_const_strings(items: &[Item], prefix: &str, out: &mut HashMap<String,
 struct FileLoweringCtx<'a> {
     file: PathBuf,
     const_paths: &'a HashMap<String, String>,
+    registry: &'a RuleRegistry,
     program: &'a mut ProgramIr,
     is_build_script: bool,
 }
@@ -155,10 +267,34 @@ impl<'a> FileLoweringCtx<'a> {
                     self.lower_item_fn(f, mod_prefix, is_test);
                 }
                 Item::Impl(ItemImpl {
-                    self_ty, items, attrs, ..
+                    unsafety,
+                    trait_,
+                    self_ty,
+                    items,
+                    attrs,
+                    ..
                 }) => {
                     let is_test = in_test_mod || has_test_attr(attrs);
                     let ty_name = type_short_name(self_ty);
+                    // Detect `unsafe impl Send` / `unsafe impl Sync` outside tests (`WARD-UNSAFESEND-066` / CWE-362)
+                    if !is_test && unsafety.is_some() {
+                        if let Some((_, ref path, _)) = trait_ {
+                            let trait_short = path
+                                .segments
+                                .last()
+                                .map(|s| s.ident.to_string())
+                                .unwrap_or_default();
+                            if matches!(trait_short.as_str(), "Send" | "Sync") {
+                                self.program.module_findings.push(ModuleFindingIr {
+                                    rule: RuleId::UnsafeSendSyncImpl,
+                                    subject: format!("unsafe impl {trait_short} for {ty_name}"),
+                                    detail: format!("Manual `unsafe impl {trait_short} for {ty_name}` bypasses compiler thread-safety proofs."),
+                                    witness: format!("If `{ty_name}` holds unsynchronized interior mutability or raw pointers, sharing across threads causes data-race UB."),
+                                    span: self.span_of(self_ty),
+                                });
+                            }
+                        }
+                    }
                     let next = if mod_prefix.is_empty() {
                         ty_name
                     } else {
@@ -245,18 +381,18 @@ impl<'a> FileLoweringCtx<'a> {
         }) = expr
         {
             let val = ls.value();
-            if let Some(kind) = registry::detect_secret_literal(ident_name, &val) {
+            if let Some(kind) = self.registry.detect_secret_literal(ident_name, &val) {
                 let preview = if val.len() > 14 {
                     format!("{}...", &val[..10])
                 } else {
                     "***".into()
                 };
                 self.program.hardcoded_secrets.push(HardcodedSecretIr {
-                    kind: kind.into(),
+                    kind,
                     snippet: format!("{ident_name} = \"{preview}\""),
                     span: self.span_of(ls),
                 });
-            } else if let Some(kind) = registry::detect_db_uri_password(&val) {
+            } else if let Some(kind) = self.registry.detect_db_uri_password(&val) {
                 self.program.module_findings.push(ModuleFindingIr {
                     rule: RuleId::HardcodedDbUriPassword,
                     subject: ident_name.to_string(),
@@ -323,11 +459,12 @@ impl<'a> FileLoweringCtx<'a> {
             || name.to_ascii_lowercase().starts_with("mcp_tool_")
             || name.to_ascii_lowercase() == "handle_mcp_tool";
 
-        let mut builder = CfgBuilder::new(self.file.clone(), self.const_paths);
+        let mut builder = CfgBuilder::new(self.file.clone(), self.const_paths, self.registry);
         let entry = builder.new_block();
         let mut params = Vec::new();
         let mut is_handler_like = is_mcp_tool;
         let mut has_auth_extractor = false;
+        let mut has_ws_upgrade = false;
 
         for arg in &sig.inputs {
             if let FnArg::Typed(pt) = arg {
@@ -336,7 +473,16 @@ impl<'a> FileLoweringCtx<'a> {
                 for v in &bound_vars {
                     params.push(v.clone());
                 }
-                if is_auth_extractor_type(&ty_str) {
+                if ty_str.contains("WebSocketUpgrade") {
+                    has_ws_upgrade = true;
+                    is_handler_like = true;
+                }
+                if ty_str.contains("Query<") {
+                    for v in &bound_vars {
+                        builder.query_vars.insert(v.clone());
+                    }
+                }
+                if self.registry.is_auth_extractor_type(&ty_str.to_ascii_lowercase()) {
                     has_auth_extractor = true;
                     is_handler_like = true;
                 }
@@ -393,6 +539,17 @@ impl<'a> FileLoweringCtx<'a> {
         builder.is_build_script = self.is_build_script;
         let _exit = builder.lower_block(entry, block);
 
+        // Check WebSocket upgrade missing Origin header validation (`WARD-WSORIG-062` / CWE-346)
+        if has_ws_upgrade && !is_test && !builder.saw_origin_check {
+            self.program.module_findings.push(ModuleFindingIr {
+                rule: RuleId::WebSocketOriginMissing,
+                subject: qualified_name.clone(),
+                detail: format!("WebSocket handler `{qualified_name}` accepts `WebSocketUpgrade` without checking the `Origin` header."),
+                witness: "Cross-site attacker page can establish an authenticated WebSocket session (CSWSH).".into(),
+                span: span.clone(),
+            });
+        }
+
         if !is_test {
             self.program.routes.extend(builder.discovered_routes);
             self.program
@@ -419,11 +576,15 @@ impl<'a> FileLoweringCtx<'a> {
 struct CfgBuilder<'a> {
     file: PathBuf,
     const_paths: &'a HashMap<String, String>,
+    registry: &'a RuleRegistry,
     fn_name: String,
     blocks: Vec<BasicBlock>,
     edges: Vec<(BlockId, BlockId, EdgeKind)>,
     discovered_routes: Vec<RouteIr>,
     hardcoded_secrets: Vec<HardcodedSecretIr>,
+    query_vars: HashSet<String>,
+    host_header_vars: HashSet<String>,
+    saw_origin_check: bool,
     is_handler_like: bool,
     is_test: bool,
     is_async: bool,
@@ -436,15 +597,23 @@ struct CfgBuilder<'a> {
 }
 
 impl<'a> CfgBuilder<'a> {
-    fn new(file: PathBuf, const_paths: &'a HashMap<String, String>) -> Self {
+    fn new(
+        file: PathBuf,
+        const_paths: &'a HashMap<String, String>,
+        registry: &'a RuleRegistry,
+    ) -> Self {
         Self {
             file,
             const_paths,
+            registry,
             fn_name: String::new(),
             blocks: Vec::new(),
             edges: Vec::new(),
             discovered_routes: Vec::new(),
             hardcoded_secrets: Vec::new(),
+            query_vars: HashSet::new(),
+            host_header_vars: HashSet::new(),
+            saw_origin_check: false,
             is_handler_like: false,
             is_test: false,
             is_async: false,
@@ -553,18 +722,18 @@ impl<'a> CfgBuilder<'a> {
             }) = rhs
             {
                 let val = ls.value();
-                if let Some(kind) = registry::detect_secret_literal(&lhs_vars[0], &val) {
+                if let Some(kind) = self.registry.detect_secret_literal(&lhs_vars[0], &val) {
                     let preview = if val.len() > 14 {
                         format!("{}...", &val[..10])
                     } else {
                         "***".into()
                     };
                     self.hardcoded_secrets.push(HardcodedSecretIr {
-                        kind: kind.into(),
+                        kind,
                         snippet: format!("{} = \"{preview}\"", lhs_vars[0]),
                         span: self.span_of(ls),
                     });
-                } else if let Some(kind) = registry::detect_db_uri_password(&val) {
+                } else if let Some(kind) = self.registry.detect_db_uri_password(&val) {
                     self.push_stmt(
                         cur,
                         IrStmt::ConfigFinding {
@@ -613,13 +782,24 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
+        // Track Host header extraction (`headers.get("host")` / `headers.get(HOST)`) for `WARD-HOST-061`
+        if !self.is_test && lhs_vars.len() == 1 {
+            let rhs_l = compact_expr_snippet(rhs).to_ascii_lowercase();
+            if rhs_l.contains("headers.get(\"host\")") || rhs_l.contains("headers.get(host)") {
+                self.host_header_vars.insert(lhs_vars[0].clone());
+            }
+            if rhs_l.contains("origin") {
+                self.saw_origin_check = true;
+            }
+        }
+
         // First lower subexpressions inside RHS so sinks/branches/routers are recorded
         cur = self.lower_expr(cur, rhs);
 
         let rhs_vars = collect_expr_idents(rhs);
         let is_dyn = expr_is_dynamic_format(rhs);
         let callee = expr_primary_callee(rhs);
-        let (sanitizes, guard_note) = infer_expr_sanitization(rhs);
+        let (sanitizes, guard_note) = infer_expr_sanitization(rhs, self.registry);
 
         for lhs in lhs_vars {
             if is_secret_var_name(lhs) {
@@ -712,6 +892,21 @@ impl<'a> CfgBuilder<'a> {
                 ..
             }) => {
                 cur = self.lower_expr(cur, cond);
+                // Detect filesystem TOCTOU (`if path.exists() { fs::write/File::create }` -> `WARD-TOCTOU-064`)
+                if !self.is_test
+                    && expr_calls_method(cond, "exists")
+                    && block_calls_fs_mutation(then_branch)
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::FilesystemToctou,
+                            detail: "Check-then-use `.exists()` before file creation/write/removal introduces a TOCTOU race.".into(),
+                            witness: "Attacker can swap target path with a symlink between `.exists()` and filesystem write.".into(),
+                            span: self.span_of(cond),
+                        },
+                    );
+                }
                 let (true_facts, false_facts) = extract_condition_guards(cond);
 
                 let then_bid = self.new_block();
@@ -864,7 +1059,52 @@ impl<'a> CfgBuilder<'a> {
             }
             Expr::Reference(er) => self.lower_expr(cur, &er.expr),
             Expr::Paren(ep) => self.lower_expr(cur, &ep.expr),
-            Expr::Unary(eu) => self.lower_expr(cur, &eu.expr),
+            Expr::Unary(eu) => {
+                // Detect raw pointer dereference `*ptr` inside `unsafe` without dominating `.is_null()` check (`WARD-RAWDEREF-065`)
+                if self.in_unsafe && !self.is_test && matches!(eu.op, syn::UnOp::Deref(_)) {
+                    let vars = collect_expr_idents(&eu.expr);
+                    let expr_txt = compact_expr_snippet(&eu.expr).to_ascii_lowercase();
+                    if !vars.is_empty() && (expr_txt.contains("ptr") || expr_txt.contains("raw")) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::UnsafeNullPtrDeref,
+                                sink_name: format!("unsafe *{}", compact_expr_snippet(&eu.expr)),
+                                arg_vars: vars,
+                                statically_safe_reason: None,
+                                span: self.span_of(eu),
+                            },
+                        );
+                    }
+                }
+                self.lower_expr(cur, &eu.expr)
+            }
+            Expr::Field(ef) => {
+                // Detect sensitive credential accepted via URL `Query<...>` (`WARD-QUERYSECRET-069` / CWE-598)
+                if self.is_handler_like && !self.is_test {
+                    if let syn::Member::Named(ref field_id) = ef.member {
+                        let f_l = field_id.to_string().to_ascii_lowercase();
+                        if matches!(
+                            f_l.as_str(),
+                            "password" | "passwd" | "api_key" | "access_token" | "client_secret" | "secret_key"
+                        ) {
+                            let base_vars = collect_expr_idents(&ef.base);
+                            if base_vars.iter().any(|b| self.query_vars.contains(b)) {
+                                self.push_stmt(
+                                    cur,
+                                    IrStmt::ConfigFinding {
+                                        rule: RuleId::SecretInQueryParam,
+                                        detail: format!("Sensitive credential field `.{f_l}` read from URL `Query<...>` extractor."),
+                                        witness: format!("Query parameter `{f_l}` leaks in proxy, CDN and browser history logs."),
+                                        span: self.span_of(ef),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                self.lower_expr(cur, &ef.base)
+            }
             Expr::Cast(ec) => self.lower_expr(cur, &ec.expr),
             Expr::Assign(ea) => {
                 // Detect `validation.validate_exp = false` / `validation.validate_nbf = false`
@@ -891,6 +1131,26 @@ impl<'a> CfgBuilder<'a> {
             Expr::Binary(eb) => {
                 cur = self.lower_expr(cur, &eb.left);
                 cur = self.lower_expr(cur, &eb.right);
+                // Detect untrusted divisor (`a / tainted`, `a % tainted`) in handlers (`WARD-DIVZERO-067` / CWE-369)
+                if self.is_handler_like
+                    && !self.is_test
+                    && matches!(eb.op, BinOp::Div(_) | BinOp::Rem(_))
+                    && !expr_is_int_literal(&eb.right)
+                {
+                    let rhs_vars = collect_expr_idents(&eb.right);
+                    if !rhs_vars.is_empty() {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::UntrustedDivideByZero,
+                                sink_name: format!("division `{}`", compact_expr_snippet(expr)),
+                                arg_vars: rhs_vars,
+                                statically_safe_reason: None,
+                                span: self.span_of(eb),
+                            },
+                        );
+                    }
+                }
                 if matches!(eb.op, BinOp::Eq(_) | BinOp::Ne(_)) {
                     let lhs_is_meta = expr_is_length_or_literal(&eb.left) || expr_is_non_secret_field(&eb.left);
                     let rhs_is_meta = expr_is_length_or_literal(&eb.right) || expr_is_non_secret_field(&eb.right);
@@ -1066,8 +1326,22 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // Declarative Registry Call-Sink Lookup (SQL, NoSQL, FS, CMD, SSRF, Deser, rkyv, SSTI, Script, XSS, Regex, Alloc)
-        if let Some(spec) = registry::lookup_call_sink(&callee) {
+        // Detect `reqwest::Client::new()` without explicit timeout (`WARD-NOTIMEOUT-063` / CWE-400)
+        if !self.is_test && callee == "reqwest::Client::new" {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::HttpClientNoTimeout,
+                    detail: "`reqwest::Client::new()` has no default request timeout.".into(),
+                    witness: "Slow or hanging upstream holds connection forever, exhausting worker pool.".into(),
+                    span: span.clone(),
+                },
+            );
+            return cur;
+        }
+
+        // Declarative Registry Call-Sink Lookup (SQL, NoSQL, FS, CMD, SSRF, Deser, rkyv, SSTI, Script, Expr, XSS, Regex, Alloc, XML)
+        if let Some(spec) = self.registry.lookup_call_sink(&callee) {
             if let Some(target_arg) = ec.args.get(spec.arg_idx) {
                 // Also detect predictable `/tmp/` hardcoded writes (`WARD-TEMPFILE-043`)
                 if !self.is_test
@@ -1105,7 +1379,7 @@ impl<'a> CfgBuilder<'a> {
                                 rule: spec.rule,
                                 sink_name: callee.clone(),
                                 arg_vars: Vec::new(),
-                                statically_safe_reason: Some(spec.safe_reason.into()),
+                                statically_safe_reason: Some(spec.safe_reason.clone()),
                                 span: span.clone(),
                             },
                         );
@@ -1249,7 +1523,7 @@ impl<'a> CfgBuilder<'a> {
         if !self.is_test
             && !self.fn_name.to_ascii_lowercase().contains("websocket")
             && !self.fn_name.to_ascii_lowercase().contains("ws_accept")
-            && registry::is_weak_hash_call(&callee)
+            && self.registry.is_weak_hash_call(&callee)
         {
             self.push_stmt(
                 cur,
@@ -1264,7 +1538,7 @@ impl<'a> CfgBuilder<'a> {
         }
 
         // Broken ciphers & ECB / PKCS#1 v1.5 modes (`WARD-CIPHER-030` / CWE-327)
-        if !self.is_test && registry::is_weak_cipher_call(&callee) {
+        if !self.is_test && self.registry.is_weak_cipher_call(&callee) {
             self.push_stmt(
                 cur,
                 IrStmt::ConfigFinding {
@@ -1871,10 +2145,20 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // 2. Declarative Registry Method-Sink Lookup (SQL, SSTI, Script eval, LDAP, Email)
+        // Track `headers.get("origin")` / `ORIGIN` check for WebSocket origin verification
+        if method == "get" && !emc.args.is_empty() {
+            let a0 = compact_expr_snippet(&emc.args[0]).to_ascii_lowercase();
+            if a0.contains("origin") {
+                self.saw_origin_check = true;
+            }
+        }
+
+        // 2. Declarative Registry Method-Sink Lookup (SQL, SSTI, Script eval, LDAP, Email, CSV, XML, Upload)
         let recv_lower = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
-        if let Some(spec) = registry::lookup_method_sink(&method, &recv_lower) {
-            if let Some(target_arg) = emc.args.get(spec.arg_idx) {
+        if let Some(spec) = self.registry.lookup_method_sink(&method, &recv_lower) {
+            if spec.rule == RuleId::UnrestrictedFileUpload && emc.args.is_empty() {
+                // `field.file_name()` introduces UPLOAD taint handled cleanly; skip argless sink
+            } else if let Some(target_arg) = emc.args.get(spec.arg_idx) {
                 if expr_is_string_literal(target_arg) {
                     if spec.literal_proves_safe {
                         self.push_stmt(
@@ -1883,7 +2167,7 @@ impl<'a> CfgBuilder<'a> {
                                 rule: spec.rule,
                                 sink_name: format!(".{method}()"),
                                 arg_vars: Vec::new(),
-                                statically_safe_reason: Some(spec.safe_reason.into()),
+                                statically_safe_reason: Some(spec.safe_reason.clone()),
                                 span,
                             },
                         );
@@ -1904,7 +2188,7 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // 3. Shell-mode Command injection (`Command::new("sh").arg("-c").arg(tainted)`)
+        // 3. Shell-mode Command injection & Argument Injection (`Command::new("git"|"tar"|"rsync"|"ssh").arg(tainted)` without `--`)
         if matches!(method.as_str(), "arg" | "args") && !emc.args.is_empty() {
             let chain_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
             let is_shell_cmd = chain_txt.contains("command::new")
@@ -1921,6 +2205,27 @@ impl<'a> CfgBuilder<'a> {
                     IrStmt::Sink {
                         rule: RuleId::CommandInjection,
                         sink_name: format!("Command::shell.{method}()"),
+                        arg_vars: collect_expr_idents(&emc.args[0]),
+                        statically_safe_reason: None,
+                        span,
+                    },
+                );
+                return cur;
+            }
+            let is_flag_sensitive_cmd = chain_txt.contains("command::new")
+                && (chain_txt.contains("\"git\"")
+                    || chain_txt.contains("\"tar\"")
+                    || chain_txt.contains("\"rsync\"")
+                    || chain_txt.contains("\"ssh\"")
+                    || chain_txt.contains("\"curl\"")
+                    || chain_txt.contains("\"find\""))
+                && !chain_txt.contains("\"--\"");
+            if is_flag_sensitive_cmd && !expr_is_string_literal(&emc.args[0]) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: RuleId::CommandArgumentInjection,
+                        sink_name: format!("Command::flag_arg.{method}()"),
                         arg_vars: collect_expr_idents(&emc.args[0]),
                         statically_safe_reason: None,
                         span,
@@ -1960,13 +2265,28 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // 5. Remote panic DoS via `.unwrap()` / `.expect()` directly on tainted expressions inside handlers
+        // 5. Lock poisoning (`mutex.lock().unwrap()`) & remote panic DoS inside handlers
         if self.is_handler_like
             && !self.is_test
             && matches!(method.as_str(), "unwrap" | "expect")
             && !recv_vars.is_empty()
         {
             let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+            if recv_txt.ends_with(".lock()")
+                || recv_txt.ends_with(".read()")
+                || recv_txt.ends_with(".write()")
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::HandlerLockPoisoning,
+                        detail: format!("`{recv_txt}.{method}()` panics on poisoned lock inside request handler."),
+                        witness: "Single thread panic while holding lock poisons mutex and crashes all future requests.".into(),
+                        span: span.clone(),
+                    },
+                );
+                return cur;
+            }
             // Skip infallible static/system constructors
             if !recv_txt.contains("systemtime")
                 && !recv_txt.contains("from_static")
@@ -2068,18 +2388,31 @@ impl<'a> CfgBuilder<'a> {
                 );
             }
         }
-        // HTTP header / Content-Disposition / Set-Cookie parameter injection via dynamic `format!(...)`
+        // HTTP header / Content-Disposition / Set-Cookie / Host Header injection via dynamic `format!(...)`
         if name == "format" && !self.is_test {
             if let Some(first_lit) = extract_first_format_literal(&mac.tokens) {
                 let lower = first_lit.to_ascii_lowercase();
+                let mut set = HashSet::new();
+                let mut vars = Vec::new();
+                extract_macro_idents(&mac.tokens, &mut set, &mut vars);
+                if (lower.starts_with("https://") || lower.starts_with("http://"))
+                    && vars.iter().any(|v| self.host_header_vars.contains(v))
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::HostHeaderInjection,
+                            detail: "Untrusted HTTP `Host` header interpolated into absolute URL via `format!(...)`.".into(),
+                            witness: "Forged `Host: evil.example` poisons password-reset or callback URLs.".into(),
+                            span: self.span_of(mac),
+                        },
+                    );
+                }
                 if lower.contains("filename=")
                     || lower.contains("set-cookie:")
                     || lower.contains("http/1.1 ")
                     || lower.contains("http/1.0 ")
                 {
-                    let mut set = HashSet::new();
-                    let mut vars = Vec::new();
-                    extract_macro_idents(&mac.tokens, &mut set, &mut vars);
                     if !vars.is_empty() {
                         self.push_stmt(
                             cur,
@@ -2241,15 +2574,39 @@ fn is_web_source_type(ty: &str) -> bool {
         || ty.contains("::Request")
 }
 
-fn is_auth_extractor_type(ty: &str) -> bool {
-    let lower = ty.to_ascii_lowercase();
-    lower.contains("authsession")
-        || lower.contains("authenticateduser")
-        || lower.contains("adminuser")
-        || lower.contains("requireauth")
-        || lower.contains("currentuser")
-        || lower.contains("jwtclaims")
-        || lower.contains("sessionuser")
+fn block_calls_fs_mutation(block: &Block) -> bool {
+    use syn::visit::Visit;
+    struct FsMutVisitor(bool);
+    impl<'ast> Visit<'ast> for FsMutVisitor {
+        fn visit_expr_call(&mut self, node: &'ast ExprCall) {
+            let p = expr_path_string(&node.func);
+            let short = p.rsplit("::").next().unwrap_or(&p);
+            if matches!(
+                short,
+                "write" | "create" | "remove_file" | "remove_dir" | "remove_dir_all" | "open"
+            ) {
+                self.0 = true;
+            }
+            syn::visit::visit_expr_call(self, node);
+        }
+    }
+    let mut v = FsMutVisitor(false);
+    v.visit_block(block);
+    v.0
+}
+
+fn expr_calls_method(expr: &Expr, method_name: &str) -> bool {
+    match expr {
+        Expr::MethodCall(emc) => {
+            emc.method == method_name || expr_calls_method(&emc.receiver, method_name)
+        }
+        Expr::Unary(eu) => expr_calls_method(&eu.expr, method_name),
+        Expr::Paren(ep) => expr_calls_method(&ep.expr, method_name),
+        Expr::Binary(eb) => {
+            expr_calls_method(&eb.left, method_name) || expr_calls_method(&eb.right, method_name)
+        }
+        _ => false,
+    }
 }
 
 fn is_secret_var_name(name: &str) -> bool {
@@ -2353,6 +2710,46 @@ fn extract_condition_guards(cond: &Expr) -> (Vec<GuardFact>, Vec<GuardFact>) {
                 establishes_csrf: false,
                 reason: "dominating traversal/absolute-path rejection".into(),
             });
+        }
+    }
+
+    // Null-pointer check (`if ptr.is_null() { return ...; }` / `if !ptr.is_null()`) clears UNSAFE_MEM
+    if txt.contains(".is_null()") {
+        for v in &vars {
+            false_facts.push(GuardFact {
+                target_var: Some(v.clone()),
+                sanitizes: TaintMask::UNSAFE_MEM,
+                establishes_auth: false,
+                establishes_csrf: false,
+                reason: "dominating `.is_null()` check".into(),
+            });
+        }
+    }
+
+    // Non-zero divisor check (`if d == 0 { return ...; }` / `if d != 0`) clears PANIC
+    if let Expr::Binary(eb) = cond {
+        if expr_int_value(&eb.right) == Some(0) {
+            if matches!(eb.op, BinOp::Eq(_)) {
+                for v in &vars {
+                    false_facts.push(GuardFact {
+                        target_var: Some(v.clone()),
+                        sanitizes: TaintMask::PANIC,
+                        establishes_auth: false,
+                        establishes_csrf: false,
+                        reason: "dominating non-zero divisor guard".into(),
+                    });
+                }
+            } else if matches!(eb.op, BinOp::Ne(_)) {
+                for v in &vars {
+                    true_facts.push(GuardFact {
+                        target_var: Some(v.clone()),
+                        sanitizes: TaintMask::PANIC,
+                        establishes_auth: false,
+                        establishes_csrf: false,
+                        reason: "dominating non-zero divisor guard".into(),
+                    });
+                }
+            }
         }
     }
 
@@ -2568,80 +2965,16 @@ fn infer_checked_call_guard(callee: &str, args: &[String]) -> Option<GuardFact> 
     None
 }
 
-fn infer_expr_sanitization(expr: &Expr) -> (TaintMask, Option<String>) {
+fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, Option<String>) {
     let txt = compact_expr_snippet(expr).to_ascii_lowercase();
-    // Safe typed parsing eliminates injection classes (though `.unwrap()` itself is checked separately)
-    if txt.contains("uuid::parse_str")
-        || txt.contains(".parse::<u")
-        || txt.contains(".parse::<i")
-        || txt.contains(".parse::<bool")
-        || txt.contains(".parse::<f")
-    {
-        return (
-            TaintMask::SQLI
-                .union(TaintMask::PATH)
-                .union(TaintMask::CMD)
-                .union(TaintMask::SSRF)
-                .union(TaintMask::REDIRECT)
-                .union(TaintMask::XSS)
-                .union(TaintMask::REGEX)
-                .union(TaintMask::HEADER)
-                .union(TaintMask::ZIP),
-            Some("strict scalar/UUID type parsing".into()),
-        );
+    let (mut mask, mut reason) = registry.match_sanitizer(&txt);
+    if expr_is_safe_relative_format(expr) {
+        mask = mask.union(TaintMask::REDIRECT);
+        if reason.is_none() {
+            reason = Some("fixed relative-path prefix".into());
+        }
     }
-    if txt.contains(".file_name()") || txt.contains(".enclosed_name()") {
-        return (
-            TaintMask::PATH.union(TaintMask::ZIP).union(TaintMask::HEADER),
-            Some("Path::file_name()/enclosed_name() strips directory components".into()),
-        );
-    }
-    if txt.contains("html_escape::")
-        || txt.contains("encode_text(")
-        || txt.contains("encode_safe(")
-        || txt.contains("ammonia::clean")
-        || txt.contains("escape_html(")
-    {
-        return (
-            TaintMask::XSS,
-            Some("HTML escaping / ammonia sanitization".into()),
-        );
-    }
-    if txt.contains("regex::escape(") || txt.contains(".size_limit(") {
-        return (
-            TaintMask::REGEX,
-            Some("regex::escape() or bounded RegexBuilder size_limit()".into()),
-        );
-    }
-    if txt.contains("sanitize_header")
-        || txt.contains("sanitize_filename")
-        || txt.contains("urlencoding::encode")
-        || txt.contains("percent_encode")
-    {
-        return (
-            TaintMask::HEADER,
-            Some("header/filename sanitization".into()),
-        );
-    }
-    if txt.contains(".min(") || txt.contains(".clamp(") {
-        return (
-            TaintMask::ALLOC,
-            Some("bounded capacity via .min()/.clamp()".into()),
-        );
-    }
-    if txt.contains("ldap_escape(") {
-        return (TaintMask::LDAP, Some("ldap_escape() filter escaping".into()));
-    }
-    if txt.contains("safe_return_to") || expr_is_safe_relative_format(expr) {
-        return (
-            TaintMask::REDIRECT,
-            Some("fixed relative-path prefix or safe_return_to()".into()),
-        );
-    }
-    if txt.contains("sha256") || txt.contains("hex::encode") {
-        return (TaintMask::ALL_INPUT, Some("cryptographic hash/hex encoding".into()));
-    }
-    (TaintMask::EMPTY, None)
+    (mask, reason)
 }
 
 fn expr_is_existing_collection_len(expr: &Expr) -> bool {

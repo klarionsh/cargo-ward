@@ -1,0 +1,148 @@
+{
+  "weak_hashes": [
+    "md5::compute",
+    "Md5::new",
+    "Md5::digest",
+    "md5::Md5::new",
+    "md5::Md5::digest",
+    "Md4::new",
+    "Md4::digest",
+    "md4::Md4::new",
+    "md4::Md4::digest",
+    "Md2::new",
+    "Md2::digest",
+    "md2::Md2::new",
+    "Sha1::new",
+    "Sha1::digest",
+    "sha1::Sha1::new",
+    "sha1::Sha1::digest",
+    "sha1_smol::Sha1::from",
+    "sha1_smol::Sha1::new",
+    "Ripemd160::new",
+    "Ripemd160::digest",
+    "ripemd::Ripemd160::new",
+    "Whirlpool::new",
+    "Whirlpool::digest",
+    "openssl::hash::MessageDigest::md5",
+    "openssl::hash::MessageDigest::sha1",
+    "ring::digest::SHA1_FOR_LEGACY_USE_ONLY"
+  ],
+  "weak_ciphers": [
+    "Des::new",
+    "des::Des::new",
+    "TdesEde2::new",
+    "TdesEde3::new",
+    "des::TdesEde2::new",
+    "Rc4::new",
+    "rc4::Rc4::new",
+    "Rc2::new",
+    "rc2::Rc2::new",
+    "Blowfish::new",
+    "blowfish::Blowfish::new",
+    "Idea::new",
+    "Cast5::new",
+    "ecb::Encryptor::new",
+    "ecb::Decryptor::new",
+    "Aes128Ecb::new",
+    "Aes192Ecb::new",
+    "Aes256Ecb::new",
+    "Pkcs1v15Encrypt::default",
+    "rsa::Pkcs1v15Encrypt::default",
+    "openssl::symm::Cipher::des_ecb",
+    "openssl::symm::Cipher::des_cbc",
+    "openssl::symm::Cipher::aes_128_ecb",
+    "openssl::symm::Cipher::aes_256_ecb",
+    "openssl::symm::Cipher::rc4",
+    "openssl::symm::Cipher::bf_ecb"
+  ],
+  "db_uri_schemes": [
+    [
+      "postgres://",
+      "PostgreSQL connection URI with embedded password"
+    ],
+    [
+      "postgresql://",
+      "PostgreSQL connection URI with embedded password"
+    ],
+    [
+      "mysql://",
+      "MySQL connection URI with embedded password"
+    ],
+    [
+      "mariadb://",
+      "MariaDB connection URI with embedded password"
+    ],
+    [
+      "mongodb://",
+      "MongoDB connection URI with embedded password"
+    ],
+    [
+      "mongodb+srv://",
+      "MongoDB Atlas URI with embedded password"
+    ],
+    [
+      "redis://",
+      "Redis connection URI with embedded password"
+    ],
+    [
+      "rediss://",
+      "Redis TLS connection URI with embedded password"
+    ],
+    [
+      "amqp://",
+      "AMQP/RabbitMQ URI with embedded password"
+    ],
+    [
+      "amqps://",
+      "AMQPS/RabbitMQ URI with embedded password"
+    ],
+    [
+      "clickhouse://",
+      "ClickHouse URI with embedded password"
+    ],
+    [
+      "mssql://",
+      "SQL Server URI with embedded password"
+    ],
+    [
+      "cockroachdb://",
+      "CockroachDB URI with embedded password"
+    ],
+    [
+      "neo4j://",
+      "Neo4j URI with embedded password"
+    ],
+    [
+      "neo4j+s://",
+      "Neo4j TLS URI with embedded password"
+    ],
+    [
+      "bolt://",
+      "Neo4j Bolt URI with embedded password"
+    ],
+    [
+      "nats://",
+      "NATS URI with embedded password"
+    ],
+    [
+      "kafka://",
+      "Kafka URI with embedded password"
+    ],
+    [
+      "ftp://",
+      "FTP URI with embedded password"
+    ],
+    [
+      "sftp://",
+      "SFTP URI with embedded password"
+    ],
+    [
+      "smtp://",
+      "SMTP URI with embedded password"
+    ],
+    [
+      "smtps://",
+      "SMTPS URI with embedded password"
+    ]
+  ]
+}

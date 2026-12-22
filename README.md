@@ -30,7 +30,8 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#verification-model">Verification Model</a> ·
-  <a href="#properties-verified">55 CWE Rules (404 Matchers)</a> ·
+  <a href="#properties-verified">70 CWE Rules (924 Matchers)</a> ·
+  <a href="#smart-rule-registry-wardtoml--custom-rulepacks">Smart Registry</a> ·
   <a href="#dogfood-benchmark">Benchmark</a> ·
   <a href="#github-actions">GitHub Action</a> ·
   <a href="https://klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust">Release Notes</a> ·
@@ -67,8 +68,17 @@ cargo install --git https://github.com/klarionsh/cargo-ward
 # Verify the current Cargo workspace
 cargo ward
 
-# List all 55 built-in CWE security rules and matcher counts
+# List all 70 built-in CWE rules and 924 concrete crate/secret matchers
 cargo ward --list-rules
+
+# Explain any rule code or CWE with registered crate sinks and remediation
+cargo ward --explain WARD-SQLI-001
+
+# Scaffold a workspace ward.toml (custom sanitizers, auth helpers, rulepacks, excludes)
+cargo ward --init-config
+
+# Load additional custom JSON rulepacks without recompiling
+cargo ward --rules ./security/company-rules.json
 
 # Verify a specific directory and display proved-safe invariants
 cargo ward ./crates --show-proofs
@@ -116,9 +126,9 @@ Checked 42 Rust files (814 functions, 119 routes, 300 sinks) in 252ms · 0 netwo
 2. **CFG & Lengauer-Tarjan Dominator Analysis:** builds a directed control-flow graph per function with branch-sensitive guard refinement edges (`if !is_safe(&p) { return Err(...); }` refines `p` on the continuation edge, and Axum `.route_layer(...)` / `.nest(...)` trees propagate middleware auth dominance).
 3. **Kildall Worklist Fixed-Point Solver:** propagates a may-analysis taint lattice (`union` at joins) and a must-analysis auth/CSRF dominance lattice (`intersection` at joins) until convergence.
 
-### Properties Verified (55 CWE Rules · 404 Concrete Crate & Secret Matchers)
+### Properties Verified (70 CWE Rules · 924 Concrete Crate & Secret Matchers)
 
-`cargo-ward` ships with **55 built-in CWE security rules** compiled into a zero-allocation declarative registry covering **152 Rust ecosystem crate sinks**, **168 live provider secret & DB-URI signatures** and **84 structural/CFG/async/FFI/AI/supply-chain matchers** across 10 domains:
+`cargo-ward` ships with **70 built-in CWE security rules** compiled from modular JSON rulepacks under [`rules/`](rules/) into O(1) indexed lookup tables covering **437 Rust ecosystem crate sinks & weak crypto primitives**, **318 live provider secret & DB-URI patterns** (with Shannon entropy filtering), **61 built-in sanitizers/auth guards** and **108 structural/CFG/FFI/async/AI/supply-chain matchers** across 10 domains:
 
 <details open>
 <summary><strong>Core Injection, Auth, Web & Secrets (WARD-001 to WARD-022)</strong></summary>
@@ -188,10 +198,35 @@ Checked 42 Rust files (814 functions, 119 routes, 300 sinks) in 252ms · 0 netwo
 | `WARD-MCPCMD-053` | CWE-77 | `Critical` | Untrusted AI/MCP `#[tool]` argument flowing into OS command, filesystem or SSRF sink |
 | `WARD-PROMPTINJ-054` | CWE-74 | `High` | Untrusted HTTP input dynamically interpolated into `system_prompt` |
 | `WARD-BUILDRS-055` | CWE-506 | `Critical` | Suspicious outbound network or `curl`/`wget` download inside `build.rs` at compile time |
+| `WARD-EXPR-056` | CWE-917 | `High` | Expression / filter language injection (`cel_interpreter`, `jmespath`, `jsonpath`) |
+| `WARD-CSV-057` | CWE-1236 | `Medium` | CSV formula injection (`=`, `+`, `-`, `@`) via `csv::Writer::write_record` |
+| `WARD-XXE-058` | CWE-611 | `High` | Unsafe XML parsing (`libxml`, `roxmltree`) risking XXE or entity expansion |
+| `WARD-UPLOAD-059` | CWE-434 | `High` | Unvalidated multipart upload filename used directly in storage path |
+| `WARD-ARG-060` | CWE-88 | `High` | OS command argument injection (`git`, `tar`, `rsync`, `ssh`, `curl`, `find` without `--`) |
+| `WARD-HOST-061` | CWE-644 | `Medium` | Untrusted HTTP `Host` header interpolated into absolute reset/callback URLs |
+| `WARD-WSORIG-062` | CWE-346 | `High` | `WebSocketUpgrade` handler missing `Origin` header validation (CSWSH) |
+| `WARD-NOTIMEOUT-063` | CWE-400 | `Medium` | Outbound `reqwest::Client::new()` constructed without explicit request timeout |
+| `WARD-TOCTOU-064` | CWE-367 | `Medium` | Filesystem TOCTOU race (`if path.exists()` before `write`/`create`/`remove_file`) |
+| `WARD-RAWDEREF-065` | CWE-824 | `Critical` | Raw pointer dereference inside `unsafe` without dominating `.is_null()` check |
+| `WARD-UNSAFESEND-066` | CWE-362 | `High` | Manual `unsafe impl Send` / `Sync` bypassing compiler thread-safety proofs |
+| `WARD-DIVZERO-067` | CWE-369 | `Medium` | Untrusted integer divisor (`/` or `%`) in handler without `!= 0` guard or `checked_div` |
+| `WARD-LOCKPOISON-068` | CWE-662 | `Medium` | `std::sync::Mutex::lock().unwrap()` inside request handlers risking cascading lock-poison DoS |
+| `WARD-QUERYSECRET-069` | CWE-598 | `High` | Sensitive credential (`password`, `api_key`, `access_token`) accepted via URL `Query<...>` |
+| `WARD-CARGOTOML-070` | CWE-829 | `High` | `Cargo.toml` unpinned `git` dependency (missing `rev`/`tag`) or wildcard `"*"` version |
 
 </details>
 
-Run `cargo ward --list-rules` to inspect all 55 rules and 404 matchers directly from the CLI.
+Run `cargo ward --list-rules` to inspect all 70 rules and 924 matchers, or `cargo ward --explain WARD-SQLI-001` for full rule documentation.
+
+---
+
+## Smart Rule Registry (`ward.toml` & Custom Rulepacks)
+
+All built-in rulepacks live in [`rules/`](rules/) (`sinks.json`, `methods.json`, `crypto_and_configs.json`, `secrets.json`, `sanitizers.json`) and are compiled directly into the binary with zero runtime disk I/O. Teams can extend `cargo-ward` without recompiling:
+
+1. **Workspace Config (`ward.toml`):** Run `cargo ward --init-config` to configure `exclude_paths`, `ignore_rules`, `extra_rulepacks`, `custom_auth_extractors`, `custom_auth_functions` and `custom_sanitizers`.
+2. **Custom JSON Rulepacks (`--rules`):** Pass `--rules ./security/company-rules.json` (or a directory of `.json` files) to register internal sinks, secret prefixes and sanitizers.
+3. **Inline Code-Review Suppressions:** Annotate intentional exceptions with `// ward:allow WARD-XXX-NNN -- reason` on the same or preceding line.
 
 ---
 

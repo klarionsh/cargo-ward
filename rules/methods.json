@@ -1,0 +1,242 @@
+[
+  {
+    "method": "execute_batch",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "simple_query",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "query_raw",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "raw_sql",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "batch_execute",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "execute_unprepared",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "render_template",
+    "receiver_hint": "handlebars",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Handlebars template"
+  },
+  {
+    "method": "register_template_string",
+    "receiver_hint": "handlebars",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Handlebars template"
+  },
+  {
+    "method": "render_template",
+    "receiver_hint": "hbs",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Handlebars template"
+  },
+  {
+    "method": "register_template_string",
+    "receiver_hint": "hbs",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Handlebars template"
+  },
+  {
+    "method": "add_raw_template",
+    "receiver_hint": "",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Tera template"
+  },
+  {
+    "method": "add_template",
+    "receiver_hint": "env",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MiniJinja template"
+  },
+  {
+    "method": "add_template",
+    "receiver_hint": "tera",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Tera template"
+  },
+  {
+    "method": "add_template",
+    "receiver_hint": "tt",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal template"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script"
+  },
+  {
+    "method": "eval_expression",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script"
+  },
+  {
+    "method": "compile",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script"
+  },
+  {
+    "method": "run",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script"
+  },
+  {
+    "method": "load",
+    "receiver_hint": "lua",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Lua chunk"
+  },
+  {
+    "method": "exec",
+    "receiver_hint": "lua",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Lua chunk"
+  },
+  {
+    "method": "execute_script",
+    "receiver_hint": "runtime",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal JS script"
+  },
+  {
+    "method": "search",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal LDAP filter"
+  },
+  {
+    "method": "streaming_search",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal LDAP filter"
+  },
+  {
+    "method": "subject",
+    "receiver_hint": "message",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email subject"
+  },
+  {
+    "method": "header",
+    "receiver_hint": "message",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email header"
+  },
+  {
+    "method": "write_record",
+    "receiver_hint": "csv",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV record"
+  },
+  {
+    "method": "serialize",
+    "receiver_hint": "csv",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV record"
+  },
+  {
+    "method": "write_record",
+    "receiver_hint": "wtr",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV record"
+  },
+  {
+    "method": "parse_string",
+    "receiver_hint": "parser",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XML"
+  },
+  {
+    "method": "file_name",
+    "receiver_hint": "field",
+    "rule": "UNRESTRICTED_FILE_UPLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  }
+]

@@ -10,7 +10,7 @@
   <text x="230" y="68" text-anchor="middle" fill="#111317" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="600" letter-spacing="4">KLARION</text>
   <text x="330" y="68" fill="#111317" fill-opacity="0.78" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="600" letter-spacing="2.5">CARGO-WARD</text>
   <rect x="536" y="47" width="84" height="26" rx="6" fill="#111317" fill-opacity="0.06" stroke="#111317" stroke-opacity="0.22" stroke-width="1"/>
-  <text x="578" y="64" text-anchor="middle" fill="#111317" fill-opacity="0.72" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="500">v0.3.0</text>
+  <text x="578" y="64" text-anchor="middle" fill="#111317" fill-opacity="0.72" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="500">v0.4.0</text>
   <text x="150" y="112" fill="#111317" fill-opacity="0.68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="400">Deterministic taint, dominator-tree auth and security verifier for Rust workspaces.</text>
-  <text x="150" y="138" fill="#111317" fill-opacity="0.48" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="400">0 network calls  ·  55 CWE rules  ·  404 crate &amp; secret matchers  ·  SARIF 2.1.0  ·  MIT / Apache-2.0</text>
+  <text x="150" y="138" fill="#111317" fill-opacity="0.48" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="400">0 network calls  ·  70 CWE rules  ·  924 matchers  ·  ward.toml &amp; custom JSON rulepacks  ·  MIT / Apache-2.0</text>
 </svg>

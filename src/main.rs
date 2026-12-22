@@ -1,7 +1,9 @@
 use cargo_ward::cert::{issue_certificate, verify_certificate, SignedProofCertificate};
+use cargo_ward::config::WardConfig;
 use cargo_ward::ir::{RuleId, Severity};
 use cargo_ward::klarion_export::build_klarion_policy;
-use cargo_ward::prover::VerificationReport;
+use cargo_ward::prover::{concrete_witness, remediation_for, VerificationReport};
+use cargo_ward::registry::RuleRegistry;
 use cargo_ward::sarif::to_sarif;
 use clap::{Parser, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -62,9 +64,25 @@ struct Cli {
     #[arg(long)]
     include_tests: bool,
 
-    /// Print all built-in CWE security rules and exit
+    /// Print all built-in CWE security rules and matcher counts and exit
     #[arg(long)]
     list_rules: bool,
+
+    /// Explain a specific rule code or CWE (e.g. --explain WARD-CSTRUAF-038) and exit
+    #[arg(long, value_name = "CODE")]
+    explain: Option<String>,
+
+    /// Load additional custom JSON rulepack file(s) or directory(ies)
+    #[arg(long = "rules", value_name = "PATH")]
+    extra_rules: Vec<PathBuf>,
+
+    /// Path to a custom ward.toml configuration file (auto-discovers <path>/ward.toml by default)
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
+
+    /// Write a starter ward.toml configuration file into the target directory and exit
+    #[arg(long)]
+    init_config: bool,
 
     /// Suppress specific rule codes (e.g. --ignore-rule WARD-PANIC-007)
     #[arg(long = "ignore-rule", value_name = "CODE")]
@@ -84,7 +102,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse_from(raw_args);
 
     if cli.list_rules {
-        let st = cargo_ward::registry::stats();
+        let reg = RuleRegistry::builtin();
+        let st = reg.stats();
         println!(
             "{:<20} {:<9} {:<9} {:<14} {}",
             "RULE CODE", "CWE", "SEVERITY", "DOMAIN", "DESCRIPTION"
@@ -101,12 +120,53 @@ fn main() -> ExitCode {
             );
         }
         println!(
-            "\nTotal built-in CWE rules: {} | Concrete crate/API/secret matchers: {} ({} secret signatures, {} crate sinks)",
+            "\nTotal built-in CWE rules: {} | Concrete matchers: {} ({} crate sinks, {} secret patterns, {} sanitizers/auth, {} structural)",
             st.cwe_rules,
             st.total_concrete_rules(),
+            st.call_sinks + st.method_sinks + st.weak_crypto_primitives,
             st.secret_patterns,
-            st.call_sinks + st.method_sinks + st.weak_crypto_primitives
+            st.sanitizers_and_auth,
+            st.structural_matchers
         );
+        return ExitCode::SUCCESS;
+    }
+
+    if let Some(ref code) = cli.explain {
+        let Some(rule) = RuleId::from_code(code) else {
+            eprintln!("error: unknown rule code or CWE `{code}` (run `cargo ward --list-rules`)");
+            return ExitCode::from(2);
+        };
+        let reg = RuleRegistry::builtin();
+        let sinks = reg.sinks_for_rule(rule);
+        println!("Rule:        {} ({})", rule.code(), rule.cwe());
+        println!("Severity:    {}", rule.severity().as_str());
+        println!("Domain:      {}", rule.domain());
+        println!("Title:       {}", rule.title());
+        println!("Witness:     {}", concrete_witness(rule, "input", "sink"));
+        println!("Remediation: {}", remediation_for(rule));
+        if !sinks.is_empty() {
+            println!("Registered crate sinks ({}):", sinks.len());
+            for s in sinks.iter().take(25) {
+                println!("  - {s}");
+            }
+            if sinks.len() > 25 {
+                println!("  ... and {} more in rules/*.json", sinks.len() - 25);
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if cli.init_config {
+        let target = cli.path.join("ward.toml");
+        if target.exists() {
+            eprintln!("error: `{}` already exists", target.display());
+            return ExitCode::from(2);
+        }
+        if let Err(e) = std::fs::write(&target, WardConfig::starter_template()) {
+            eprintln!("error: failed writing `{}`: {e}", target.display());
+            return ExitCode::from(2);
+        }
+        println!("Created starter configuration -> {}", target.display());
         return ExitCode::SUCCESS;
     }
 
@@ -143,17 +203,33 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let (program, mut report) = cargo_ward::analyze_path(&root, cli.include_tests);
-    if !cli.ignore_rules.is_empty() {
-        let ignored: std::collections::HashSet<String> = cli
-            .ignore_rules
-            .iter()
-            .map(|r| r.to_ascii_uppercase())
-            .collect();
-        report
-            .findings
-            .retain(|f| !ignored.contains(&f.code.to_ascii_uppercase()));
-    }
+    let mut config = match cli.config {
+        Some(ref cfg_path) => match WardConfig::load_from_file(cfg_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => match WardConfig::load_from_root(&root) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    config.ignore_rules.extend(cli.ignore_rules.clone());
+
+    let registry = match RuleRegistry::with_extensions(&config, &cli.extra_rules) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+
+    let (program, report) = cargo_ward::analyze_path_with(&root, cli.include_tests, &config, &registry);
 
     if let Some(ref sarif_path) = cli.sarif {
         let sarif = to_sarif(&report, &root);
@@ -304,15 +380,20 @@ fn print_compiler_report(
         .filter(|r| r.status == "PROVED_UNSAFE")
         .count();
 
+    let sup_note = if report.suppressed_count > 0 {
+        format!(" | {} suppressed", report.suppressed_count)
+    } else {
+        String::new()
+    };
     if report.findings.is_empty() {
         println!(
-            "{green}VERIFIED CLEAN{reset}: 0 unsafe paths, {} proved-safe invariants ({} auth-dominated routes)",
+            "{green}VERIFIED CLEAN{reset}: 0 unsafe paths, {} proved-safe invariants ({} auth-dominated routes){sup_note}",
             report.proofs.len(),
             routes_safe
         );
     } else {
         println!(
-            "{red}SUMMARY{reset}: {} proved unsafe ({} critical, {} high, {} medium) | {} proved safe | routes: {} safe, {} unguarded",
+            "{red}SUMMARY{reset}: {} proved unsafe ({} critical, {} high, {} medium) | {} proved safe | routes: {} safe, {} unguarded{sup_note}",
             report.findings.len(),
             crit,
             high,
