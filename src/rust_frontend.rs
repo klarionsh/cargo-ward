@@ -4,9 +4,10 @@
 //! Preserves exact line/column spans via `proc-macro2` span-locations.
 
 use crate::ir::{
-    BasicBlock, BlockId, EdgeKind, FunctionIr, GuardFact, HardcodedSecretIr, IrStmt, ProgramIr,
-    RouteIr, RuleId, SourceSpan, TaintMask,
+    BasicBlock, BlockId, EdgeKind, FunctionIr, GuardFact, HardcodedSecretIr, IrStmt,
+    ModuleFindingIr, ProgramIr, RouteIr, RuleId, SourceSpan, TaintMask,
 };
+use crate::registry;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -60,11 +61,17 @@ pub fn parse_workspace(root: &Path) -> ProgramIr {
         }
     }
 
-    for (file_path, ast) in parsed_files {
+        for (file_path, ast) in parsed_files {
+        let is_build_script = file_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|n| n == "build.rs")
+            .unwrap_or(false);
         let mut ctx = FileLoweringCtx {
             file: file_path,
             const_paths: &const_paths,
             program: &mut program,
+            is_build_script,
         };
         ctx.visit_items(&ast.items, "", false);
     }
@@ -116,6 +123,7 @@ struct FileLoweringCtx<'a> {
     file: PathBuf,
     const_paths: &'a HashMap<String, String>,
     program: &'a mut ProgramIr,
+    is_build_script: bool,
 }
 
 impl<'a> FileLoweringCtx<'a> {
@@ -163,7 +171,7 @@ impl<'a> FileLoweringCtx<'a> {
                                 &m.sig.ident.to_string(),
                                 &next,
                                 &m.attrs,
-                                &m.sig.inputs,
+                                &m.sig,
                                 &m.block,
                                 m_test,
                                 self.span_of(&m.sig.ident),
@@ -171,13 +179,62 @@ impl<'a> FileLoweringCtx<'a> {
                         }
                     }
                 }
+                Item::Struct(st) if !in_test_mod && !has_test_attr(&st.attrs) => {
+                    self.check_debug_secret_struct(st, mod_prefix);
+                }
                 Item::Const(c) if !in_test_mod && !has_test_attr(&c.attrs) => {
                     self.check_hardcoded_secret_expr(&c.ident.to_string(), &c.expr);
                 }
                 Item::Static(st) if !in_test_mod && !has_test_attr(&st.attrs) => {
+                    if matches!(st.mutability, syn::StaticMutability::Mut(_)) {
+                        self.program.module_findings.push(ModuleFindingIr {
+                            rule: RuleId::MutableStaticGlobalUb,
+                            subject: st.ident.to_string(),
+                            detail: format!("Mutable global `static mut {}` declared outside tests.", st.ident),
+                            witness: "Concurrent reads/writes to `static mut` cause aliased mutable references (UB) and data races.".into(),
+                            span: self.span_of(&st.ident),
+                        });
+                    }
                     self.check_hardcoded_secret_expr(&st.ident.to_string(), &st.expr);
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn check_debug_secret_struct(&mut self, st: &syn::ItemStruct, mod_prefix: &str) {
+        if !has_derive_debug(&st.attrs) {
+            return;
+        }
+        let syn::Fields::Named(ref fields) = st.fields else {
+            return;
+        };
+        let struct_name = if mod_prefix.is_empty() {
+            st.ident.to_string()
+        } else {
+            format!("{mod_prefix}::{}", st.ident)
+        };
+        for field in &fields.named {
+            let Some(ref ident) = field.ident else {
+                continue;
+            };
+            let fname = ident.to_string();
+            let ty_str = type_to_compact_string(&field.ty);
+            if is_redacted_secret_wrapper(&ty_str) {
+                continue;
+            }
+            if is_struct_secret_field(&fname) {
+                self.program.module_findings.push(ModuleFindingIr {
+                    rule: RuleId::DebugDeriveOnSecretStruct,
+                    subject: format!("{struct_name}.{fname}"),
+                    detail: format!(
+                        "`#[derive(Debug)]` on `{struct_name}` exposes sensitive field `{fname}` (`{ty_str}`) in debug logs."
+                    ),
+                    witness: format!(
+                        "Logging `{struct_name}` with `{{:?}}` prints `{fname}` in cleartext."
+                    ),
+                    span: self.span_of(ident),
+                });
             }
         }
     }
@@ -188,7 +245,7 @@ impl<'a> FileLoweringCtx<'a> {
         }) = expr
         {
             let val = ls.value();
-            if let Some(kind) = detect_hardcoded_secret_literal(ident_name, &val) {
+            if let Some(kind) = registry::detect_secret_literal(ident_name, &val) {
                 let preview = if val.len() > 14 {
                     format!("{}...", &val[..10])
                 } else {
@@ -197,6 +254,14 @@ impl<'a> FileLoweringCtx<'a> {
                 self.program.hardcoded_secrets.push(HardcodedSecretIr {
                     kind: kind.into(),
                     snippet: format!("{ident_name} = \"{preview}\""),
+                    span: self.span_of(ls),
+                });
+            } else if let Some(kind) = registry::detect_db_uri_password(&val) {
+                self.program.module_findings.push(ModuleFindingIr {
+                    rule: RuleId::HardcodedDbUriPassword,
+                    subject: ident_name.to_string(),
+                    detail: format!("{kind} hardcoded in `{ident_name}`."),
+                    witness: format!("Static credentials embedded inside connection URI `{ident_name}`."),
                     span: self.span_of(ls),
                 });
             }
@@ -224,7 +289,7 @@ impl<'a> FileLoweringCtx<'a> {
             &name,
             mod_prefix,
             &f.attrs,
-            &f.sig.inputs,
+            &f.sig,
             &f.block,
             is_test,
             self.span_of(&f.sig.ident),
@@ -236,8 +301,8 @@ impl<'a> FileLoweringCtx<'a> {
         &mut self,
         name: &str,
         mod_prefix: &str,
-        _attrs: &[Attribute],
-        inputs: &syn::punctuated::Punctuated<FnArg, syn::Token![,]>,
+        attrs: &[Attribute],
+        sig: &syn::Signature,
         block: &Block,
         is_test: bool,
         span: SourceSpan,
@@ -247,14 +312,24 @@ impl<'a> FileLoweringCtx<'a> {
         } else {
             format!("{mod_prefix}::{name}")
         };
+        let is_async = sig.asyncness.is_some();
+        let is_extern_c = sig.abi.as_ref().map(|a| {
+            a.name
+                .as_ref()
+                .map(|n| n.value().starts_with('C'))
+                .unwrap_or(true)
+        }).unwrap_or(false);
+        let is_mcp_tool = has_mcp_tool_attr(attrs)
+            || name.to_ascii_lowercase().starts_with("mcp_tool_")
+            || name.to_ascii_lowercase() == "handle_mcp_tool";
 
         let mut builder = CfgBuilder::new(self.file.clone(), self.const_paths);
         let entry = builder.new_block();
         let mut params = Vec::new();
-        let mut is_handler_like = false;
+        let mut is_handler_like = is_mcp_tool;
         let mut has_auth_extractor = false;
 
-        for arg in inputs {
+        for arg in &sig.inputs {
             if let FnArg::Typed(pt) = arg {
                 let ty_str = type_to_compact_string(&pt.ty);
                 let bound_vars = collect_pat_idents(&pt.pat);
@@ -274,6 +349,18 @@ impl<'a> FileLoweringCtx<'a> {
                                 var: v.clone(),
                                 mask: TaintMask::ALL_INPUT,
                                 label: format!("HTTP extractor `{ty_str}`"),
+                                span: self.span_of(pt),
+                            },
+                        );
+                    }
+                } else if is_mcp_tool && !ty_str.contains("State") && !ty_str.contains("Context") {
+                    for v in &bound_vars {
+                        builder.push_stmt(
+                            entry,
+                            IrStmt::TaintSource {
+                                var: v.clone(),
+                                mask: TaintMask::ALL_INPUT.union(TaintMask::MCP_TOOL),
+                                label: format!("MCP tool argument `{v}: {ty_str}`"),
                                 span: self.span_of(pt),
                             },
                         );
@@ -300,6 +387,10 @@ impl<'a> FileLoweringCtx<'a> {
         builder.fn_name = name.to_string();
         builder.is_handler_like = is_handler_like;
         builder.is_test = is_test;
+        builder.is_async = is_async;
+        builder.is_extern_c = is_extern_c;
+        builder.is_mcp_tool = is_mcp_tool;
+        builder.is_build_script = self.is_build_script;
         let _exit = builder.lower_block(entry, block);
 
         if !is_test {
@@ -335,7 +426,13 @@ struct CfgBuilder<'a> {
     hardcoded_secrets: Vec<HardcodedSecretIr>,
     is_handler_like: bool,
     is_test: bool,
+    is_async: bool,
+    is_extern_c: bool,
+    is_mcp_tool: bool,
+    is_build_script: bool,
     in_unsafe: bool,
+    in_catch_unwind: bool,
+    active_std_mutex_guard: Option<String>,
 }
 
 impl<'a> CfgBuilder<'a> {
@@ -350,7 +447,13 @@ impl<'a> CfgBuilder<'a> {
             hardcoded_secrets: Vec::new(),
             is_handler_like: false,
             is_test: false,
+            is_async: false,
+            is_extern_c: false,
+            is_mcp_tool: false,
+            is_build_script: false,
             in_unsafe: false,
+            in_catch_unwind: false,
+            active_std_mutex_guard: None,
         }
     }
 
@@ -386,6 +489,7 @@ impl<'a> CfgBuilder<'a> {
     }
 
     fn lower_block(&mut self, mut cur: BlockId, block: &Block) -> BlockId {
+        let saved_guard = self.active_std_mutex_guard.clone();
         let len = block.stmts.len();
         for (idx, stmt) in block.stmts.iter().enumerate() {
             if self.blocks[cur].terminates {
@@ -431,6 +535,7 @@ impl<'a> CfgBuilder<'a> {
                 Stmt::Item(_) => {}
             }
         }
+        self.active_std_mutex_guard = saved_guard;
         cur
     }
 
@@ -441,14 +546,14 @@ impl<'a> CfgBuilder<'a> {
         rhs: &Expr,
         span: SourceSpan,
     ) -> BlockId {
-        // Check for hardcoded secrets in local `let secret = "..."`
+        // Check for hardcoded secrets & DB URI passwords in local `let secret = "..."`
         if !self.is_test && lhs_vars.len() == 1 {
             if let Expr::Lit(ExprLit {
                 lit: Lit::Str(ls), ..
             }) = rhs
             {
                 let val = ls.value();
-                if let Some(kind) = detect_hardcoded_secret_literal(&lhs_vars[0], &val) {
+                if let Some(kind) = registry::detect_secret_literal(&lhs_vars[0], &val) {
                     let preview = if val.len() > 14 {
                         format!("{}...", &val[..10])
                     } else {
@@ -459,6 +564,51 @@ impl<'a> CfgBuilder<'a> {
                         snippet: format!("{} = \"{preview}\"", lhs_vars[0]),
                         span: self.span_of(ls),
                     });
+                } else if let Some(kind) = registry::detect_db_uri_password(&val) {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::HardcodedDbUriPassword,
+                            detail: format!("{kind} hardcoded in `{}`.", lhs_vars[0]),
+                            witness: format!(
+                                "Static credentials embedded inside connection URI `{}`.",
+                                lhs_vars[0]
+                            ),
+                            span: self.span_of(ls),
+                        },
+                    );
+                }
+            }
+        }
+
+        // Track `std::sync::Mutex::lock()` guard acquisition inside `async fn`
+        if self.is_async && !self.is_test && lhs_vars.len() == 1 {
+            let rhs_txt = compact_expr_snippet(rhs).to_ascii_lowercase();
+            let is_sync_lock = (rhs_txt.contains(".lock().unwrap")
+                || rhs_txt.contains(".lock().expect")
+                || rhs_txt.contains(".lock()?"))
+                && !rhs_txt.contains(".await");
+            if is_sync_lock {
+                self.active_std_mutex_guard = Some(lhs_vars[0].clone());
+            }
+        }
+
+        // Track system prompt interpolation (`let system_prompt = format!("... {}", tainted)`)
+        if !self.is_test && lhs_vars.len() == 1 && expr_is_dynamic_format(rhs) {
+            let lhs_l = lhs_vars[0].to_ascii_lowercase();
+            if lhs_l.contains("system_prompt") || lhs_l == "sys_prompt" {
+                let vars = collect_expr_idents(rhs);
+                if !vars.is_empty() {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::SystemPromptInjection,
+                            sink_name: format!("system prompt `{}`", lhs_vars[0]),
+                            arg_vars: vars,
+                            statically_safe_reason: None,
+                            span: span.clone(),
+                        },
+                    );
                 }
             }
         }
@@ -692,12 +842,49 @@ impl<'a> CfgBuilder<'a> {
                 }
                 cur
             }
-            Expr::Await(ea) => self.lower_expr(cur, &ea.base),
+            Expr::Await(ea) => {
+                if self.is_async && !self.is_test {
+                    if let Some(ref g) = self.active_std_mutex_guard {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::StdMutexAcrossAwait,
+                                detail: format!(
+                                    "Synchronous `MutexGuard` `{g}` remains held across `.await` in `async fn`."
+                                ),
+                                witness: format!(
+                                    "Holding `{g}` across `.await` can deadlock Tokio worker threads."
+                                ),
+                                span: self.span_of(ea),
+                            },
+                        );
+                    }
+                }
+                self.lower_expr(cur, &ea.base)
+            }
             Expr::Reference(er) => self.lower_expr(cur, &er.expr),
             Expr::Paren(ep) => self.lower_expr(cur, &ep.expr),
             Expr::Unary(eu) => self.lower_expr(cur, &eu.expr),
             Expr::Cast(ec) => self.lower_expr(cur, &ec.expr),
             Expr::Assign(ea) => {
+                // Detect `validation.validate_exp = false` / `validation.validate_nbf = false`
+                if !self.is_test {
+                    let lhs_txt = compact_expr_snippet(&ea.left).to_ascii_lowercase();
+                    let rhs_txt = compact_expr_snippet(&ea.right).to_ascii_lowercase();
+                    if (lhs_txt.ends_with(".validate_exp") || lhs_txt.ends_with(".validate_nbf"))
+                        && rhs_txt == "false"
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::JwtExpirationDisabled,
+                                detail: format!("JWT `{lhs_txt} = false` disables token expiration/lifetime verification."),
+                                witness: "Expired or stolen JWT tokens remain accepted indefinitely.".into(),
+                                span: self.span_of(ea),
+                            },
+                        );
+                    }
+                }
                 let lhs = collect_expr_idents(&ea.left);
                 self.lower_assignment(cur, &lhs, &ea.right, self.span_of(ea))
             }
@@ -765,6 +952,35 @@ impl<'a> CfgBuilder<'a> {
                 cur
             }
             Expr::Tuple(et) => {
+                // Check for `(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:?}"))` error debug leak
+                if self.is_handler_like && !self.is_test && et.elems.len() == 2 {
+                    let first_txt = compact_expr_snippet(&et.elems[0]);
+                    if first_txt.contains("StatusCode::") {
+                        if let Expr::Macro(em) = &et.elems[1] {
+                            let mname = em
+                                .mac
+                                .path
+                                .segments
+                                .last()
+                                .map(|s| s.ident.to_string())
+                                .unwrap_or_default();
+                            if mname == "format" {
+                                let toks = em.mac.tokens.to_string();
+                                if toks.contains(":?}") || toks.contains(":#?}") {
+                                    self.push_stmt(
+                                        cur,
+                                        IrStmt::ConfigFinding {
+                                            rule: RuleId::ErrorDebugLeakInResponse,
+                                            detail: "HTTP error response formats internal error with `{:?}` Debug representation.".into(),
+                                            witness: "Internal stack, SQL query or filesystem paths leak in HTTP response body.".into(),
+                                            span: self.span_of(em),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 for e in &et.elems {
                     cur = self.lower_expr(cur, e);
                 }
@@ -782,12 +998,31 @@ impl<'a> CfgBuilder<'a> {
     }
 
     fn lower_call_expr(&mut self, mut cur: BlockId, ec: &ExprCall) -> BlockId {
+        let callee = expr_path_string(&ec.func);
+        let short = callee.rsplit("::").next().unwrap_or(&callee);
+
+        // If entering `std::panic::catch_unwind(...)`, mark scope safe for `extern "C"` panics
+        let is_catch_unwind = short == "catch_unwind";
+        let prev_catch = self.in_catch_unwind;
+        if is_catch_unwind {
+            self.in_catch_unwind = true;
+        }
         for arg in &ec.args {
             cur = self.lower_expr(cur, arg);
         }
-        let callee = expr_path_string(&ec.func);
+        self.in_catch_unwind = prev_catch;
+
         let all_arg_vars: Vec<String> = ec.args.iter().flat_map(collect_expr_idents).collect();
         let span = self.span_of(ec);
+
+        // Release tracked `std::sync::Mutex` guard if explicitly passed to `drop(guard)`
+        if short == "drop" {
+            if let Some(ref active) = self.active_std_mutex_guard {
+                if all_arg_vars.iter().any(|v| v == active) {
+                    self.active_std_mutex_guard = None;
+                }
+            }
+        }
 
         // Emit call for interprocedural auth/CSRF tracking
         if !callee.is_empty() {
@@ -802,145 +1037,129 @@ impl<'a> CfgBuilder<'a> {
             );
         }
 
-        // Check security sinks by canonical Rust path
-        let short = callee.rsplit("::").next().unwrap_or(&callee);
+        // Supply-chain check inside `build.rs`: outbound network or shell download tools
+        if self.is_build_script && !self.is_test {
+            let is_net = callee.starts_with("reqwest::")
+                || callee.starts_with("ureq::")
+                || callee.contains("TcpStream::connect");
+            let is_dl_cmd = matches!(
+                callee.as_str(),
+                "Command::new" | "std::process::Command::new"
+            ) && ec
+                .args
+                .first()
+                .map(|a| {
+                    let s = compact_expr_snippet(a).to_ascii_lowercase();
+                    s.contains("\"curl\"") || s.contains("\"wget\"")
+                })
+                .unwrap_or(false);
+            if is_net || is_dl_cmd {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::BuildScriptSupplyChain,
+                        detail: format!("`build.rs` invokes `{callee}` for outbound network/download at compile time."),
+                        witness: "Build script fetches unverified remote content during `cargo build`.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+        }
 
-        // 1. SQL Injection sinks
-        if matches!(
-            callee.as_str(),
-            "sqlx::raw_sql"
-                | "sqlx::query"
-                | "sqlx::query_as"
-                | "sqlx::query_scalar"
-                | "diesel::sql_query"
-                | "sea_orm::Statement::from_string"
-                | "Statement::from_string"
-                | "raw_sql"
-                | "sql_query"
-        ) {
-            let sql_arg_idx = if callee.ends_with("from_string") && ec.args.len() >= 2 {
-                1
-            } else {
-                0
-            };
-            if let Some(first_arg) = ec.args.get(sql_arg_idx) {
-                if expr_is_string_literal(first_arg) {
+        // Declarative Registry Call-Sink Lookup (SQL, NoSQL, FS, CMD, SSRF, Deser, rkyv, SSTI, Script, XSS, Regex, Alloc)
+        if let Some(spec) = registry::lookup_call_sink(&callee) {
+            if let Some(target_arg) = ec.args.get(spec.arg_idx) {
+                // Also detect predictable `/tmp/` hardcoded writes (`WARD-TEMPFILE-043`)
+                if !self.is_test
+                    && matches!(
+                        callee.as_str(),
+                        "fs::write"
+                            | "std::fs::write"
+                            | "tokio::fs::write"
+                            | "File::create"
+                            | "std::fs::File::create"
+                    )
+                {
+                    if let Expr::Lit(ExprLit {
+                        lit: Lit::Str(ls), ..
+                    }) = target_arg
+                    {
+                        if ls.value().starts_with("/tmp/") {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::InsecureTempFile,
+                                    detail: format!("Predictable hardcoded temp file `{}` created via `{callee}`.", ls.value()),
+                                    witness: "Fixed `/tmp/` path is vulnerable to symlink attacks and cross-user clobbering.".into(),
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+                if expr_is_string_literal(target_arg) {
+                    if spec.literal_proves_safe {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: spec.rule,
+                                sink_name: callee.clone(),
+                                arg_vars: Vec::new(),
+                                statically_safe_reason: Some(spec.safe_reason.into()),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                } else if spec.rule == RuleId::UnboundedAllocation
+                    && expr_is_existing_collection_len(target_arg)
+                {
                     self.push_stmt(
                         cur,
                         IrStmt::Sink {
-                            rule: RuleId::SqlInjection,
+                            rule: spec.rule,
                             sink_name: callee.clone(),
                             arg_vars: Vec::new(),
                             statically_safe_reason: Some(
-                                "compile-time literal SQL query string".into(),
+                                "capacity bounded by existing in-memory `.len()`".into(),
                             ),
-                            span,
+                            span: span.clone(),
                         },
                     );
                 } else {
+                    let arg_ids = collect_expr_idents(target_arg);
                     self.push_stmt(
                         cur,
                         IrStmt::Sink {
-                            rule: RuleId::SqlInjection,
+                            rule: spec.rule,
                             sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
+                            arg_vars: arg_ids.clone(),
                             statically_safe_reason: None,
-                            span,
+                            span: span.clone(),
                         },
                     );
+                    if self.is_mcp_tool
+                        && matches!(
+                            spec.rule,
+                            RuleId::CommandInjection | RuleId::PathTraversal | RuleId::Ssrf
+                        )
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::McpToolCommandInjection,
+                                sink_name: format!("MCP tool -> {callee}"),
+                                arg_vars: arg_ids,
+                                statically_safe_reason: None,
+                                span,
+                            },
+                        );
+                    }
                 }
             }
             return cur;
         }
 
-        // 2. Path traversal / filesystem sinks
-        if matches!(
-            callee.as_str(),
-            "fs::read"
-                | "fs::read_to_string"
-                | "fs::write"
-                | "fs::remove_file"
-                | "fs::remove_dir_all"
-                | "fs::metadata"
-                | "std::fs::read"
-                | "std::fs::read_to_string"
-                | "std::fs::write"
-                | "std::fs::remove_file"
-                | "tokio::fs::read"
-                | "tokio::fs::read_to_string"
-                | "tokio::fs::write"
-                | "tokio::fs::remove_file"
-                | "File::open"
-                | "File::create"
-                | "std::fs::File::open"
-                | "tokio::fs::File::open"
-        ) {
-            if let Some(first_arg) = ec.args.first() {
-                if !expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::PathTraversal,
-                            sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
-                            statically_safe_reason: None,
-                            span,
-                        },
-                    );
-                }
-            }
-            return cur;
-        }
-
-        // 3. OS Command Injection sinks
-        if matches!(
-            callee.as_str(),
-            "Command::new" | "std::process::Command::new" | "tokio::process::Command::new"
-        ) {
-            if let Some(first_arg) = ec.args.first() {
-                if !expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::CommandInjection,
-                            sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
-                            statically_safe_reason: None,
-                            span,
-                        },
-                    );
-                }
-            }
-            return cur;
-        }
-
-        // 4. SSRF sinks
-        if matches!(
-            callee.as_str(),
-            "reqwest::get"
-                | "TcpStream::connect"
-                | "std::net::TcpStream::connect"
-                | "tokio::net::TcpStream::connect"
-                | "UdpSocket::connect"
-        ) {
-            if let Some(first_arg) = ec.args.first() {
-                if !expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::Ssrf,
-                            sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
-                            statically_safe_reason: None,
-                            span,
-                        },
-                    );
-                }
-            }
-            return cur;
-        }
-
-        // 5. Open Redirect sinks
+        // Open Redirect sinks (with compile-time fixed relative-prefix proof)
         if matches!(
             callee.as_str(),
             "Redirect::to"
@@ -978,37 +1197,19 @@ impl<'a> CfgBuilder<'a> {
             return cur;
         }
 
-        // 6. Unbounded binary deserialization (bincode OOM DoS on untrusted bytes)
+        // Permissive CORS (`CorsLayer::permissive()`, `Cors::permissive()`)
         if matches!(
             callee.as_str(),
-            "bincode::deserialize"
-                | "bincode::deserialize_from"
-                | "bincode::serde::decode_from_slice"
+            "CorsLayer::permissive"
+                | "tower_http::cors::CorsLayer::permissive"
+                | "Cors::permissive"
+                | "actix_cors::Cors::permissive"
         ) {
-            if let Some(first_arg) = ec.args.first() {
-                if !expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::UnboundedDeserialization,
-                            sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
-                            statically_safe_reason: None,
-                            span,
-                        },
-                    );
-                }
-            }
-            return cur;
-        }
-
-        // 7. Permissive CORS (`CorsLayer::permissive()`)
-        if callee == "CorsLayer::permissive" || callee == "tower_http::cors::CorsLayer::permissive" {
             self.push_stmt(
                 cur,
                 IrStmt::ConfigFinding {
                     rule: RuleId::PermissiveCors,
-                    detail: "CorsLayer::permissive() allows any origin, method and header.".into(),
+                    detail: format!("{callee}() allows any origin, method and header."),
                     witness: "Cross-origin requests from arbitrary untrusted domains are permitted.".into(),
                     span,
                 },
@@ -1016,7 +1217,7 @@ impl<'a> CfgBuilder<'a> {
             return cur;
         }
 
-        // 8. JWT signature bypass (`jsonwebtoken::dangerous::insecure_decode`, `Algorithm::None`)
+        // JWT signature bypass (`jsonwebtoken::dangerous::insecure_decode`, `Algorithm::None`)
         if !self.is_test
             && (matches!(
                 callee.as_str(),
@@ -1044,73 +1245,278 @@ impl<'a> CfgBuilder<'a> {
             return cur;
         }
 
-        // 9. Reflected/stored HTML XSS (`axum::response::Html(...)`, `Html(...)`, `PreEscaped(...)`)
-        if matches!(
-            callee.as_str(),
-            "Html" | "axum::response::Html" | "response::Html" | "PreEscaped" | "maud::PreEscaped"
-        ) {
-            if let Some(first_arg) = ec.args.first() {
-                if expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::HtmlXss,
-                            sink_name: callee.clone(),
-                            arg_vars: Vec::new(),
-                            statically_safe_reason: Some("compile-time literal HTML response".into()),
-                            span,
-                        },
-                    );
-                } else {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::HtmlXss,
-                            sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
-                            statically_safe_reason: None,
-                            span,
-                        },
-                    );
-                }
-            }
-            return cur;
-        }
-
-        // 10. Weak cryptographic hash / broken cipher (`MD5`, `SHA-1`, `DES`, `RC4`)
+        // Weak cryptographic hashes (`WARD-HASH-016` / CWE-328)
         if !self.is_test
             && !self.fn_name.to_ascii_lowercase().contains("websocket")
             && !self.fn_name.to_ascii_lowercase().contains("ws_accept")
-            && matches!(
-                callee.as_str(),
-                "md5::compute"
-                    | "Md5::new"
-                    | "Md5::digest"
-                    | "md5::Md5::new"
-                    | "md5::Md5::digest"
-                    | "Sha1::new"
-                    | "Sha1::digest"
-                    | "sha1::Sha1::new"
-                    | "sha1::Sha1::digest"
-                    | "Des::new"
-                    | "des::Des::new"
-                    | "Rc4::new"
-                    | "rc4::Rc4::new"
-            )
+            && registry::is_weak_hash_call(&callee)
         {
             self.push_stmt(
                 cur,
                 IrStmt::ConfigFinding {
                     rule: RuleId::WeakCryptoHash,
-                    detail: format!("Weak/broken cryptographic primitive `{callee}` invoked outside test code."),
-                    witness: format!("`{callee}` is vulnerable to practical collision or key-recovery attacks."),
+                    detail: format!("Broken cryptographic hash `{callee}` invoked outside tests."),
+                    witness: format!("`{callee}` is vulnerable to practical collision attacks."),
                     span,
                 },
             );
             return cur;
         }
 
-        // 11. Deterministic / constant-seed PRNG (`seed_from_u64(0)`, `SmallRng` in security function)
+        // Broken ciphers & ECB / PKCS#1 v1.5 modes (`WARD-CIPHER-030` / CWE-327)
+        if !self.is_test && registry::is_weak_cipher_call(&callee) {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::BrokenCipherMode,
+                    detail: format!("Broken cipher or insecure mode `{callee}` invoked outside tests."),
+                    witness: format!("`{callee}` leaks plaintext blocks or permits padding/key-recovery attacks."),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // Hardcoded static IV or AEAD Nonce (`WARD-STATICIV-031` / CWE-329)
+        if !self.is_test
+            && matches!(
+                callee.as_str(),
+                "Nonce::from_slice"
+                    | "aead::Nonce::from_slice"
+                    | "aes_gcm::Nonce::from_slice"
+                    | "chacha20poly1305::Nonce::from_slice"
+            )
+            && ec.args.first().map(expr_is_byte_or_const_array).unwrap_or(false)
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::StaticIvOrNonce,
+                    detail: format!("Hardcoded constant byte slice passed to `{callee}`."),
+                    witness: "Reusing a static AEAD nonce compromises confidentiality and forgery protection.".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // Hardcoded cryptographic signing/encryption key literal (`WARD-HARDKEY-034` / CWE-321)
+        if !self.is_test
+            && matches!(
+                callee.as_str(),
+                "EncodingKey::from_secret"
+                    | "DecodingKey::from_secret"
+                    | "jsonwebtoken::EncodingKey::from_secret"
+                    | "jsonwebtoken::DecodingKey::from_secret"
+                    | "Hmac::new_from_slice"
+                    | "Aes256Gcm::new_from_slice"
+                    | "Aes128Gcm::new_from_slice"
+                    | "ChaCha20Poly1305::new_from_slice"
+            )
+            && ec
+                .args
+                .first()
+                .map(|a| expr_is_byte_or_const_array(a) || expr_is_string_literal(a))
+                .unwrap_or(false)
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::HardcodedCryptoKey,
+                    detail: format!("Hardcoded literal key passed to `{callee}` outside test code."),
+                    witness: "Static cryptographic key committed in source enables offline forgery/decryption.".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // Weak RSA key size < 2048 bits (`WARD-WEAKKEY-032` / CWE-326)
+        if !self.is_test
+            && (callee == "RsaPrivateKey::new" || callee == "rsa::RsaPrivateKey::new")
+        {
+            if let Some(bits) = ec.args.get(1).and_then(expr_int_value) {
+                if bits < 2048 {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::WeakAsymmetricKeySize,
+                            detail: format!("RSA key size `{bits}` bits is below the 2048-bit security floor."),
+                            witness: format!("{bits}-bit RSA modulus is vulnerable to practical factorization."),
+                            span,
+                        },
+                    );
+                    return cur;
+                }
+            }
+        }
+
+        // Weak password KDF (`WARD-WEAKKDF-033` / CWE-916)
+        if !self.is_test {
+            if matches!(callee.as_str(), "bcrypt::hash" | "bcrypt::hash_with_salt") {
+                if let Some(cost) = ec.args.get(1).and_then(expr_int_value) {
+                    if cost < 10 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WeakPasswordKdf,
+                                detail: format!("`{callee}` uses weak bcrypt cost factor `{cost}` (< 10)."),
+                                witness: "Low bcrypt cost enables rapid offline GPU password cracking.".into(),
+                                span,
+                            },
+                        );
+                        return cur;
+                    }
+                }
+            }
+            if matches!(callee.as_str(), "Sha256::digest" | "sha2::Sha256::digest" | "blake3::hash") {
+                let arg_txt = ec
+                    .args
+                    .first()
+                    .map(|a| compact_expr_snippet(a).to_ascii_lowercase())
+                    .unwrap_or_default();
+                if arg_txt.contains("password") || arg_txt.contains("passwd") {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::WeakPasswordKdf,
+                            detail: format!("Fast unsalted hash `{callee}` used directly on password input."),
+                            witness: "Fast cryptographic hashes lack memory hardness and enable billions of guesses/sec on GPUs.".into(),
+                            span,
+                        },
+                    );
+                    return cur;
+                }
+            }
+        }
+
+        // Debug / env-flag authentication bypass (`WARD-AUTHBYPASS-029` / CWE-288)
+        if !self.is_test && matches!(callee.as_str(), "env::var" | "std::env::var" | "env::var_os") {
+            if let Some(Expr::Lit(ExprLit {
+                lit: Lit::Str(ls), ..
+            })) = ec.args.first()
+            {
+                let v = ls.value().to_ascii_uppercase();
+                if matches!(
+                    v.as_str(),
+                    "SKIP_AUTH" | "DISABLE_AUTH" | "AUTH_BYPASS" | "BYPASS_AUTH" | "NO_AUTH"
+                ) {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::DebugAuthBypass,
+                            detail: format!("Environment variable `{v}` used as an authentication bypass toggle."),
+                            witness: format!("Setting `{v}=1` disables authentication checks in production."),
+                            span,
+                        },
+                    );
+                    return cur;
+                }
+            }
+        }
+
+        // Deprecated / uninitialized memory UB (`WARD-UNINIT-037` / CWE-908)
+        if !self.is_test
+            && matches!(
+                callee.as_str(),
+                "mem::uninitialized" | "std::mem::uninitialized" | "core::mem::uninitialized"
+            )
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::UninitializedMemoryUb,
+                    detail: format!("`{callee}()` creates immediately invalid uninitialized memory (UB)."),
+                    witness: "Constructing uninitialized values causes instant Rust undefined behavior.".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // World-writable permissions `0o777` / `0o666` (`WARD-CHMOD-044` / CWE-732)
+        if !self.is_test
+            && (callee == "Permissions::from_mode"
+                || callee == "std::os::unix::fs::PermissionsExt::from_mode")
+        {
+            if let Some(mode) = ec.args.first().and_then(expr_int_value) {
+                if (mode & 0o002) != 0 {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::WorldWritablePermissions,
+                            detail: format!("World-writable permission mode `0o{mode:o}` set via `{callee}`."),
+                            witness: "Any local user or compromised process can modify the world-writable file.".into(),
+                            span,
+                        },
+                    );
+                    return cur;
+                }
+            }
+        }
+
+        // Disabled HTTP body size limits (`WARD-BODYLIMIT-045` / CWE-770)
+        if !self.is_test
+            && (callee == "DefaultBodyLimit::disable"
+                || callee == "axum::extract::DefaultBodyLimit::disable"
+                || ((callee == "to_bytes" || callee == "axum::body::to_bytes")
+                    && ec
+                        .args
+                        .get(1)
+                        .map(|a| compact_expr_snippet(a).contains("usize::MAX"))
+                        .unwrap_or(false)))
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::DisabledBodyLimit,
+                    detail: format!("`{callee}` disables HTTP request body size limits."),
+                    witness: "Single unbounded POST request exhausts server memory (OOM DoS).".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // Memory leak inside HTTP handler (`WARD-LEAK-047` / CWE-401)
+        if self.is_handler_like
+            && !self.is_test
+            && matches!(
+                callee.as_str(),
+                "Box::leak" | "Vec::leak" | "String::leak" | "mem::forget" | "std::mem::forget"
+            )
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::HandlerMemoryLeak,
+                    detail: format!("`{callee}` called inside request handler leaks heap memory permanently."),
+                    witness: "Repeated requests leak memory without bound until OOM kill.".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // Blocking call inside `async fn` (`WARD-ASYNCBLOCK-048` / CWE-400)
+        if self.is_async
+            && !self.is_test
+            && (matches!(callee.as_str(), "std::thread::sleep" | "thread::sleep")
+                || callee.starts_with("reqwest::blocking::"))
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::BlockingCallInAsync,
+                    detail: format!("Blocking call `{callee}` invoked inside `async fn`."),
+                    witness: "Blocks Tokio worker thread and starves concurrent async tasks.".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // Deterministic / constant-seed PRNG (`seed_from_u64(0)`, `SmallRng` in security function)
         if !self.is_test {
             let is_const_seed = (callee.ends_with("::seed_from_u64") || short == "seed_from_u64")
                 && ec
@@ -1140,46 +1546,7 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // 12. Dynamic regular expression compilation / ReDoS (`Regex::new`, `fancy_regex::Regex::new`)
-        if matches!(
-            callee.as_str(),
-            "Regex::new"
-                | "regex::Regex::new"
-                | "RegexSet::new"
-                | "regex::RegexSet::new"
-                | "fancy_regex::Regex::new"
-                | "RegexBuilder::new"
-                | "regex::RegexBuilder::new"
-        ) {
-            if let Some(first_arg) = ec.args.first() {
-                if expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::DynamicRegexDos,
-                            sink_name: callee.clone(),
-                            arg_vars: Vec::new(),
-                            statically_safe_reason: Some("compile-time literal regular expression".into()),
-                            span,
-                        },
-                    );
-                } else {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::DynamicRegexDos,
-                            sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
-                            statically_safe_reason: None,
-                            span,
-                        },
-                    );
-                }
-            }
-            return cur;
-        }
-
-        // 13. Unsafe memory sinks when inside `unsafe { ... }`
+        // Unsafe memory sinks when inside `unsafe { ... }`
         if self.in_unsafe
             && matches!(
                 short,
@@ -1301,6 +1668,92 @@ impl<'a> CfgBuilder<'a> {
                     },
                 );
             }
+            // Detect `CString::new(...).unwrap().as_ptr()` immediate use-after-free (`WARD-CSTRUAF-038` / CWE-416)
+            if method == "as_ptr" {
+                let recv_txt = compact_expr_snippet(&emc.receiver);
+                if recv_txt.contains("CString::new(") {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::CStringUseAfterFree,
+                            detail: "Temporary `CString::new(...)` dropped immediately after `.as_ptr()`, yielding a dangling FFI pointer.".into(),
+                            witness: "Passing the dangling `*const c_char` into C FFI causes immediate use-after-free UB.".into(),
+                            span: self.span_of(emc),
+                        },
+                    );
+                }
+            }
+            // Detect unbounded decompression bomb (`GzDecoder::new(...).read_to_end(...)` without `.take(...)`)
+            if matches!(method.as_str(), "read_to_end" | "read_to_string") {
+                let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+                let is_decomp = recv_txt.contains("gzdecoder")
+                    || recv_txt.contains("zlibdecoder")
+                    || recv_txt.contains("deflatedecoder")
+                    || recv_txt.contains("zstd::decoder")
+                    || recv_txt.contains("brotlidecompressor");
+                if is_decomp && !recv_txt.contains(".take(") {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::DecompressionBomb,
+                            detail: format!("Decompressor `.{method}()` called without a `.take(MAX_BYTES)` cap."),
+                            witness: "Small compressed payload expands to gigabytes in RAM, crashing the service.".into(),
+                            span: self.span_of(emc),
+                        },
+                    );
+                }
+            }
+            // Detect cleartext HTTP with Authorization/Bearer/Basic credentials (`WARD-CLEARTEXT-035`)
+            if matches!(method.as_str(), "bearer_auth" | "basic_auth") {
+                let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+                if recv_txt.contains("\"http://")
+                    && !recv_txt.contains("http://localhost")
+                    && !recv_txt.contains("http://127.0.0.1")
+                    && !recv_txt.contains("http://[::1]")
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::CleartextSecretTransmission,
+                            detail: format!("`.{method}(...)` sends credentials over unencrypted `http://`."),
+                            witness: "Authorization header transmitted in cleartext over the network.".into(),
+                            span: self.span_of(emc),
+                        },
+                    );
+                }
+            }
+            // Detect weak TLS 1.0 / 1.1 downgrade (`WARD-OLDTLS-036`)
+            if matches!(method.as_str(), "min_tls_version" | "min_protocol_version")
+                && (arg0_txt.contains("tls_1_0")
+                    || arg0_txt.contains("tls_1_1")
+                    || arg0_txt.contains("tlsv10")
+                    || arg0_txt.contains("tlsv11"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::WeakTlsProtocolVersion,
+                        detail: format!("`.{method}({arg0_txt})` permits deprecated TLS 1.0/1.1."),
+                        witness: "Network attacker can downgrade TLS connections to broken cipher suites.".into(),
+                        span: self.span_of(emc),
+                    },
+                );
+            }
+            // Detect uncaught `.unwrap()` / `.expect()` inside `extern "C"` FFI boundary (`WARD-FFIPANIC-039`)
+            if self.is_extern_c
+                && !self.in_catch_unwind
+                && matches!(method.as_str(), "unwrap" | "expect")
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::FfiUncaughtPanicUb,
+                        detail: format!("`.{method}()` inside `extern \"C\"` function without `catch_unwind`."),
+                        witness: "Unwinding across C FFI boundary triggers immediate undefined behavior.".into(),
+                        span: self.span_of(emc),
+                    },
+                );
+            }
             // Detect insecure cookie security flags (`http_only(false)` / `secure(false)` on cookie builders)
             if matches!(method.as_str(), "http_only" | "secure") && arg0_txt == "false" {
                 let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
@@ -1418,30 +1871,30 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // 2. Dynamic SQL execution methods (`conn.execute(&tainted)`, `execute_batch`, `simple_query`, `query_raw`)
-        if matches!(
-            method.as_str(),
-            "execute_batch" | "simple_query" | "query_raw" | "raw_sql"
-        ) {
-            if let Some(first_arg) = emc.args.first() {
-                if expr_is_string_literal(first_arg) {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::Sink {
-                            rule: RuleId::SqlInjection,
-                            sink_name: format!(".{method}()"),
-                            arg_vars: Vec::new(),
-                            statically_safe_reason: Some("static literal SQL statement".into()),
-                            span,
-                        },
-                    );
+        // 2. Declarative Registry Method-Sink Lookup (SQL, SSTI, Script eval, LDAP, Email)
+        let recv_lower = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+        if let Some(spec) = registry::lookup_method_sink(&method, &recv_lower) {
+            if let Some(target_arg) = emc.args.get(spec.arg_idx) {
+                if expr_is_string_literal(target_arg) {
+                    if spec.literal_proves_safe {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: spec.rule,
+                                sink_name: format!(".{method}()"),
+                                arg_vars: Vec::new(),
+                                statically_safe_reason: Some(spec.safe_reason.into()),
+                                span,
+                            },
+                        );
+                    }
                 } else {
                     self.push_stmt(
                         cur,
                         IrStmt::Sink {
-                            rule: RuleId::SqlInjection,
+                            rule: spec.rule,
                             sink_name: format!(".{method}()"),
-                            arg_vars: collect_expr_idents(first_arg),
+                            arg_vars: collect_expr_idents(target_arg),
                             statically_safe_reason: None,
                             span,
                         },
@@ -1577,6 +2030,22 @@ impl<'a> CfgBuilder<'a> {
                     );
                 }
             }
+        }
+        // Uncaught `panic!`, `todo!`, `unimplemented!`, `unreachable!` inside `extern "C"` FFI
+        if self.is_extern_c
+            && !self.in_catch_unwind
+            && !self.is_test
+            && matches!(name.as_str(), "panic" | "todo" | "unimplemented" | "unreachable")
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::FfiUncaughtPanicUb,
+                    detail: format!("`{name}!()` invoked inside `extern \"C\"` function without `catch_unwind`."),
+                    witness: "Panicking across C FFI boundary triggers undefined behavior.".into(),
+                    span: self.span_of(mac),
+                },
+            );
         }
         // Cleartext secret/credential logging check (`info!`, `warn!`, `error!`, `debug!`, `trace!`, `println!`, `eprintln!`)
         if !self.is_test
@@ -1818,60 +2287,6 @@ fn is_secret_var_name(name: &str) -> bool {
         || lower == "refresh_token"
 }
 
-fn detect_hardcoded_secret_literal(ident: &str, val: &str) -> Option<&'static str> {
-    if val.len() < 16 {
-        return None;
-    }
-    if val.starts_with("sk_live_") || val.starts_with("rk_live_") {
-        return Some("Stripe live secret key");
-    }
-    if val.starts_with("sk-ant-api03-") {
-        return Some("Anthropic API key");
-    }
-    if val.starts_with("sk-proj-") && val.len() >= 32 {
-        return Some("OpenAI project API key");
-    }
-    if (val.starts_with("AKIA") || val.starts_with("ASIA"))
-        && val.len() == 20
-        && val.chars().all(|c| c.is_ascii_alphanumeric())
-    {
-        return Some("AWS IAM access key ID");
-    }
-    if (val.starts_with("ghp_") || val.starts_with("gho_") || val.starts_with("github_pat_"))
-        && val.len() >= 36
-    {
-        return Some("GitHub access token");
-    }
-    if (val.starts_with("xoxb-") || val.starts_with("xoxp-")) && val.len() >= 30 {
-        return Some("Slack OAuth token");
-    }
-    if val.starts_with("AIza") && val.len() == 39 {
-        return Some("Google Cloud API key");
-    }
-    if val.starts_with("-----BEGIN RSA PRIVATE KEY-----")
-        || val.starts_with("-----BEGIN EC PRIVATE KEY-----")
-        || val.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
-        || val.starts_with("-----BEGIN PRIVATE KEY-----")
-    {
-        return Some("Embedded private key PEM");
-    }
-    let lower = ident.to_ascii_lowercase();
-    if (lower.contains("aws_secret")
-        || lower.contains("stripe_secret")
-        || lower.contains("jwt_secret")
-        || lower.contains("openai_api_key")
-        || lower.contains("anthropic_api_key"))
-        && !val.contains("example")
-        && !val.contains("dummy")
-        && !val.contains("test")
-        && !val.contains("placeholder")
-        && val.len() >= 24
-    {
-        return Some("Hardcoded API/JWT secret");
-    }
-    None
-}
-
 fn extract_condition_guards(cond: &Expr) -> (Vec<GuardFact>, Vec<GuardFact>) {
     // Handles `!expr` by swapping true/false guard sets
     if let Expr::Unary(syn::ExprUnary {
@@ -1938,6 +2353,31 @@ fn extract_condition_guards(cond: &Expr) -> (Vec<GuardFact>, Vec<GuardFact>) {
                 establishes_csrf: false,
                 reason: "dominating traversal/absolute-path rejection".into(),
             });
+        }
+    }
+
+    // Allocation upper-bound check (`if n > MAX { return Err(...); }` or `if n <= MAX`) clears ALLOC
+    if let Expr::Binary(eb) = cond {
+        if matches!(eb.op, BinOp::Gt(_) | BinOp::Ge(_)) {
+            for v in &vars {
+                false_facts.push(GuardFact {
+                    target_var: Some(v.clone()),
+                    sanitizes: TaintMask::ALLOC,
+                    establishes_auth: false,
+                    establishes_csrf: false,
+                    reason: "dominating upper-bound allocation check".into(),
+                });
+            }
+        } else if matches!(eb.op, BinOp::Lt(_) | BinOp::Le(_)) {
+            for v in &vars {
+                true_facts.push(GuardFact {
+                    target_var: Some(v.clone()),
+                    sanitizes: TaintMask::ALLOC,
+                    establishes_auth: false,
+                    establishes_csrf: false,
+                    reason: "dominating upper-bound allocation check".into(),
+                });
+            }
         }
     }
 
@@ -2183,6 +2623,15 @@ fn infer_expr_sanitization(expr: &Expr) -> (TaintMask, Option<String>) {
             Some("header/filename sanitization".into()),
         );
     }
+    if txt.contains(".min(") || txt.contains(".clamp(") {
+        return (
+            TaintMask::ALLOC,
+            Some("bounded capacity via .min()/.clamp()".into()),
+        );
+    }
+    if txt.contains("ldap_escape(") {
+        return (TaintMask::LDAP, Some("ldap_escape() filter escaping".into()));
+    }
     if txt.contains("safe_return_to") || expr_is_safe_relative_format(expr) {
         return (
             TaintMask::REDIRECT,
@@ -2195,15 +2644,120 @@ fn infer_expr_sanitization(expr: &Expr) -> (TaintMask, Option<String>) {
     (TaintMask::EMPTY, None)
 }
 
-fn expr_is_int_literal(expr: &Expr) -> bool {
+fn expr_is_existing_collection_len(expr: &Expr) -> bool {
     match expr {
-        Expr::Lit(ExprLit {
-            lit: Lit::Int(_), ..
-        }) => true,
-        Expr::Reference(er) => expr_is_int_literal(&er.expr),
-        Expr::Paren(ep) => expr_is_int_literal(&ep.expr),
+        Expr::MethodCall(emc) => emc.method == "len",
+        Expr::Binary(eb) => {
+            expr_is_existing_collection_len(&eb.left) || expr_is_existing_collection_len(&eb.right)
+        }
+        Expr::Reference(er) => expr_is_existing_collection_len(&er.expr),
+        Expr::Paren(ep) => expr_is_existing_collection_len(&ep.expr),
         _ => false,
     }
+}
+
+fn expr_is_int_literal(expr: &Expr) -> bool {
+    expr_int_value(expr).is_some()
+}
+
+fn expr_int_value(expr: &Expr) -> Option<u64> {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(li), ..
+        }) => li.base10_parse::<u64>().ok(),
+        Expr::Reference(er) => expr_int_value(&er.expr),
+        Expr::Paren(ep) => expr_int_value(&ep.expr),
+        _ => None,
+    }
+}
+
+fn expr_is_byte_or_const_array(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::ByteStr(_),
+            ..
+        }) => true,
+        Expr::Repeat(_) | Expr::Array(_) => true,
+        Expr::MethodCall(emc) if emc.method == "as_bytes" => expr_is_string_literal(&emc.receiver),
+        Expr::Reference(er) => expr_is_byte_or_const_array(&er.expr),
+        Expr::Paren(ep) => expr_is_byte_or_const_array(&ep.expr),
+        _ => false,
+    }
+}
+
+fn has_derive_debug(attrs: &[Attribute]) -> bool {
+    for a in attrs {
+        if a.path().is_ident("derive") {
+            if let Ok(list) = a.meta.require_list() {
+                let s = list.tokens.to_string();
+                if s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|tok| tok == "Debug")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_mcp_tool_attr(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path()
+            .segments
+            .last()
+            .map(|s| s.ident == "tool" || s.ident == "mcp_tool")
+            .unwrap_or(false)
+    })
+}
+
+fn is_redacted_secret_wrapper(ty: &str) -> bool {
+    let lower = ty.to_ascii_lowercase();
+    lower.contains("secretstring")
+        || lower.contains("secretbox")
+        || lower.contains("secret<")
+        || lower.contains("redacted")
+        || lower.contains("bool")
+        || lower.contains("usize")
+        || lower.contains("u64")
+        || lower.contains("i64")
+        || lower.contains("u32")
+}
+
+fn is_struct_secret_field(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with("_len")
+        || lower.ends_with("_id")
+        || lower.ends_with("_at")
+        || lower.ends_with("_count")
+        || lower.ends_with("_hash")
+        || lower.ends_with("_preview")
+        || lower.ends_with("_prefix")
+        || lower.ends_with("_enabled")
+        || lower.ends_with("_required")
+        || lower.ends_with("_configured")
+        || lower.ends_with("_path")
+    {
+        return false;
+    }
+    matches!(
+        lower.as_str(),
+        "password"
+            | "passwd"
+            | "private_key"
+            | "private_key_pem"
+            | "api_secret"
+            | "webhook_secret"
+            | "edge_secret"
+            | "client_secret"
+            | "jwt_secret"
+            | "master_key"
+            | "signing_key"
+            | "encryption_key"
+            | "db_password"
+            | "smtp_password"
+            | "aws_secret_access_key"
+    )
 }
 
 fn expr_is_archive_entry_name(expr: &Expr, fn_name: &str) -> bool {
@@ -2767,6 +3321,14 @@ fn compact_expr_snippet(expr: &Expr) -> String {
                 _ => self.0.push(' '),
             }
             self.visit_expr(&i.right);
+        }
+        fn visit_expr_field(&mut self, i: &'ast syn::ExprField) {
+            self.visit_expr(&i.base);
+            self.0.push('.');
+            match &i.member {
+                syn::Member::Named(id) => self.0.push_str(&id.to_string()),
+                syn::Member::Unnamed(idx) => self.0.push_str(&idx.index.to_string()),
+            }
         }
         fn visit_expr_index(&mut self, i: &'ast syn::ExprIndex) {
             self.visit_expr(&i.expr);

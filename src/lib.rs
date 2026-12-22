@@ -5,6 +5,7 @@ pub mod ir;
 pub mod klarion_export;
 pub mod lattice;
 pub mod prover;
+pub mod registry;
 pub mod rust_frontend;
 pub mod sarif;
 

@@ -84,21 +84,29 @@ fn main() -> ExitCode {
     let cli = Cli::parse_from(raw_args);
 
     if cli.list_rules {
+        let st = cargo_ward::registry::stats();
         println!(
-            "{:<16} {:<9} {:<9} {}",
-            "RULE CODE", "CWE", "SEVERITY", "DESCRIPTION"
+            "{:<20} {:<9} {:<9} {:<14} {}",
+            "RULE CODE", "CWE", "SEVERITY", "DOMAIN", "DESCRIPTION"
         );
-        println!("{}", "-".repeat(86));
+        println!("{}", "-".repeat(108));
         for rule in RuleId::ALL {
             println!(
-                "{:<16} {:<9} {:<9} {}",
+                "{:<20} {:<9} {:<9} {:<14} {}",
                 rule.code(),
                 rule.cwe(),
                 rule.severity().as_str(),
+                rule.domain(),
                 rule.title()
             );
         }
-        println!("\nTotal built-in rules: {}", RuleId::ALL.len());
+        println!(
+            "\nTotal built-in CWE rules: {} | Concrete crate/API/secret matchers: {} ({} secret signatures, {} crate sinks)",
+            st.cwe_rules,
+            st.total_concrete_rules(),
+            st.secret_patterns,
+            st.call_sinks + st.method_sinks + st.weak_crypto_primitives
+        );
         return ExitCode::SUCCESS;
     }
 

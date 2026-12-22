@@ -429,6 +429,29 @@ pub fn verify_program(program: &ProgramIr, elapsed_ms: u128, include_tests: bool
         });
     }
 
+    // Module-level structural findings (`static mut`, `#[derive(Debug)]` on secret structs, DB URI passwords)
+    for mf in &program.module_findings {
+        sinks_checked += 1;
+        findings.push(Finding {
+            rule: mf.rule,
+            code: mf.rule.code().into(),
+            cwe: mf.rule.cwe().into(),
+            severity: mf.rule.severity(),
+            title: mf.rule.title().into(),
+            function: mf.subject.clone(),
+            span: mf.span.clone(),
+            detail: mf.detail.clone(),
+            witness: mf.witness.clone(),
+            remediation: remediation_for(mf.rule).into(),
+            trace: vec![TraceStep {
+                kind: "item".into(),
+                symbol: mf.subject.clone(),
+                detail: mf.detail.clone(),
+                span: mf.span.clone(),
+            }],
+        });
+    }
+
     // Route Auth Dominator Audit (Axum / Actix / Rocket)
     let mut route_audits = Vec::new();
     for route in &program.routes {
@@ -667,6 +690,105 @@ fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         RuleId::HttpHeaderInjection => {
             format!("{var} = \"a\\\"; Domain=.evil.com\" or CRLF injects arbitrary HTTP header directives into `{sink}`")
         }
+        RuleId::NoSqlInjection => {
+            format!("{var} = \"{{\\\"$ne\\\": null}}\" or attacker command manipulates `{sink}`")
+        }
+        RuleId::TemplateInjection => {
+            format!("{var} = \"{{{{ self }}}}\" executes arbitrary template expressions in `{sink}`")
+        }
+        RuleId::CodeScriptInjection => {
+            format!("Attacker-controlled `{var}` executes arbitrary code/script inside `{sink}`")
+        }
+        RuleId::LdapInjection => {
+            format!("{var} = \"*)(uid=*))(|(uid=*\" alters LDAP filter logic in `{sink}`")
+        }
+        RuleId::EmailHeaderInjection => {
+            format!("{var} = \"Hi\\r\\nBcc: victim@corp\" injects arbitrary SMTP headers in `{sink}`")
+        }
+        RuleId::JwtExpirationDisabled => {
+            "Expired or indefinitely replayed JWT remains accepted forever (`validate_exp = false`)".into()
+        }
+        RuleId::DebugAuthBypass => {
+            "Setting bypass environment variable or debug build disables authentication globally".into()
+        }
+        RuleId::BrokenCipherMode => {
+            format!("Cipher `{sink}` leaks plaintext structure (ECB) or succumbs to key/padding oracle attacks")
+        }
+        RuleId::StaticIvOrNonce => {
+            "Static IV/nonce reuse across messages reveals plaintext XOR and breaks AEAD authentication key".into()
+        }
+        RuleId::WeakAsymmetricKeySize => {
+            "Short RSA modulus (< 2048 bits) can be factored offline to recover private keys".into()
+        }
+        RuleId::WeakPasswordKdf => {
+            "GPU cracking recovers passwords orders of magnitude faster without Argon2id/high-cost KDF".into()
+        }
+        RuleId::HardcodedCryptoKey => {
+            "Anyone with binary or repo access can forge tokens or decrypt all application data".into()
+        }
+        RuleId::CleartextSecretTransmission => {
+            "Credentials sent over unencrypted `http://` can be sniffed on any intermediate network hop".into()
+        }
+        RuleId::WeakTlsProtocolVersion => {
+            "Active network attacker downgrades TLS handshake to broken TLS 1.0/1.1 ciphers".into()
+        }
+        RuleId::UninitializedMemoryUb => {
+            "Reading uninitialized bytes triggers instant Rust undefined behavior and leaks heap secrets".into()
+        }
+        RuleId::CStringUseAfterFree => {
+            "Temporary `CString` drops at semicolon while raw `*const c_char` pointer dangles into freed memory".into()
+        }
+        RuleId::FfiUncaughtPanicUb => {
+            "Unwinding across `extern \"C\"` triggers undefined behavior / process abort".into()
+        }
+        RuleId::MutableStaticGlobalUb => {
+            "Concurrent access to `static mut` creates aliased mutable references (UB) and data races".into()
+        }
+        RuleId::UncheckedZeroCopyDeser => {
+            format!("Crafted bytes in `{var}` corrupt pointers/enums via unchecked zero-copy cast in `{sink}`")
+        }
+        RuleId::DecompressionBomb => {
+            "Kilobyte gzip/zstd/brotli bomb expands to gigabytes via unbounded `read_to_end`, crashing the process".into()
+        }
+        RuleId::InsecureTempFile => {
+            "Predictable `/tmp/` filename enables symlink attack or cross-user file clobbering".into()
+        }
+        RuleId::WorldWritablePermissions => {
+            "Any local user or compromised sidecar can read/overwrite `0o777`/`0o666` file".into()
+        }
+        RuleId::DisabledBodyLimit => {
+            "Single unauthenticated multi-gigabyte POST body exhausts server RAM immediately".into()
+        }
+        RuleId::UnboundedAllocation => {
+            format!("{var} = 10_000_000_000 triggers immediate OOM abort inside `{sink}`")
+        }
+        RuleId::HandlerMemoryLeak => {
+            "Repeated HTTP requests permanently leak heap memory until OOM kill".into()
+        }
+        RuleId::BlockingCallInAsync => {
+            "Concurrent requests block all Tokio worker threads, stalling every other connection".into()
+        }
+        RuleId::StdMutexAcrossAwait => {
+            "Holding `std::sync::MutexGuard` across `.await` deadlocks the async executor".into()
+        }
+        RuleId::DebugDeriveOnSecretStruct => {
+            "Formatting struct with `{:?}` prints cleartext secret fields into logs and error traces".into()
+        }
+        RuleId::HardcodedDbUriPassword => {
+            "Embedded database/broker password in source URI grants direct datastore access".into()
+        }
+        RuleId::ErrorDebugLeakInResponse => {
+            "Internal SQL queries, table names or file paths exposed to remote callers via `{:?}`".into()
+        }
+        RuleId::McpToolCommandInjection => {
+            format!("Prompt-injected MCP tool argument `{var}` reaches dangerous sink `{sink}`")
+        }
+        RuleId::SystemPromptInjection => {
+            format!("Attacker-controlled `{var}` overrides LLM instructions inside `{sink}`")
+        }
+        RuleId::BuildScriptSupplyChain => {
+            "Build script executes remote download or outbound network call at `cargo build` time".into()
+        }
     }
 }
 
@@ -706,7 +828,7 @@ fn remediation_for(rule: RuleId) -> &'static str {
             "Restrict `allow_origin` to explicit trusted origins rather than `CorsLayer::permissive()` or `Any` when credentials are enabled."
         }
         RuleId::UnboundedDeserialization => {
-            "Use `bincode::DefaultOptions::new().with_limit(MAX_BYTES).deserialize(...)` or enforce strict body size limits before deserializing."
+            "Use bounded deserialization options (`.with_limit(MAX_BYTES)`) and enforce strict request body limits."
         }
         RuleId::DisabledTlsVerification => {
             "Remove `danger_accept_invalid_certs(true)` / `danger_accept_invalid_hostnames(true)` and verify server certificates against trusted roots."
@@ -718,7 +840,7 @@ fn remediation_for(rule: RuleId) -> &'static str {
             "Escape untrusted values with `html_escape::encode_text` / `ammonia::clean` or render through an auto-escaping template engine (Askama / Tera)."
         }
         RuleId::WeakCryptoHash => {
-            "Use SHA-256/SHA-3/BLAKE3 for integrity hashing and Argon2id/scrypt for password hashing; never use MD5, SHA-1, DES or RC4."
+            "Use SHA-256/SHA-3/BLAKE3 for integrity hashing and Argon2id/scrypt for password hashing; never use MD5, MD4, SHA-1 or RIPEMD-160."
         }
         RuleId::InsecurePrng => {
             "Use a CSPRNG (`rand::rngs::OsRng` or `rand::thread_rng()` / `getrandom`) without constant seeds for tokens, keys, nonces and session IDs."
@@ -737,6 +859,105 @@ fn remediation_for(rule: RuleId) -> &'static str {
         }
         RuleId::HttpHeaderInjection => {
             "Strip CR/LF, quotes and semicolons or validate header values against a strict ASCII allowlist before formatting `Set-Cookie` or `Content-Disposition`."
+        }
+        RuleId::NoSqlInjection => {
+            "Pass fixed Redis command names (`redis::cmd(\"GET\").arg(val)`) and avoid interpolating untrusted operators into MongoDB/NoSQL queries."
+        }
+        RuleId::TemplateInjection => {
+            "Compile templates from trusted static files at startup and pass user data solely as escaped template context variables."
+        }
+        RuleId::CodeScriptInjection => {
+            "Never execute untrusted scripts, WASM modules or dynamic libraries without strict sandboxing, fuel limits and signed allowlists."
+        }
+        RuleId::LdapInjection => {
+            "Escape untrusted values with `ldap3::ldap_escape(...)` before building LDAP search filters."
+        }
+        RuleId::EmailHeaderInjection => {
+            "Strip `\\r` and `\\n` characters and validate recipient addresses with `lettre::Address::parse` before building messages."
+        }
+        RuleId::JwtExpirationDisabled => {
+            "Keep `validation.validate_exp = true` and `validate_nbf = true` with a tight `leeway` (<= 60 seconds)."
+        }
+        RuleId::DebugAuthBypass => {
+            "Remove environment-variable or debug auth bypass flags; use isolated test fixtures under `#[cfg(test)]` instead."
+        }
+        RuleId::BrokenCipherMode => {
+            "Use authenticated encryption (`Aes256Gcm` or `ChaCha20Poly1305`) and RSA-OAEP instead of DES, RC4, ECB or PKCS#1 v1.5 encryption."
+        }
+        RuleId::StaticIvOrNonce => {
+            "Generate a fresh random nonce per encryption with `OsRng` (or monotonic counter) and store it alongside the ciphertext."
+        }
+        RuleId::WeakAsymmetricKeySize => {
+            "Use at least 2048-bit (preferably 3072/4096-bit) RSA keys or modern elliptic-curve cryptography (Ed25519 / P-256 / X25519)."
+        }
+        RuleId::WeakPasswordKdf => {
+            "Hash passwords with Argon2id (recommended), scrypt, bcrypt cost >= 10, or PBKDF2-HMAC-SHA256 >= 600,000 iterations with random per-user salt."
+        }
+        RuleId::HardcodedCryptoKey => {
+            "Load cryptographic signing and encryption keys from environment variables, KMS or hardware security modules at runtime."
+        }
+        RuleId::CleartextSecretTransmission => {
+            "Use `https://` for all non-localhost outbound requests carrying credentials, bearer tokens or private payloads."
+        }
+        RuleId::WeakTlsProtocolVersion => {
+            "Require TLS 1.2 or TLS 1.3 minimum (`Version::TLS_1_2` / `TLS_1_3`) in all TLS client and server configurations."
+        }
+        RuleId::UninitializedMemoryUb => {
+            "Replace `mem::uninitialized()` with `MaybeUninit<T>` and initialize every byte via `.write(...)` before calling `.assume_init()`."
+        }
+        RuleId::CStringUseAfterFree => {
+            "Bind `let c_str = CString::new(...)?;` to a local variable that outlives the FFI call before calling `c_str.as_ptr()`."
+        }
+        RuleId::FfiUncaughtPanicUb => {
+            "Wrap `extern \"C\"` bodies in `std::panic::catch_unwind` and return an error code rather than panicking across FFI."
+        }
+        RuleId::MutableStaticGlobalUb => {
+            "Replace `static mut` with `OnceLock`, `Mutex`, `RwLock` or `std::sync::atomic::Atomic*`."
+        }
+        RuleId::UncheckedZeroCopyDeser => {
+            "Use validated `rkyv::check_archived_root` / `rkyv::access::<_, rkyv::rancor::Error>` on untrusted buffers instead of unchecked casts."
+        }
+        RuleId::DecompressionBomb => {
+            "Wrap decompressors with `.take(MAX_DECOMPRESSED_BYTES)` before calling `read_to_end` / `read_to_string`."
+        }
+        RuleId::InsecureTempFile => {
+            "Use `tempfile::NamedTempFile::new()` or `tempfile::tempdir()` to create unpredictable, owner-restricted temporary files."
+        }
+        RuleId::WorldWritablePermissions => {
+            "Use restrictive permissions (`0o600` for secrets/files, `0o700` or `0o755` for directories) instead of `0o777` or `0o666`."
+        }
+        RuleId::DisabledBodyLimit => {
+            "Set an explicit `DefaultBodyLimit::max(bytes)` or bounded `to_bytes(body, MAX_BYTES)` on every public endpoint."
+        }
+        RuleId::UnboundedAllocation => {
+            "Cap untrusted lengths with `.min(MAX_CAPACITY)` or a dominating `if len > MAX { return Err(...); }` guard before `with_capacity`."
+        }
+        RuleId::HandlerMemoryLeak => {
+            "Avoid `Box::leak` / `Vec::leak` / `mem::forget` on per-request allocations; use `Arc` or bounded caches instead."
+        }
+        RuleId::BlockingCallInAsync => {
+            "Use `tokio::time::sleep`, async `reqwest::Client`, or offload blocking work to `tokio::task::spawn_blocking`."
+        }
+        RuleId::StdMutexAcrossAwait => {
+            "Drop the `std::sync::MutexGuard` before `.await` (using a scoped block `{ ... }`) or switch to `tokio::sync::Mutex`."
+        }
+        RuleId::DebugDeriveOnSecretStruct => {
+            "Implement `fmt::Debug` manually with redacted fields (`[REDACTED]`), or wrap secrets in `secrecy::SecretString`."
+        }
+        RuleId::HardcodedDbUriPassword => {
+            "Inject database and broker credentials from environment variables or a secret manager rather than hardcoding URIs."
+        }
+        RuleId::ErrorDebugLeakInResponse => {
+            "Log detailed internal errors server-side and return generic, safe error messages to HTTP clients."
+        }
+        RuleId::McpToolCommandInjection => {
+            "Validate MCP tool arguments against strict allowlists, canonicalize file paths to workspace roots and block private-IP egress."
+        }
+        RuleId::SystemPromptInjection => {
+            "Keep system prompts strictly static and pass untrusted user/external content in isolated user/data message roles with clear delimiters."
+        }
+        RuleId::BuildScriptSupplyChain => {
+            "Avoid network downloads or shell scripts in `build.rs`; vendor audited sources or verify cryptographic SHA-256 digests."
         }
     }
 }

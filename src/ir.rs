@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// Bitmask of security taint classes tracked through the dataflow lattice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct TaintMask(pub u16);
+pub struct TaintMask(pub u32);
 
 impl TaintMask {
     pub const EMPTY: Self = Self(0);
@@ -26,6 +26,14 @@ impl TaintMask {
     pub const REGEX: Self = Self(1 << 9);
     pub const HEADER: Self = Self(1 << 10);
     pub const ZIP: Self = Self(1 << 11);
+    pub const NOSQL: Self = Self(1 << 12);
+    pub const SSTI: Self = Self(1 << 13);
+    pub const SCRIPT: Self = Self(1 << 14);
+    pub const LDAP: Self = Self(1 << 15);
+    pub const EMAIL: Self = Self(1 << 16);
+    pub const ALLOC: Self = Self(1 << 17);
+    pub const PROMPT: Self = Self(1 << 18);
+    pub const MCP_TOOL: Self = Self(1 << 19);
 
     pub const ALL_INPUT: Self = Self(
         Self::SQLI.0
@@ -38,7 +46,14 @@ impl TaintMask {
             | Self::DESER.0
             | Self::XSS.0
             | Self::REGEX.0
-            | Self::HEADER.0,
+            | Self::HEADER.0
+            | Self::NOSQL.0
+            | Self::SSTI.0
+            | Self::SCRIPT.0
+            | Self::LDAP.0
+            | Self::EMAIL.0
+            | Self::ALLOC.0
+            | Self::PROMPT.0,
     );
 
     #[inline]
@@ -101,6 +116,40 @@ pub enum RuleId {
     DynamicRegexDos,
     CleartextSecretLogging,
     HttpHeaderInjection,
+    // Phase 1 Expansion (WARD-023 through WARD-055)
+    NoSqlInjection,
+    TemplateInjection,
+    CodeScriptInjection,
+    LdapInjection,
+    EmailHeaderInjection,
+    JwtExpirationDisabled,
+    DebugAuthBypass,
+    BrokenCipherMode,
+    StaticIvOrNonce,
+    WeakAsymmetricKeySize,
+    WeakPasswordKdf,
+    HardcodedCryptoKey,
+    CleartextSecretTransmission,
+    WeakTlsProtocolVersion,
+    UninitializedMemoryUb,
+    CStringUseAfterFree,
+    FfiUncaughtPanicUb,
+    MutableStaticGlobalUb,
+    UncheckedZeroCopyDeser,
+    DecompressionBomb,
+    InsecureTempFile,
+    WorldWritablePermissions,
+    DisabledBodyLimit,
+    UnboundedAllocation,
+    HandlerMemoryLeak,
+    BlockingCallInAsync,
+    StdMutexAcrossAwait,
+    DebugDeriveOnSecretStruct,
+    HardcodedDbUriPassword,
+    ErrorDebugLeakInResponse,
+    McpToolCommandInjection,
+    SystemPromptInjection,
+    BuildScriptSupplyChain,
 }
 
 impl RuleId {
@@ -127,6 +176,39 @@ impl RuleId {
         Self::DynamicRegexDos,
         Self::CleartextSecretLogging,
         Self::HttpHeaderInjection,
+        Self::NoSqlInjection,
+        Self::TemplateInjection,
+        Self::CodeScriptInjection,
+        Self::LdapInjection,
+        Self::EmailHeaderInjection,
+        Self::JwtExpirationDisabled,
+        Self::DebugAuthBypass,
+        Self::BrokenCipherMode,
+        Self::StaticIvOrNonce,
+        Self::WeakAsymmetricKeySize,
+        Self::WeakPasswordKdf,
+        Self::HardcodedCryptoKey,
+        Self::CleartextSecretTransmission,
+        Self::WeakTlsProtocolVersion,
+        Self::UninitializedMemoryUb,
+        Self::CStringUseAfterFree,
+        Self::FfiUncaughtPanicUb,
+        Self::MutableStaticGlobalUb,
+        Self::UncheckedZeroCopyDeser,
+        Self::DecompressionBomb,
+        Self::InsecureTempFile,
+        Self::WorldWritablePermissions,
+        Self::DisabledBodyLimit,
+        Self::UnboundedAllocation,
+        Self::HandlerMemoryLeak,
+        Self::BlockingCallInAsync,
+        Self::StdMutexAcrossAwait,
+        Self::DebugDeriveOnSecretStruct,
+        Self::HardcodedDbUriPassword,
+        Self::ErrorDebugLeakInResponse,
+        Self::McpToolCommandInjection,
+        Self::SystemPromptInjection,
+        Self::BuildScriptSupplyChain,
     ];
 
     pub const fn code(self) -> &'static str {
@@ -153,6 +235,39 @@ impl RuleId {
             Self::DynamicRegexDos => "WARD-REGEX-020",
             Self::CleartextSecretLogging => "WARD-LOG-021",
             Self::HttpHeaderInjection => "WARD-HEADER-022",
+            Self::NoSqlInjection => "WARD-NOSQL-023",
+            Self::TemplateInjection => "WARD-SSTI-024",
+            Self::CodeScriptInjection => "WARD-SCRIPT-025",
+            Self::LdapInjection => "WARD-LDAP-026",
+            Self::EmailHeaderInjection => "WARD-EMAIL-027",
+            Self::JwtExpirationDisabled => "WARD-JWTEXP-028",
+            Self::DebugAuthBypass => "WARD-AUTHBYPASS-029",
+            Self::BrokenCipherMode => "WARD-CIPHER-030",
+            Self::StaticIvOrNonce => "WARD-STATICIV-031",
+            Self::WeakAsymmetricKeySize => "WARD-WEAKKEY-032",
+            Self::WeakPasswordKdf => "WARD-WEAKKDF-033",
+            Self::HardcodedCryptoKey => "WARD-HARDKEY-034",
+            Self::CleartextSecretTransmission => "WARD-CLEARTEXT-035",
+            Self::WeakTlsProtocolVersion => "WARD-OLDTLS-036",
+            Self::UninitializedMemoryUb => "WARD-UNINIT-037",
+            Self::CStringUseAfterFree => "WARD-CSTRUAF-038",
+            Self::FfiUncaughtPanicUb => "WARD-FFIPANIC-039",
+            Self::MutableStaticGlobalUb => "WARD-STATICMUT-040",
+            Self::UncheckedZeroCopyDeser => "WARD-RKYV-041",
+            Self::DecompressionBomb => "WARD-ZIPBOMB-042",
+            Self::InsecureTempFile => "WARD-TEMPFILE-043",
+            Self::WorldWritablePermissions => "WARD-CHMOD-044",
+            Self::DisabledBodyLimit => "WARD-BODYLIMIT-045",
+            Self::UnboundedAllocation => "WARD-OOMALLOC-046",
+            Self::HandlerMemoryLeak => "WARD-LEAK-047",
+            Self::BlockingCallInAsync => "WARD-ASYNCBLOCK-048",
+            Self::StdMutexAcrossAwait => "WARD-MUTEXAWAIT-049",
+            Self::DebugDeriveOnSecretStruct => "WARD-DEBUGSECRET-050",
+            Self::HardcodedDbUriPassword => "WARD-DBURI-051",
+            Self::ErrorDebugLeakInResponse => "WARD-ERRLEAK-052",
+            Self::McpToolCommandInjection => "WARD-MCPCMD-053",
+            Self::SystemPromptInjection => "WARD-PROMPTINJ-054",
+            Self::BuildScriptSupplyChain => "WARD-BUILDRS-055",
         }
     }
 
@@ -180,6 +295,96 @@ impl RuleId {
             Self::DynamicRegexDos => "CWE-1333",
             Self::CleartextSecretLogging => "CWE-532",
             Self::HttpHeaderInjection => "CWE-113",
+            Self::NoSqlInjection => "CWE-943",
+            Self::TemplateInjection => "CWE-1336",
+            Self::CodeScriptInjection => "CWE-94",
+            Self::LdapInjection => "CWE-90",
+            Self::EmailHeaderInjection => "CWE-93",
+            Self::JwtExpirationDisabled => "CWE-613",
+            Self::DebugAuthBypass => "CWE-288",
+            Self::BrokenCipherMode => "CWE-327",
+            Self::StaticIvOrNonce => "CWE-329",
+            Self::WeakAsymmetricKeySize => "CWE-326",
+            Self::WeakPasswordKdf => "CWE-916",
+            Self::HardcodedCryptoKey => "CWE-321",
+            Self::CleartextSecretTransmission => "CWE-319",
+            Self::WeakTlsProtocolVersion => "CWE-757",
+            Self::UninitializedMemoryUb => "CWE-908",
+            Self::CStringUseAfterFree => "CWE-416",
+            Self::FfiUncaughtPanicUb => "CWE-248",
+            Self::MutableStaticGlobalUb => "CWE-758",
+            Self::UncheckedZeroCopyDeser => "CWE-502",
+            Self::DecompressionBomb => "CWE-409",
+            Self::InsecureTempFile => "CWE-377",
+            Self::WorldWritablePermissions => "CWE-732",
+            Self::DisabledBodyLimit => "CWE-770",
+            Self::UnboundedAllocation => "CWE-770",
+            Self::HandlerMemoryLeak => "CWE-401",
+            Self::BlockingCallInAsync => "CWE-400",
+            Self::StdMutexAcrossAwait => "CWE-833",
+            Self::DebugDeriveOnSecretStruct => "CWE-532",
+            Self::HardcodedDbUriPassword => "CWE-259",
+            Self::ErrorDebugLeakInResponse => "CWE-209",
+            Self::McpToolCommandInjection => "CWE-77",
+            Self::SystemPromptInjection => "CWE-74",
+            Self::BuildScriptSupplyChain => "CWE-506",
+        }
+    }
+
+    pub const fn domain(self) -> &'static str {
+        match self {
+            Self::SqlInjection
+            | Self::CommandInjection
+            | Self::HtmlXss
+            | Self::HttpHeaderInjection
+            | Self::NoSqlInjection
+            | Self::TemplateInjection
+            | Self::CodeScriptInjection
+            | Self::LdapInjection
+            | Self::EmailHeaderInjection => "Injection",
+            Self::MissingRouteAuth
+            | Self::JwtSignatureBypass
+            | Self::JwtExpirationDisabled
+            | Self::DebugAuthBypass
+            | Self::InsecureCookieFlags => "Auth & Session",
+            Self::TimingSideChannel
+            | Self::DisabledTlsVerification
+            | Self::WeakCryptoHash
+            | Self::InsecurePrng
+            | Self::BrokenCipherMode
+            | Self::StaticIvOrNonce
+            | Self::WeakAsymmetricKeySize
+            | Self::WeakPasswordKdf
+            | Self::HardcodedCryptoKey
+            | Self::CleartextSecretTransmission
+            | Self::WeakTlsProtocolVersion => "Crypto & TLS",
+            Self::UnsafeTaintedReach
+            | Self::UninitializedMemoryUb
+            | Self::CStringUseAfterFree
+            | Self::FfiUncaughtPanicUb
+            | Self::MutableStaticGlobalUb => "Unsafe & FFI",
+            Self::PathTraversal
+            | Self::ZipSlipTraversal
+            | Self::UnboundedDeserialization
+            | Self::UncheckedZeroCopyDeser
+            | Self::DecompressionBomb
+            | Self::InsecureTempFile
+            | Self::WorldWritablePermissions => "FS & Deser",
+            Self::Ssrf | Self::OpenRedirect | Self::PermissiveCors => "Web & Network",
+            Self::RemotePanicDos
+            | Self::DynamicRegexDos
+            | Self::DisabledBodyLimit
+            | Self::UnboundedAllocation
+            | Self::HandlerMemoryLeak
+            | Self::BlockingCallInAsync
+            | Self::StdMutexAcrossAwait => "Async & DoS",
+            Self::HardcodedSecret
+            | Self::CleartextSecretLogging
+            | Self::DebugDeriveOnSecretStruct
+            | Self::HardcodedDbUriPassword
+            | Self::ErrorDebugLeakInResponse => "Secrets & PII",
+            Self::McpToolCommandInjection | Self::SystemPromptInjection => "AI & MCP",
+            Self::BuildScriptSupplyChain => "Supply Chain",
         }
     }
 
@@ -196,17 +401,50 @@ impl RuleId {
             Self::MissingRouteAuth => "Mutating HTTP route not dominated by authentication guard",
             Self::HardcodedSecret => "Hardcoded live credential or private key literal",
             Self::PermissiveCors => "Permissive CORS configuration allows credentialed cross-origin abuse",
-            Self::UnboundedDeserialization => "Unbounded binary deserialization (bincode) on untrusted input risks OOM DoS",
+            Self::UnboundedDeserialization => "Unbounded binary deserialization on untrusted input risks OOM DoS",
             Self::DisabledTlsVerification => "TLS certificate or hostname verification disabled",
             Self::JwtSignatureBypass => "JWT signature validation disabled or Algorithm::None accepted",
             Self::HtmlXss => "Reflected/stored HTML injection (XSS) via unescaped untrusted input",
-            Self::WeakCryptoHash => "Broken cryptographic hash or cipher (MD5 / SHA-1 / DES / RC4)",
+            Self::WeakCryptoHash => "Broken cryptographic hash primitive (MD5 / MD4 / SHA-1 / RIPEMD-160)",
             Self::InsecurePrng => "Non-cryptographic or fixed-seed PRNG used in security-sensitive context",
             Self::ZipSlipTraversal => "Archive extraction path traversal (Zip Slip / Tar Slip) without enclosed_name()",
             Self::InsecureCookieFlags => "Insecure cookie security flags (http_only/secure disabled)",
             Self::DynamicRegexDos => "Untrusted dynamic regular expression compilation (ReDoS / resource exhaustion)",
             Self::CleartextSecretLogging => "Cleartext cryptographic secret or credential exposed in log output",
             Self::HttpHeaderInjection => "HTTP header / Set-Cookie / Content-Disposition injection via untrusted input",
+            Self::NoSqlInjection => "NoSQL / Redis dynamic command or query operator injection",
+            Self::TemplateInjection => "Server-side template injection (SSTI) via untrusted template source",
+            Self::CodeScriptInjection => "Dynamic script, WASM or shared library execution from untrusted input",
+            Self::LdapInjection => "LDAP query filter injection via untrusted input",
+            Self::EmailHeaderInjection => "SMTP / email header injection via untrusted subject or recipient",
+            Self::JwtExpirationDisabled => "JWT expiration (exp) or not-before (nbf) verification disabled",
+            Self::DebugAuthBypass => "Debug or environment-flag authentication bypass backdoor",
+            Self::BrokenCipherMode => "Broken cipher or insecure mode (DES / RC4 / AES-ECB / RSA PKCS#1 v1.5)",
+            Self::StaticIvOrNonce => "Hardcoded static IV or AEAD nonce breaks semantic security",
+            Self::WeakAsymmetricKeySize => "Inadequate asymmetric key length (< 2048-bit RSA)",
+            Self::WeakPasswordKdf => "Weak password hashing (fast hash or insufficient bcrypt/PBKDF2 cost)",
+            Self::HardcodedCryptoKey => "Hardcoded cryptographic signing/encryption key literal",
+            Self::CleartextSecretTransmission => "Cleartext HTTP transmission of sensitive authorization or token data",
+            Self::WeakTlsProtocolVersion => "Deprecated TLS 1.0 / 1.1 protocol version permitted",
+            Self::UninitializedMemoryUb => "Use of uninitialized memory (`mem::uninitialized` / unverified `assume_init`)",
+            Self::CStringUseAfterFree => "Immediate use-after-free via `CString::new(...).as_ptr()` temporary drop",
+            Self::FfiUncaughtPanicUb => "Uncaught Rust panic across `extern \"C\"` FFI boundary (undefined behavior)",
+            Self::MutableStaticGlobalUb => "Mutable global `static mut` risks data races and undefined behavior",
+            Self::UncheckedZeroCopyDeser => "Unchecked zero-copy deserialization (`rkyv` unchecked) causes UB on untrusted bytes",
+            Self::DecompressionBomb => "Unbounded decompression (`read_to_end`) without `.take()` limit risks OOM bomb",
+            Self::InsecureTempFile => "Predictable `/tmp/` file write instead of `tempfile` crate",
+            Self::WorldWritablePermissions => "World-writable filesystem permissions (`0o777` / `0o666`)",
+            Self::DisabledBodyLimit => "HTTP request body size limit disabled (`DefaultBodyLimit::disable` / `usize::MAX`)",
+            Self::UnboundedAllocation => "Unbounded heap allocation (`with_capacity`) controlled by untrusted input",
+            Self::HandlerMemoryLeak => "Intentional memory leak (`Box::leak` / `mem::forget`) inside HTTP handler",
+            Self::BlockingCallInAsync => "Blocking thread sleep or synchronous HTTP inside `async fn` starves runtime",
+            Self::StdMutexAcrossAwait => "`std::sync::Mutex` lock guard held across `.await` risks Tokio deadlock",
+            Self::DebugDeriveOnSecretStruct => "`#[derive(Debug)]` on struct containing secret/password/private-key field",
+            Self::HardcodedDbUriPassword => "Hardcoded password embedded in database or message broker URI",
+            Self::ErrorDebugLeakInResponse => "Raw internal `{:?}` error details returned in HTTP response body",
+            Self::McpToolCommandInjection => "Untrusted AI/MCP tool argument reaches OS command, filesystem or SSRF sink",
+            Self::SystemPromptInjection => "Untrusted input interpolated into LLM system prompt",
+            Self::BuildScriptSupplyChain => "Suspicious network or shell download inside `build.rs` or proc-macro",
         }
     }
 
@@ -218,7 +456,18 @@ impl RuleId {
             | Self::UnsafeTaintedReach
             | Self::HardcodedSecret
             | Self::DisabledTlsVerification
-            | Self::JwtSignatureBypass => Severity::Critical,
+            | Self::JwtSignatureBypass
+            | Self::TemplateInjection
+            | Self::CodeScriptInjection
+            | Self::DebugAuthBypass
+            | Self::HardcodedCryptoKey
+            | Self::UninitializedMemoryUb
+            | Self::CStringUseAfterFree
+            | Self::FfiUncaughtPanicUb
+            | Self::UncheckedZeroCopyDeser
+            | Self::HardcodedDbUriPassword
+            | Self::McpToolCommandInjection
+            | Self::BuildScriptSupplyChain => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -231,8 +480,31 @@ impl RuleId {
             | Self::ZipSlipTraversal
             | Self::InsecureCookieFlags
             | Self::CleartextSecretLogging
-            | Self::HttpHeaderInjection => Severity::High,
-            Self::RemotePanicDos | Self::DynamicRegexDos => Severity::Medium,
+            | Self::HttpHeaderInjection
+            | Self::NoSqlInjection
+            | Self::LdapInjection
+            | Self::EmailHeaderInjection
+            | Self::JwtExpirationDisabled
+            | Self::BrokenCipherMode
+            | Self::StaticIvOrNonce
+            | Self::WeakAsymmetricKeySize
+            | Self::WeakPasswordKdf
+            | Self::CleartextSecretTransmission
+            | Self::WeakTlsProtocolVersion
+            | Self::MutableStaticGlobalUb
+            | Self::DecompressionBomb
+            | Self::WorldWritablePermissions
+            | Self::DisabledBodyLimit
+            | Self::UnboundedAllocation
+            | Self::HandlerMemoryLeak
+            | Self::StdMutexAcrossAwait
+            | Self::DebugDeriveOnSecretStruct
+            | Self::SystemPromptInjection => Severity::High,
+            Self::RemotePanicDos
+            | Self::DynamicRegexDos
+            | Self::InsecureTempFile
+            | Self::BlockingCallInAsync
+            | Self::ErrorDebugLeakInResponse => Severity::Medium,
         }
     }
 
@@ -245,21 +517,20 @@ impl RuleId {
             Self::OpenRedirect => TaintMask::REDIRECT,
             Self::RemotePanicDos => TaintMask::PANIC,
             Self::UnsafeTaintedReach => TaintMask::UNSAFE_MEM,
-            Self::UnboundedDeserialization => TaintMask::DESER,
+            Self::UnboundedDeserialization | Self::UncheckedZeroCopyDeser => TaintMask::DESER,
             Self::HtmlXss => TaintMask::XSS,
             Self::DynamicRegexDos => TaintMask::REGEX,
             Self::HttpHeaderInjection => TaintMask::HEADER,
             Self::ZipSlipTraversal => TaintMask::ZIP,
-            Self::TimingSideChannel
-            | Self::MissingRouteAuth
-            | Self::HardcodedSecret
-            | Self::PermissiveCors
-            | Self::DisabledTlsVerification
-            | Self::JwtSignatureBypass
-            | Self::WeakCryptoHash
-            | Self::InsecurePrng
-            | Self::InsecureCookieFlags
-            | Self::CleartextSecretLogging => TaintMask::EMPTY,
+            Self::NoSqlInjection => TaintMask::NOSQL,
+            Self::TemplateInjection => TaintMask::SSTI,
+            Self::CodeScriptInjection => TaintMask::SCRIPT,
+            Self::LdapInjection => TaintMask::LDAP,
+            Self::EmailHeaderInjection => TaintMask::EMAIL,
+            Self::UnboundedAllocation => TaintMask::ALLOC,
+            Self::SystemPromptInjection => TaintMask::PROMPT,
+            Self::McpToolCommandInjection => TaintMask::MCP_TOOL,
+            _ => TaintMask::EMPTY,
         }
     }
 }
@@ -430,8 +701,18 @@ pub struct ProgramIr {
     pub functions: Vec<FunctionIr>,
     pub routes: Vec<RouteIr>,
     pub hardcoded_secrets: Vec<HardcodedSecretIr>,
+    pub module_findings: Vec<ModuleFindingIr>,
     pub parse_errors: Vec<String>,
     pub file_hashes: BTreeSet<(String, String)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModuleFindingIr {
+    pub rule: RuleId,
+    pub subject: String,
+    pub detail: String,
+    pub witness: String,
+    pub span: SourceSpan,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
