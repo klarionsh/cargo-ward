@@ -9,6 +9,12 @@
 </p>
 
 <p align="left">
+  <a href="https://crates.io/crates/cargo-ward">
+    <img src="https://img.shields.io/crates/v/cargo-ward?style=flat-square&color=18191b" alt="crates.io" />
+  </a>
+  <a href="https://crates.io/crates/cargo-ward">
+    <img src="https://img.shields.io/crates/d/cargo-ward?style=flat-square&color=18191b" alt="downloads" />
+  </a>
   <a href="https://github.com/klarionsh/cargo-ward/actions/workflows/ci.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/klarionsh/cargo-ward/ci.yml?branch=main&style=flat-square&label=CI&color=18191b" alt="CI" />
   </a>
