@@ -16,12 +16,24 @@ inputs:
     description: 'Optional output path for SARIF 2.1.0 report'
     required: false
     default: 'ward.sarif'
+  ignore-rules:
+    description: 'Optional comma-separated list of rule codes to suppress (e.g. WARD-PANIC-007)'
+    required: false
+    default: ''
 runs:
   using: 'composite'
   steps:
     - name: Install cargo-ward
       shell: bash
-      run: cargo install cargo-ward --locked || cargo install --path . --locked
+      run: cargo install cargo-ward --locked || cargo install --git https://github.com/klarionsh/cargo-ward --locked
     - name: Run cargo ward
       shell: bash
-      run: cargo ward "${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --sarif "${{ inputs.sarif }}" --quiet
+      run: |
+        ARGS=("${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --sarif "${{ inputs.sarif }}" --quiet)
+        if [ -n "${{ inputs.ignore-rules }}" ]; then
+          IFS=',' read -ra RULES <<< "${{ inputs.ignore-rules }}"
+          for r in "${RULES[@]}"; do
+            ARGS+=(--ignore-rule "${r// /}")
+          done
+        fi
+        cargo ward "${ARGS[@]}"

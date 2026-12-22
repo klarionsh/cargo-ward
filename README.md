@@ -30,7 +30,7 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#verification-model">Verification Model</a> ·
-  <a href="#properties-verified">12 CWE Rules</a> ·
+  <a href="#properties-verified">22 CWE Rules</a> ·
   <a href="#dogfood-benchmark">Benchmark</a> ·
   <a href="#github-actions">GitHub Action</a> ·
   <a href="https://klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust">Release Notes</a> ·
@@ -67,11 +67,14 @@ cargo install --git https://github.com/klarionsh/cargo-ward
 # Verify the current Cargo workspace
 cargo ward
 
+# List all 22 built-in CWE security rules
+cargo ward --list-rules
+
 # Verify a specific directory and display proved-safe invariants
 cargo ward ./crates --show-proofs
 
-# Export GitHub SARIF 2.1.0 for CI code scanning
-cargo ward --sarif ward.sarif --fail-on high
+# Export GitHub SARIF 2.1.0 for CI code scanning (suppressing an optional rule)
+cargo ward --sarif ward.sarif --fail-on high --ignore-rule WARD-PANIC-007
 
 # Issue and verify an Ed25519 Merkle proof certificate
 cargo ward --cert ward.cert.json
@@ -117,18 +120,28 @@ Checked 42 Rust files (814 functions, 119 routes, 300 sinks) in 252ms · 0 netwo
 
 | Code | CWE | Severity | Property |
 | :--- | :--- | :--- | :--- |
-| `WARD-SQLI-001` | CWE-89 | `Critical` | Untrusted dynamic SQL flowing into `sqlx::raw_sql`, `query`, `diesel::sql_query`, `execute_batch` or `simple_query` (intraprocedural and interprocedural) |
+| `WARD-SQLI-001` | CWE-89 | `Critical` | Untrusted dynamic SQL flowing into `sqlx`, `diesel::sql_query`, `sea_orm::Statement::from_string`, `execute_batch` or `simple_query` (intraprocedural and interprocedural) |
 | `WARD-PATH-002` | CWE-22 | `High` | Untrusted paths reaching `PathBuf::join`/`push` (absolute-path overwrite) or `std::fs`/`tokio::fs` without dominating containment guard |
 | `WARD-CMD-003` | CWE-78 | `Critical` | Untrusted input reaching `Command::new` or shell-mode (`sh -c` / `cmd /C`) process arguments |
-| `WARD-SSRF-004` | CWE-918 | `High` | Untrusted URLs reaching `reqwest` or `TcpStream`/`UdpSocket::connect` without dominating public-IP egress validation |
-| `WARD-REDIR-005` | CWE-601 | `Medium` | Untrusted redirect targets reaching `Redirect::to`/`permanent`/`temporary` without relative-path guard or fixed relative literal prefix |
+| `WARD-SSRF-004` | CWE-918 | `Critical` | Untrusted URLs reaching `reqwest` or `TcpStream`/`UdpSocket::connect` without dominating public-IP egress validation |
+| `WARD-REDIR-005` | CWE-601 | `High` | Untrusted redirect targets reaching `Redirect::to`/`permanent`/`temporary` without relative-path guard or fixed relative literal prefix |
 | `WARD-CRYPTO-006` | CWE-208 | `High` | Short-circuit `==` / `!=` on cryptographic secret, HMAC, signature or token hash values instead of `subtle::ConstantTimeEq` |
 | `WARD-PANIC-007` | CWE-248 | `Medium` | Untrusted handler input reaching raw slice indexing `&s[..n]` or `.unwrap()`/`.expect()` without dominating bounds check |
 | `WARD-UNSAFE-008` | CWE-119 | `Critical` | Untrusted input reaching `unsafe` operations (`from_raw_parts`, `get_unchecked`, `transmute`, `set_len`, `copy_nonoverlapping`) without dominating bounds check |
 | `WARD-AUTH-009` | CWE-862 | `High` | Mutating HTTP routes (`POST`/`PUT`/`PATCH`/`DELETE`) in Axum/Actix not dominated by an auth extractor, middleware layer or session check |
-| `WARD-SECRET-010` | CWE-798 | `Critical` | Hardcoded live cloud, payment or VCS secret keys outside `#[cfg(test)]` |
+| `WARD-SECRET-010` | CWE-798 | `Critical` | Hardcoded live cloud, AI, payment, VCS or PEM private keys (`AWS`, `Stripe`, `GitHub`, `OpenAI`, `Anthropic`, `Slack`, `GCP`, `PEM`) outside `#[cfg(test)]` |
 | `WARD-CORS-011` | CWE-942 | `High` | `CorsLayer::permissive()` or wildcard origin (`Any`) combined with `allow_credentials(true)` |
 | `WARD-DESER-012` | CWE-502 | `High` | Unbounded `bincode::deserialize` on untrusted request bytes without an explicit allocation limit |
+| `WARD-TLS-013` | CWE-295 | `Critical` | TLS certificate or hostname verification disabled (`danger_accept_invalid_certs(true)`, `NoCertificateVerification`) |
+| `WARD-JWT-014` | CWE-347 | `Critical` | JWT signature validation disabled (`jsonwebtoken::dangerous::insecure_decode`, `insecure_disable_signature_validation()`, `Algorithm::None`) |
+| `WARD-XSS-015` | CWE-79 | `High` | Unescaped untrusted input flowing into `axum::response::Html(...)`, `PreEscaped(...)` or `text/html` response bodies without `html_escape`/`ammonia` |
+| `WARD-HASH-016` | CWE-328 | `High` | Broken cryptographic hash or cipher (`MD5`, `SHA-1`, `DES`, `RC4`) invoked outside tests |
+| `WARD-RAND-017` | CWE-338 | `High` | Non-cryptographic PRNG (`SmallRng`, `fastrand`, `oorandom`) or constant `seed_from_u64` used in token, session, nonce or key generation |
+| `WARD-ZIP-018` | CWE-22 | `High` | Archive extraction path traversal (Zip Slip / Tar Slip) joining `ZipFile::name()` or `Entry::path()` without `enclosed_name()` |
+| `WARD-COOKIE-019` | CWE-614 | `High` | Insecure cookie builder flags (`.http_only(false)` or `.secure(false)`) weakening browser session protection |
+| `WARD-REGEX-020` | CWE-1333 | `Medium` | Untrusted input compiled into dynamic `Regex::new` / `fancy_regex::Regex::new` without `regex::escape` or bounded `size_limit` |
+| `WARD-LOG-021` | CWE-532 | `High` | Cleartext cryptographic secret, token or password interpolated directly into `info!`, `warn!`, `error!`, `debug!`, `println!` logs |
+| `WARD-HEADER-022` | CWE-113 | `High` | Untrusted input formatted into `Content-Disposition` filename, `Set-Cookie` or raw HTTP response headers without CRLF/quote/semicolon sanitization |
 
 ---
 

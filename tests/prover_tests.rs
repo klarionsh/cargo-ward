@@ -252,3 +252,133 @@ fn proves_interprocedural_cross_function_taint_and_new_rules() {
     let routes = policy["routes"].as_array().unwrap();
     assert!(!routes.is_empty(), "expected exported Klarion routes");
 }
+
+#[test]
+fn proves_tls_jwt_xss_hash_prng_zip_cookie_regex_log_and_header_rules() {
+    let code = r#"
+        fn vuln_tls() {
+            let _ = reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .build();
+        }
+
+        fn vuln_jwt(tok: &str) {
+            let _ = jsonwebtoken::dangerous::insecure_decode::<Claims>(tok);
+        }
+
+        fn vuln_jwt_validation() {
+            let mut v = Validation::default();
+            v.insecure_disable_signature_validation();
+        }
+
+        async fn vuln_xss(Query(q): Query<Search>) -> Html<String> {
+            Html(format!("<h1>Results for {}</h1>", q.term))
+        }
+
+        async fn safe_xss_escaped(Query(q): Query<Search>) -> Html<String> {
+            let escaped = html_escape::encode_text(&q.term);
+            Html(format!("<h1>Results for {}</h1>", escaped))
+        }
+
+        async fn safe_xss_literal() -> Html<&'static str> {
+            Html("<h1>Hello</h1>")
+        }
+
+        fn vuln_weak_hash(pw: &str) {
+            let _ = md5::compute(pw.as_bytes());
+        }
+
+        fn generate_session_token() -> u64 {
+            let mut rng = SmallRng::from_entropy();
+            let session_token = fastrand::u64(..);
+            let _ = rng;
+            session_token
+        }
+
+        fn vuln_const_seed() {
+            let _ = StdRng::seed_from_u64(42);
+        }
+
+        fn vuln_zip_slip(zip_file: ZipFile) {
+            let entry_name = zip_file.name();
+            let base_dir = PathBuf::from("/tmp/extract");
+            let _ = base_dir.join(entry_name);
+        }
+
+        fn safe_zip_extract(zip_file: ZipFile) {
+            if let Some(rel) = zip_file.enclosed_name() {
+                let base_dir = PathBuf::from("/tmp/extract");
+                let _ = base_dir.join(rel);
+            }
+        }
+
+        fn vuln_cookie() {
+            let _ = Cookie::build(("sid", "abc"))
+                .http_only(false)
+                .secure(false);
+        }
+
+        async fn vuln_regex(Query(q): Query<Search>) {
+            let _ = Regex::new(&q.pattern);
+        }
+
+        async fn safe_regex_escaped(Query(q): Query<Search>) {
+            let escaped = regex::escape(&q.pattern);
+            let _ = Regex::new(&escaped);
+        }
+
+        async fn safe_regex_literal() {
+            let _ = Regex::new(r"^[a-z0-9_-]+$");
+        }
+
+        fn vuln_log_secret(api_secret: &str) {
+            info!("Loaded secret: {}", api_secret);
+        }
+
+        fn safe_log_secret_len(api_secret: &str) {
+            info!("Loaded secret len={}", api_secret.len());
+        }
+
+        async fn vuln_header_injection(Query(q): Query<Download>) {
+            let _ = format!("attachment; filename=\"{}\"", q.filename);
+        }
+
+        async fn safe_header_injection(Query(q): Query<Download>) -> Result<(), ()> {
+            if q.filename.contains('\r') || q.filename.contains('\n') || q.filename.contains('"') {
+                return Err(());
+            }
+            let _ = format!("attachment; filename=\"{}\"", q.filename);
+            Ok(())
+        }
+    "#;
+    let (_, rep) = analyze_snippet(code);
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::DisabledTlsVerification && f.function.contains("vuln_tls")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::JwtSignatureBypass && f.function.contains("vuln_jwt")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::JwtSignatureBypass && f.function.contains("vuln_jwt_validation")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::HtmlXss && f.function.contains("vuln_xss")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HtmlXss && f.function.contains("safe_xss_escaped")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HtmlXss && f.function.contains("safe_xss_literal")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::WeakCryptoHash && f.function.contains("vuln_weak_hash")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::InsecurePrng && f.function.contains("generate_session_token")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::InsecurePrng && f.function.contains("vuln_const_seed")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::ZipSlipTraversal && f.function.contains("vuln_zip_slip")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::ZipSlipTraversal && f.function.contains("safe_zip_extract")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::InsecureCookieFlags && f.function.contains("vuln_cookie")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::DynamicRegexDos && f.function.contains("vuln_regex")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::DynamicRegexDos && f.function.contains("safe_regex_escaped")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::DynamicRegexDos && f.function.contains("safe_regex_literal")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::CleartextSecretLogging && f.function.contains("vuln_log_secret")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::CleartextSecretLogging && f.function.contains("safe_log_secret_len")));
+
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("vuln_header_injection")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("safe_header_injection")));
+
+    assert_eq!(RuleId::ALL.len(), 22);
+}

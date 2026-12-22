@@ -252,6 +252,22 @@ fn summarize_single_function(f: &FunctionIr) -> FunctionSummary {
     if lower.contains("truncate_utf8") || lower.contains("safe_slice") {
         body_sanitizes = body_sanitizes.union(TaintMask::PANIC);
     }
+    if lower.contains("escape_html")
+        || lower.contains("html_escape")
+        || lower.contains("sanitize_html")
+        || lower.contains("ammonia")
+    {
+        body_sanitizes = body_sanitizes.union(TaintMask::XSS);
+    }
+    if lower.contains("regex_escape") || lower.contains("escape_regex") {
+        body_sanitizes = body_sanitizes.union(TaintMask::REGEX);
+    }
+    if lower.contains("sanitize_header") || lower.contains("sanitize_filename") {
+        body_sanitizes = body_sanitizes.union(TaintMask::HEADER);
+    }
+    if lower.contains("enclosed_name") || lower.contains("safe_extract") {
+        body_sanitizes = body_sanitizes.union(TaintMask::ZIP.union(TaintMask::PATH));
+    }
 
     sum.sanitizes_return = sum.sanitizes_return.union(body_sanitizes);
 
@@ -382,6 +398,11 @@ fn seed_builtin_summaries(map: &mut HashMap<String, FunctionSummary>) {
         "file_name",
         "normalize_email",
         "sha256_token",
+        "encode_text",
+        "encode_safe",
+        "encode_double_quoted_attribute",
+        "clean",
+        "enclosed_name",
     ] {
         map.insert(name.into(), all_safe.clone());
     }

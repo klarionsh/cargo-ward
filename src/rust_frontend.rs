@@ -297,6 +297,7 @@ impl<'a> FileLoweringCtx<'a> {
         }
 
         // Lower function body into CFG blocks + extract Axum routes & secrets
+        builder.fn_name = name.to_string();
         builder.is_handler_like = is_handler_like;
         builder.is_test = is_test;
         let _exit = builder.lower_block(entry, block);
@@ -327,6 +328,7 @@ impl<'a> FileLoweringCtx<'a> {
 struct CfgBuilder<'a> {
     file: PathBuf,
     const_paths: &'a HashMap<String, String>,
+    fn_name: String,
     blocks: Vec<BasicBlock>,
     edges: Vec<(BlockId, BlockId, EdgeKind)>,
     discovered_routes: Vec<RouteIr>,
@@ -341,6 +343,7 @@ impl<'a> CfgBuilder<'a> {
         Self {
             file,
             const_paths,
+            fn_name: String::new(),
             blocks: Vec::new(),
             edges: Vec::new(),
             discovered_routes: Vec::new(),
@@ -475,6 +478,35 @@ impl<'a> CfgBuilder<'a> {
                     IrStmt::SecretSource {
                         var: lhs.clone(),
                         label: format!("secret binding `{lhs}`"),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // Archive entry name extraction (`zip_file.name()`, `tar_entry.path()`) introduces Zip Slip taint
+            if expr_is_archive_entry_name(rhs, &self.fn_name) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::TaintSource {
+                        var: lhs.clone(),
+                        mask: TaintMask::ZIP,
+                        label: "archive entry path (`zip/tar` entry without `enclosed_name()`)".into(),
+                        span: span.clone(),
+                    },
+                );
+                continue;
+            }
+            // Non-CSPRNG assigned directly into a security-sensitive binding
+            if !self.is_test && is_security_rng_context(lhs, &self.fn_name) && expr_is_weak_prng(rhs) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::InsecurePrng,
+                        detail: format!(
+                            "Non-cryptographic PRNG assigned to security-sensitive binding `{lhs}`."
+                        ),
+                        witness: format!(
+                            "Predictable PRNG output used for `{lhs}` allows offline token/key prediction."
+                        ),
                         span: span.clone(),
                     },
                 );
@@ -781,10 +813,17 @@ impl<'a> CfgBuilder<'a> {
                 | "sqlx::query_as"
                 | "sqlx::query_scalar"
                 | "diesel::sql_query"
+                | "sea_orm::Statement::from_string"
+                | "Statement::from_string"
                 | "raw_sql"
                 | "sql_query"
         ) {
-            if let Some(first_arg) = ec.args.first() {
+            let sql_arg_idx = if callee.ends_with("from_string") && ec.args.len() >= 2 {
+                1
+            } else {
+                0
+            };
+            if let Some(first_arg) = ec.args.get(sql_arg_idx) {
                 if expr_is_string_literal(first_arg) {
                     self.push_stmt(
                         cur,
@@ -977,7 +1016,170 @@ impl<'a> CfgBuilder<'a> {
             return cur;
         }
 
-        // 8. Unsafe memory sinks when inside `unsafe { ... }`
+        // 8. JWT signature bypass (`jsonwebtoken::dangerous::insecure_decode`, `Algorithm::None`)
+        if !self.is_test
+            && (matches!(
+                callee.as_str(),
+                "jsonwebtoken::dangerous::insecure_decode"
+                    | "dangerous::insecure_decode"
+                    | "insecure_decode"
+                    | "jsonwebtoken::dangerous::insecure_decode_with_validation"
+                    | "insecure_decode_with_validation"
+            ) || (callee.contains("Validation::new")
+                && ec
+                    .args
+                    .first()
+                    .map(|a| compact_expr_snippet(a).contains("Algorithm::None"))
+                    .unwrap_or(false)))
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::JwtSignatureBypass,
+                    detail: format!("`{callee}` accepts JWT payloads without verifying cryptographic signatures."),
+                    witness: "Forged JWT claims with arbitrary roles/subjects pass verification unchecked.".into(),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // 9. Reflected/stored HTML XSS (`axum::response::Html(...)`, `Html(...)`, `PreEscaped(...)`)
+        if matches!(
+            callee.as_str(),
+            "Html" | "axum::response::Html" | "response::Html" | "PreEscaped" | "maud::PreEscaped"
+        ) {
+            if let Some(first_arg) = ec.args.first() {
+                if expr_is_string_literal(first_arg) {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::HtmlXss,
+                            sink_name: callee.clone(),
+                            arg_vars: Vec::new(),
+                            statically_safe_reason: Some("compile-time literal HTML response".into()),
+                            span,
+                        },
+                    );
+                } else {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::HtmlXss,
+                            sink_name: callee.clone(),
+                            arg_vars: collect_expr_idents(first_arg),
+                            statically_safe_reason: None,
+                            span,
+                        },
+                    );
+                }
+            }
+            return cur;
+        }
+
+        // 10. Weak cryptographic hash / broken cipher (`MD5`, `SHA-1`, `DES`, `RC4`)
+        if !self.is_test
+            && !self.fn_name.to_ascii_lowercase().contains("websocket")
+            && !self.fn_name.to_ascii_lowercase().contains("ws_accept")
+            && matches!(
+                callee.as_str(),
+                "md5::compute"
+                    | "Md5::new"
+                    | "Md5::digest"
+                    | "md5::Md5::new"
+                    | "md5::Md5::digest"
+                    | "Sha1::new"
+                    | "Sha1::digest"
+                    | "sha1::Sha1::new"
+                    | "sha1::Sha1::digest"
+                    | "Des::new"
+                    | "des::Des::new"
+                    | "Rc4::new"
+                    | "rc4::Rc4::new"
+            )
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::WeakCryptoHash,
+                    detail: format!("Weak/broken cryptographic primitive `{callee}` invoked outside test code."),
+                    witness: format!("`{callee}` is vulnerable to practical collision or key-recovery attacks."),
+                    span,
+                },
+            );
+            return cur;
+        }
+
+        // 11. Deterministic / constant-seed PRNG (`seed_from_u64(0)`, `SmallRng` in security function)
+        if !self.is_test {
+            let is_const_seed = (callee.ends_with("::seed_from_u64") || short == "seed_from_u64")
+                && ec
+                    .args
+                    .first()
+                    .map(expr_is_int_literal)
+                    .unwrap_or(false);
+            let is_weak_rng_in_sec_fn = is_security_rng_context("", &self.fn_name)
+                && (callee.contains("SmallRng::")
+                    || callee.starts_with("fastrand::")
+                    || callee.starts_with("oorandom::"));
+            if is_const_seed || is_weak_rng_in_sec_fn {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::InsecurePrng,
+                        detail: format!(
+                            "Predictable or non-cryptographic PRNG `{callee}` used outside tests."
+                        ),
+                        witness: format!(
+                            "Deterministic/non-CSPRNG state in `{callee}` allows offline output prediction."
+                        ),
+                        span,
+                    },
+                );
+                return cur;
+            }
+        }
+
+        // 12. Dynamic regular expression compilation / ReDoS (`Regex::new`, `fancy_regex::Regex::new`)
+        if matches!(
+            callee.as_str(),
+            "Regex::new"
+                | "regex::Regex::new"
+                | "RegexSet::new"
+                | "regex::RegexSet::new"
+                | "fancy_regex::Regex::new"
+                | "RegexBuilder::new"
+                | "regex::RegexBuilder::new"
+        ) {
+            if let Some(first_arg) = ec.args.first() {
+                if expr_is_string_literal(first_arg) {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::DynamicRegexDos,
+                            sink_name: callee.clone(),
+                            arg_vars: Vec::new(),
+                            statically_safe_reason: Some("compile-time literal regular expression".into()),
+                            span,
+                        },
+                    );
+                } else {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::DynamicRegexDos,
+                            sink_name: callee.clone(),
+                            arg_vars: collect_expr_idents(first_arg),
+                            statically_safe_reason: None,
+                            span,
+                        },
+                    );
+                }
+            }
+            return cur;
+        }
+
+        // 13. Unsafe memory sinks when inside `unsafe { ... }`
         if self.in_unsafe
             && matches!(
                 short,
@@ -1045,6 +1247,100 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
+        // Detect disabled TLS verification (`danger_accept_invalid_certs(true)`, `NoCertificateVerification`)
+        if !self.is_test {
+            let arg0_txt = emc
+                .args
+                .first()
+                .map(|a| compact_expr_snippet(a).to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(
+                method.as_str(),
+                "danger_accept_invalid_certs"
+                    | "danger_accept_invalid_hostnames"
+                    | "tls_danger_accept_invalid_certs"
+            ) && arg0_txt.contains("true")
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::DisabledTlsVerification,
+                        detail: format!(
+                            "`.{method}(true)` disables TLS certificate/hostname validation."
+                        ),
+                        witness: "Any active network MitM with a self-signed certificate can intercept TLS traffic.".into(),
+                        span: self.span_of(emc),
+                    },
+                );
+            }
+            if method == "with_custom_certificate_verifier"
+                && (arg0_txt.contains("nocertificate")
+                    || arg0_txt.contains("skipserver")
+                    || arg0_txt.contains("insecure")
+                    || arg0_txt.contains("acceptall"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::DisabledTlsVerification,
+                        detail: "Custom rustls certificate verifier skips server certificate checks.".into(),
+                        witness: "TLS connections accept arbitrary untrusted certificates without failing handshake.".into(),
+                        span: self.span_of(emc),
+                    },
+                );
+            }
+            // Detect JWT signature validation disabled
+            if method == "insecure_disable_signature_validation" {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::JwtSignatureBypass,
+                        detail: "`.insecure_disable_signature_validation()` disables JWT cryptographic signature verification.".into(),
+                        witness: "Attacker-forged JWT claims are accepted as authentic without verifying the signature.".into(),
+                        span: self.span_of(emc),
+                    },
+                );
+            }
+            // Detect insecure cookie security flags (`http_only(false)` / `secure(false)` on cookie builders)
+            if matches!(method.as_str(), "http_only" | "secure") && arg0_txt == "false" {
+                let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+                if recv_txt.contains("cookie") {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::InsecureCookieFlags,
+                            detail: format!(
+                                "Cookie configured with `.{method}(false)`, weakening browser cookie protection."
+                            ),
+                            witness: if method == "http_only" {
+                                "Client-side JavaScript (including XSS payloads) can read document.cookie.".into()
+                            } else {
+                                "Browser may transmit the cookie over unencrypted plaintext HTTP.".into()
+                            },
+                            span: self.span_of(emc),
+                        },
+                    );
+                }
+            }
+        }
+
+        // Detect Actix/HTTP HTML response body XSS (`.content_type("text/html").body(tainted)`)
+        if method == "body" && !emc.args.is_empty() {
+            let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+            if recv_txt.contains("text/html") && !expr_is_string_literal(&emc.args[0]) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: RuleId::HtmlXss,
+                        sink_name: "HttpResponse(text/html)::body()".into(),
+                        arg_vars: collect_expr_idents(&emc.args[0]),
+                        statically_safe_reason: None,
+                        span: self.span_of(emc),
+                    },
+                );
+            }
+        }
+
         // Detect `allow_origin(Any)` combined with `allow_credentials(true)`
         if method == "allow_credentials" && !emc.args.is_empty() {
             let arg_txt = compact_expr_snippet(&emc.args[0]).to_ascii_lowercase();
@@ -1082,19 +1378,38 @@ impl<'a> CfgBuilder<'a> {
         // 1. Rust's infamous `PathBuf::join(tainted)` / `PathBuf::push(tainted)` absolute-path overwrite trap
         if matches!(method.as_str(), "join" | "push") && emc.args.len() == 1 {
             let recv_text = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
-            let looks_like_path = recv_text.contains("path")
-                || recv_text.contains("dir")
-                || recv_text.contains("root")
-                || recv_text.contains("base")
-                || recv_text.contains("upload")
-                || recv_text.contains("file");
+            let is_plural_vec = method == "push"
+                && (recv_text.ends_with("paths")
+                    || recv_text.ends_with("files")
+                    || recv_text.ends_with("dirs")
+                    || recv_text.ends_with("roots")
+                    || recv_text.ends_with("uploads"));
+            let looks_like_path = !is_plural_vec
+                && (recv_text.contains("path")
+                    || recv_text.contains("dir")
+                    || recv_text.contains("root")
+                    || recv_text.contains("base")
+                    || recv_text.contains("upload")
+                    || recv_text.contains("file"));
             if looks_like_path && !expr_is_string_literal(&emc.args[0]) {
+                let arg_ids = collect_expr_idents(&emc.args[0]);
                 self.push_stmt(
                     cur,
                     IrStmt::Sink {
                         rule: RuleId::PathTraversal,
                         sink_name: format!("PathBuf::{method}"),
-                        arg_vars: collect_expr_idents(&emc.args[0]),
+                        arg_vars: arg_ids.clone(),
+                        statically_safe_reason: None,
+                        span: span.clone(),
+                    },
+                );
+                // Also check Zip Slip specifically when archive entry path flows into join/push
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: RuleId::ZipSlipTraversal,
+                        sink_name: format!("PathBuf::{method} (archive entry)"),
+                        arg_vars: arg_ids,
                         statically_safe_reason: None,
                         span,
                     },
@@ -1263,6 +1578,54 @@ impl<'a> CfgBuilder<'a> {
                 }
             }
         }
+        // Cleartext secret/credential logging check (`info!`, `warn!`, `error!`, `debug!`, `trace!`, `println!`, `eprintln!`)
+        if !self.is_test
+            && matches!(
+                name.as_str(),
+                "info" | "warn" | "error" | "debug" | "trace" | "println" | "eprintln" | "print" | "eprint"
+            )
+        {
+            let logged_vars = extract_logged_secret_candidate_vars(&mac.tokens);
+            if !logged_vars.is_empty() {
+                let snippet = mac.tokens.to_string().chars().take(72).collect::<String>();
+                self.push_stmt(
+                    cur,
+                    IrStmt::LogCheck {
+                        vars: logged_vars,
+                        macro_name: name.clone(),
+                        snippet,
+                        span: self.span_of(mac),
+                    },
+                );
+            }
+        }
+        // HTTP header / Content-Disposition / Set-Cookie parameter injection via dynamic `format!(...)`
+        if name == "format" && !self.is_test {
+            if let Some(first_lit) = extract_first_format_literal(&mac.tokens) {
+                let lower = first_lit.to_ascii_lowercase();
+                if lower.contains("filename=")
+                    || lower.contains("set-cookie:")
+                    || lower.contains("http/1.1 ")
+                    || lower.contains("http/1.0 ")
+                {
+                    let mut set = HashSet::new();
+                    let mut vars = Vec::new();
+                    extract_macro_idents(&mac.tokens, &mut set, &mut vars);
+                    if !vars.is_empty() {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::HttpHeaderInjection,
+                                sink_name: "format!(HTTP header / Content-Disposition)".into(),
+                                arg_vars: vars,
+                                statically_safe_reason: None,
+                                span: self.span_of(mac),
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn extract_axum_route(&mut self, emc: &ExprMethodCall) {
@@ -1422,7 +1785,15 @@ fn is_auth_extractor_type(ty: &str) -> bool {
 
 fn is_secret_var_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with("_len") || lower.ends_with("_count") || lower == "secret_count" {
+    if lower.ends_with("_len")
+        || lower.ends_with("_count")
+        || lower.ends_with("_id")
+        || lower.ends_with("_name")
+        || lower.ends_with("_header")
+        || lower.ends_with("_path")
+        || lower.ends_with("_url")
+        || lower == "secret_count"
+    {
         return false;
     }
     lower.contains("hmac")
@@ -1434,9 +1805,17 @@ fn is_secret_var_name(name: &str) -> bool {
         || lower.contains("api_secret")
         || lower.contains("webhook_secret")
         || lower.contains("edge_secret")
+        || lower.contains("client_secret")
+        || lower.contains("private_key")
+        || lower.contains("jwt_secret")
         || lower == "expected_sig"
         || lower == "provided_sig"
         || lower == "secret"
+        || lower == "password"
+        || lower == "passwd"
+        || lower == "bearer_token"
+        || lower == "access_token"
+        || lower == "refresh_token"
 }
 
 fn detect_hardcoded_secret_literal(ident: &str, val: &str) -> Option<&'static str> {
@@ -1446,20 +1825,42 @@ fn detect_hardcoded_secret_literal(ident: &str, val: &str) -> Option<&'static st
     if val.starts_with("sk_live_") || val.starts_with("rk_live_") {
         return Some("Stripe live secret key");
     }
-    if val.starts_with("AKIA") && val.len() == 20 && val.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if val.starts_with("sk-ant-api03-") {
+        return Some("Anthropic API key");
+    }
+    if val.starts_with("sk-proj-") && val.len() >= 32 {
+        return Some("OpenAI project API key");
+    }
+    if (val.starts_with("AKIA") || val.starts_with("ASIA"))
+        && val.len() == 20
+        && val.chars().all(|c| c.is_ascii_alphanumeric())
+    {
         return Some("AWS IAM access key ID");
     }
-    if val.starts_with("ghp_") && val.len() >= 36 {
-        return Some("GitHub personal access token");
+    if (val.starts_with("ghp_") || val.starts_with("gho_") || val.starts_with("github_pat_"))
+        && val.len() >= 36
+    {
+        return Some("GitHub access token");
+    }
+    if (val.starts_with("xoxb-") || val.starts_with("xoxp-")) && val.len() >= 30 {
+        return Some("Slack OAuth token");
+    }
+    if val.starts_with("AIza") && val.len() == 39 {
+        return Some("Google Cloud API key");
     }
     if val.starts_with("-----BEGIN RSA PRIVATE KEY-----")
         || val.starts_with("-----BEGIN EC PRIVATE KEY-----")
         || val.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
+        || val.starts_with("-----BEGIN PRIVATE KEY-----")
     {
         return Some("Embedded private key PEM");
     }
     let lower = ident.to_ascii_lowercase();
-    if (lower.contains("aws_secret") || lower.contains("stripe_secret") || lower.contains("jwt_secret"))
+    if (lower.contains("aws_secret")
+        || lower.contains("stripe_secret")
+        || lower.contains("jwt_secret")
+        || lower.contains("openai_api_key")
+        || lower.contains("anthropic_api_key"))
         && !val.contains("example")
         && !val.contains("dummy")
         && !val.contains("test")
@@ -1532,10 +1933,29 @@ fn extract_condition_guards(cond: &Expr) -> (Vec<GuardFact>, Vec<GuardFact>) {
         for v in &vars {
             false_facts.push(GuardFact {
                 target_var: Some(v.clone()),
-                sanitizes: TaintMask::PATH,
+                sanitizes: TaintMask::PATH.union(TaintMask::ZIP),
                 establishes_auth: false,
                 establishes_csrf: false,
                 reason: "dominating traversal/absolute-path rejection".into(),
+            });
+        }
+    }
+
+    // Header / CRLF / Content-Disposition sanitization guards
+    if txt.contains("contains('\\r')")
+        || txt.contains("contains('\\n')")
+        || txt.contains("contains(\"\\r\")")
+        || txt.contains("contains(\"\\n\")")
+        || txt.contains("contains('\"')")
+        || txt.contains("contains(';')")
+    {
+        for v in &vars {
+            false_facts.push(GuardFact {
+                target_var: Some(v.clone()),
+                sanitizes: TaintMask::HEADER,
+                establishes_auth: false,
+                establishes_csrf: false,
+                reason: "dominating header/CRLF character rejection".into(),
             });
         }
     }
@@ -1722,14 +2142,45 @@ fn infer_expr_sanitization(expr: &Expr) -> (TaintMask, Option<String>) {
                 .union(TaintMask::PATH)
                 .union(TaintMask::CMD)
                 .union(TaintMask::SSRF)
-                .union(TaintMask::REDIRECT),
+                .union(TaintMask::REDIRECT)
+                .union(TaintMask::XSS)
+                .union(TaintMask::REGEX)
+                .union(TaintMask::HEADER)
+                .union(TaintMask::ZIP),
             Some("strict scalar/UUID type parsing".into()),
         );
     }
-    if txt.contains(".file_name()") {
+    if txt.contains(".file_name()") || txt.contains(".enclosed_name()") {
         return (
-            TaintMask::PATH,
-            Some("Path::file_name() strips directory components".into()),
+            TaintMask::PATH.union(TaintMask::ZIP).union(TaintMask::HEADER),
+            Some("Path::file_name()/enclosed_name() strips directory components".into()),
+        );
+    }
+    if txt.contains("html_escape::")
+        || txt.contains("encode_text(")
+        || txt.contains("encode_safe(")
+        || txt.contains("ammonia::clean")
+        || txt.contains("escape_html(")
+    {
+        return (
+            TaintMask::XSS,
+            Some("HTML escaping / ammonia sanitization".into()),
+        );
+    }
+    if txt.contains("regex::escape(") || txt.contains(".size_limit(") {
+        return (
+            TaintMask::REGEX,
+            Some("regex::escape() or bounded RegexBuilder size_limit()".into()),
+        );
+    }
+    if txt.contains("sanitize_header")
+        || txt.contains("sanitize_filename")
+        || txt.contains("urlencoding::encode")
+        || txt.contains("percent_encode")
+    {
+        return (
+            TaintMask::HEADER,
+            Some("header/filename sanitization".into()),
         );
     }
     if txt.contains("safe_return_to") || expr_is_safe_relative_format(expr) {
@@ -1742,6 +2193,141 @@ fn infer_expr_sanitization(expr: &Expr) -> (TaintMask, Option<String>) {
         return (TaintMask::ALL_INPUT, Some("cryptographic hash/hex encoding".into()));
     }
     (TaintMask::EMPTY, None)
+}
+
+fn expr_is_int_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(_), ..
+        }) => true,
+        Expr::Reference(er) => expr_is_int_literal(&er.expr),
+        Expr::Paren(ep) => expr_is_int_literal(&ep.expr),
+        _ => false,
+    }
+}
+
+fn expr_is_archive_entry_name(expr: &Expr, fn_name: &str) -> bool {
+    let txt = compact_expr_snippet(expr).to_ascii_lowercase();
+    if txt.contains("enclosed_name") || txt.contains("sanitized_name") {
+        return false;
+    }
+    let fn_lower = fn_name.to_ascii_lowercase();
+    let fn_is_archive = fn_lower.contains("zip")
+        || fn_lower.contains("tar")
+        || fn_lower.contains("unzip")
+        || fn_lower.contains("unpack")
+        || fn_lower.contains("extract")
+        || fn_lower.contains("archive");
+    let recv_is_archive = txt.contains("zip") || txt.contains("tar") || txt.contains("archive");
+    (recv_is_archive || (fn_is_archive && txt.contains("entry")))
+        && (txt.contains(".name()") || txt.contains(".path()"))
+}
+
+fn expr_is_weak_prng(expr: &Expr) -> bool {
+    let txt = compact_expr_snippet(expr).to_ascii_lowercase();
+    txt.contains("smallrng::")
+        || txt.contains("fastrand::")
+        || txt.contains("oorandom::")
+        || txt.contains("seed_from_u64(")
+}
+
+fn is_security_rng_context(var_name: &str, fn_name: &str) -> bool {
+    let v = var_name.to_ascii_lowercase();
+    let f = fn_name.to_ascii_lowercase();
+    for s in [v.as_str(), f.as_str()] {
+        if s.contains("token")
+            || s.contains("secret")
+            || s.contains("session")
+            || s.contains("nonce")
+            || s.contains("csrf")
+            || s.contains("salt")
+            || s.contains("api_key")
+            || s.contains("password")
+            || s.contains("otp")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_first_format_literal(tokens: &proc_macro2::TokenStream) -> Option<String> {
+    if let Some(proc_macro2::TokenTree::Literal(lit)) = tokens.clone().into_iter().next() {
+        if let Ok(ls) = syn::parse2::<syn::LitStr>(proc_macro2::TokenStream::from(
+            proc_macro2::TokenTree::Literal(lit),
+        )) {
+            return Some(ls.value());
+        }
+    }
+    None
+}
+
+/// Extracts variable names directly logged in a logging macro while ignoring safe metadata accesses
+/// like `secret.len()`, `secret.is_empty()` or `token.id`.
+fn extract_logged_secret_candidate_vars(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut set = HashSet::new();
+    let mut out = Vec::new();
+    let list: Vec<proc_macro2::TokenTree> = tokens.clone().into_iter().collect();
+    for (idx, tt) in list.iter().enumerate() {
+        match tt {
+            proc_macro2::TokenTree::Ident(id) => {
+                // Skip if immediately followed by `.len()` / `.is_empty()` / `.id`
+                let next_is_dot = matches!(
+                    list.get(idx + 1),
+                    Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '.'
+                );
+                if next_is_dot {
+                    if let Some(proc_macro2::TokenTree::Ident(field)) = list.get(idx + 2) {
+                        let fs = field.to_string();
+                        if matches!(fs.as_str(), "len" | "is_empty" | "id" | "kind" | "status")
+                            || fs.ends_with("_id")
+                        {
+                            continue;
+                        }
+                    }
+                }
+                let s = id.to_string();
+                if set.insert(s.clone()) {
+                    out.push(s);
+                }
+            }
+            proc_macro2::TokenTree::Literal(lit) => {
+                let raw = lit.to_string();
+                let bytes = raw.as_bytes();
+                let mut i = 0;
+                while i + 2 < bytes.len() {
+                    if bytes[i] == b'{' && bytes[i + 1] != b'{' {
+                        let start = i + 1;
+                        let mut j = start;
+                        while j < bytes.len()
+                            && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
+                        {
+                            j += 1;
+                        }
+                        if j > start && j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b':') {
+                            if let Ok(name) = std::str::from_utf8(&bytes[start..j]) {
+                                if set.insert(name.to_string()) {
+                                    out.push(name.to_string());
+                                }
+                            }
+                        }
+                        i = j;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            proc_macro2::TokenTree::Group(g) => {
+                for v in extract_logged_secret_candidate_vars(&g.stream()) {
+                    if set.insert(v.clone()) {
+                        out.push(v);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn expr_is_env_args(expr: &Expr) -> bool {
@@ -2135,6 +2721,16 @@ fn compact_expr_snippet(expr: &Expr) -> String {
                 self.0.push('\'');
                 self.0.push(i.value());
                 self.0.push('\'');
+            }
+        }
+        fn visit_lit_bool(&mut self, i: &'ast syn::LitBool) {
+            if self.0.len() < 96 {
+                self.0.push_str(if i.value { "true" } else { "false" });
+            }
+        }
+        fn visit_lit_int(&mut self, i: &'ast syn::LitInt) {
+            if self.0.len() < 96 {
+                self.0.push_str(i.base10_digits());
             }
         }
         fn visit_expr_method_call(&mut self, i: &'ast ExprMethodCall) {

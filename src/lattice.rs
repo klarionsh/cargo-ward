@@ -304,6 +304,7 @@ impl AbstractState {
             }
             IrStmt::Sink { .. }
             | IrStmt::EqualityCheck { .. }
+            | IrStmt::LogCheck { .. }
             | IrStmt::ConfigFinding { .. }
             | IrStmt::Return { .. } => {}
         }

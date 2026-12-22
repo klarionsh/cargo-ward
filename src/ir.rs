@@ -22,6 +22,10 @@ impl TaintMask {
     pub const PANIC: Self = Self(1 << 5);
     pub const UNSAFE_MEM: Self = Self(1 << 6);
     pub const DESER: Self = Self(1 << 7);
+    pub const XSS: Self = Self(1 << 8);
+    pub const REGEX: Self = Self(1 << 9);
+    pub const HEADER: Self = Self(1 << 10);
+    pub const ZIP: Self = Self(1 << 11);
 
     pub const ALL_INPUT: Self = Self(
         Self::SQLI.0
@@ -31,7 +35,10 @@ impl TaintMask {
             | Self::REDIRECT.0
             | Self::PANIC.0
             | Self::UNSAFE_MEM.0
-            | Self::DESER.0,
+            | Self::DESER.0
+            | Self::XSS.0
+            | Self::REGEX.0
+            | Self::HEADER.0,
     );
 
     #[inline]
@@ -81,11 +88,47 @@ pub enum RuleId {
     RemotePanicDos,
     UnsafeTaintedReach,
     MissingRouteAuth,
+    HardcodedSecret,
     PermissiveCors,
     UnboundedDeserialization,
+    DisabledTlsVerification,
+    JwtSignatureBypass,
+    HtmlXss,
+    WeakCryptoHash,
+    InsecurePrng,
+    ZipSlipTraversal,
+    InsecureCookieFlags,
+    DynamicRegexDos,
+    CleartextSecretLogging,
+    HttpHeaderInjection,
 }
 
 impl RuleId {
+    pub const ALL: &'static [RuleId] = &[
+        Self::SqlInjection,
+        Self::PathTraversal,
+        Self::CommandInjection,
+        Self::Ssrf,
+        Self::OpenRedirect,
+        Self::TimingSideChannel,
+        Self::RemotePanicDos,
+        Self::UnsafeTaintedReach,
+        Self::MissingRouteAuth,
+        Self::HardcodedSecret,
+        Self::PermissiveCors,
+        Self::UnboundedDeserialization,
+        Self::DisabledTlsVerification,
+        Self::JwtSignatureBypass,
+        Self::HtmlXss,
+        Self::WeakCryptoHash,
+        Self::InsecurePrng,
+        Self::ZipSlipTraversal,
+        Self::InsecureCookieFlags,
+        Self::DynamicRegexDos,
+        Self::CleartextSecretLogging,
+        Self::HttpHeaderInjection,
+    ];
+
     pub const fn code(self) -> &'static str {
         match self {
             Self::SqlInjection => "WARD-SQLI-001",
@@ -97,8 +140,19 @@ impl RuleId {
             Self::RemotePanicDos => "WARD-PANIC-007",
             Self::UnsafeTaintedReach => "WARD-UNSAFE-008",
             Self::MissingRouteAuth => "WARD-AUTH-009",
+            Self::HardcodedSecret => "WARD-SECRET-010",
             Self::PermissiveCors => "WARD-CORS-011",
             Self::UnboundedDeserialization => "WARD-DESER-012",
+            Self::DisabledTlsVerification => "WARD-TLS-013",
+            Self::JwtSignatureBypass => "WARD-JWT-014",
+            Self::HtmlXss => "WARD-XSS-015",
+            Self::WeakCryptoHash => "WARD-HASH-016",
+            Self::InsecurePrng => "WARD-RAND-017",
+            Self::ZipSlipTraversal => "WARD-ZIP-018",
+            Self::InsecureCookieFlags => "WARD-COOKIE-019",
+            Self::DynamicRegexDos => "WARD-REGEX-020",
+            Self::CleartextSecretLogging => "WARD-LOG-021",
+            Self::HttpHeaderInjection => "WARD-HEADER-022",
         }
     }
 
@@ -113,8 +167,19 @@ impl RuleId {
             Self::RemotePanicDos => "CWE-248",
             Self::UnsafeTaintedReach => "CWE-119",
             Self::MissingRouteAuth => "CWE-862",
+            Self::HardcodedSecret => "CWE-798",
             Self::PermissiveCors => "CWE-942",
             Self::UnboundedDeserialization => "CWE-502",
+            Self::DisabledTlsVerification => "CWE-295",
+            Self::JwtSignatureBypass => "CWE-347",
+            Self::HtmlXss => "CWE-79",
+            Self::WeakCryptoHash => "CWE-328",
+            Self::InsecurePrng => "CWE-338",
+            Self::ZipSlipTraversal => "CWE-22",
+            Self::InsecureCookieFlags => "CWE-614",
+            Self::DynamicRegexDos => "CWE-1333",
+            Self::CleartextSecretLogging => "CWE-532",
+            Self::HttpHeaderInjection => "CWE-113",
         }
     }
 
@@ -129,8 +194,19 @@ impl RuleId {
             Self::RemotePanicDos => "Remote panic / UTF-8 slice DoS reachable from untrusted input",
             Self::UnsafeTaintedReach => "Untrusted input reaches unsafe memory operation without bounds proof",
             Self::MissingRouteAuth => "Mutating HTTP route not dominated by authentication guard",
+            Self::HardcodedSecret => "Hardcoded live credential or private key literal",
             Self::PermissiveCors => "Permissive CORS configuration allows credentialed cross-origin abuse",
             Self::UnboundedDeserialization => "Unbounded binary deserialization (bincode) on untrusted input risks OOM DoS",
+            Self::DisabledTlsVerification => "TLS certificate or hostname verification disabled",
+            Self::JwtSignatureBypass => "JWT signature validation disabled or Algorithm::None accepted",
+            Self::HtmlXss => "Reflected/stored HTML injection (XSS) via unescaped untrusted input",
+            Self::WeakCryptoHash => "Broken cryptographic hash or cipher (MD5 / SHA-1 / DES / RC4)",
+            Self::InsecurePrng => "Non-cryptographic or fixed-seed PRNG used in security-sensitive context",
+            Self::ZipSlipTraversal => "Archive extraction path traversal (Zip Slip / Tar Slip) without enclosed_name()",
+            Self::InsecureCookieFlags => "Insecure cookie security flags (http_only/secure disabled)",
+            Self::DynamicRegexDos => "Untrusted dynamic regular expression compilation (ReDoS / resource exhaustion)",
+            Self::CleartextSecretLogging => "Cleartext cryptographic secret or credential exposed in log output",
+            Self::HttpHeaderInjection => "HTTP header / Set-Cookie / Content-Disposition injection via untrusted input",
         }
     }
 
@@ -139,14 +215,24 @@ impl RuleId {
             Self::SqlInjection
             | Self::CommandInjection
             | Self::Ssrf
-            | Self::UnsafeTaintedReach => Severity::Critical,
+            | Self::UnsafeTaintedReach
+            | Self::HardcodedSecret
+            | Self::DisabledTlsVerification
+            | Self::JwtSignatureBypass => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
             | Self::MissingRouteAuth
             | Self::PermissiveCors
-            | Self::UnboundedDeserialization => Severity::High,
-            Self::RemotePanicDos => Severity::Medium,
+            | Self::UnboundedDeserialization
+            | Self::HtmlXss
+            | Self::WeakCryptoHash
+            | Self::InsecurePrng
+            | Self::ZipSlipTraversal
+            | Self::InsecureCookieFlags
+            | Self::CleartextSecretLogging
+            | Self::HttpHeaderInjection => Severity::High,
+            Self::RemotePanicDos | Self::DynamicRegexDos => Severity::Medium,
         }
     }
 
@@ -160,7 +246,20 @@ impl RuleId {
             Self::RemotePanicDos => TaintMask::PANIC,
             Self::UnsafeTaintedReach => TaintMask::UNSAFE_MEM,
             Self::UnboundedDeserialization => TaintMask::DESER,
-            Self::TimingSideChannel | Self::MissingRouteAuth | Self::PermissiveCors => TaintMask::EMPTY,
+            Self::HtmlXss => TaintMask::XSS,
+            Self::DynamicRegexDos => TaintMask::REGEX,
+            Self::HttpHeaderInjection => TaintMask::HEADER,
+            Self::ZipSlipTraversal => TaintMask::ZIP,
+            Self::TimingSideChannel
+            | Self::MissingRouteAuth
+            | Self::HardcodedSecret
+            | Self::PermissiveCors
+            | Self::DisabledTlsVerification
+            | Self::JwtSignatureBypass
+            | Self::WeakCryptoHash
+            | Self::InsecurePrng
+            | Self::InsecureCookieFlags
+            | Self::CleartextSecretLogging => TaintMask::EMPTY,
         }
     }
 }
@@ -269,7 +368,14 @@ pub enum IrStmt {
         snippet: String,
         span: SourceSpan,
     },
-    /// Configuration-level vulnerability (e.g. permissive CORS with credentials).
+    /// Logging macro call checked for cleartext secret/credential interpolation.
+    LogCheck {
+        vars: Vec<String>,
+        macro_name: String,
+        snippet: String,
+        span: SourceSpan,
+    },
+    /// Configuration-level vulnerability (e.g. permissive CORS, disabled TLS, insecure JWT/cookies).
     ConfigFinding {
         rule: RuleId,
         detail: String,

@@ -1,5 +1,5 @@
 use cargo_ward::cert::{issue_certificate, verify_certificate, SignedProofCertificate};
-use cargo_ward::ir::Severity;
+use cargo_ward::ir::{RuleId, Severity};
 use cargo_ward::klarion_export::build_klarion_policy;
 use cargo_ward::prover::VerificationReport;
 use cargo_ward::sarif::to_sarif;
@@ -62,6 +62,14 @@ struct Cli {
     #[arg(long)]
     include_tests: bool,
 
+    /// Print all built-in CWE security rules and exit
+    #[arg(long)]
+    list_rules: bool,
+
+    /// Suppress specific rule codes (e.g. --ignore-rule WARD-PANIC-007)
+    #[arg(long = "ignore-rule", value_name = "CODE")]
+    ignore_rules: Vec<String>,
+
     /// Minimum severity that causes a non-zero exit code
     #[arg(long, value_enum, default_value = "high")]
     fail_on: FailOn,
@@ -74,6 +82,25 @@ fn main() -> ExitCode {
         raw_args.remove(1);
     }
     let cli = Cli::parse_from(raw_args);
+
+    if cli.list_rules {
+        println!(
+            "{:<16} {:<9} {:<9} {}",
+            "RULE CODE", "CWE", "SEVERITY", "DESCRIPTION"
+        );
+        println!("{}", "-".repeat(86));
+        for rule in RuleId::ALL {
+            println!(
+                "{:<16} {:<9} {:<9} {}",
+                rule.code(),
+                rule.cwe(),
+                rule.severity().as_str(),
+                rule.title()
+            );
+        }
+        println!("\nTotal built-in rules: {}", RuleId::ALL.len());
+        return ExitCode::SUCCESS;
+    }
 
     if let Some(ref cert_path) = cli.verify_cert {
         let Ok(raw) = std::fs::read_to_string(cert_path) else {
@@ -108,7 +135,17 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let (program, report) = cargo_ward::analyze_path(&root, cli.include_tests);
+    let (program, mut report) = cargo_ward::analyze_path(&root, cli.include_tests);
+    if !cli.ignore_rules.is_empty() {
+        let ignored: std::collections::HashSet<String> = cli
+            .ignore_rules
+            .iter()
+            .map(|r| r.to_ascii_uppercase())
+            .collect();
+        report
+            .findings
+            .retain(|f| !ignored.contains(&f.code.to_ascii_uppercase()));
+    }
 
     if let Some(ref sarif_path) = cli.sarif {
         let sarif = to_sarif(&report, &root);
