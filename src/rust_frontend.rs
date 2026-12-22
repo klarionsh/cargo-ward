@@ -2977,12 +2977,56 @@ fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, 
     (mask, reason)
 }
 
+fn expr_is_const_bound(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(_), ..
+        }) => true,
+        Expr::Path(ep) => ep
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| {
+                let s = seg.ident.to_string();
+                !s.is_empty() && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            }),
+        Expr::Cast(ec) => expr_is_const_bound(&ec.expr),
+        Expr::Reference(er) => expr_is_const_bound(&er.expr),
+        Expr::Paren(ep) => expr_is_const_bound(&ep.expr),
+        _ => false,
+    }
+}
+
 fn expr_is_existing_collection_len(expr: &Expr) -> bool {
     match expr {
-        Expr::MethodCall(emc) => emc.method == "len",
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(_), ..
+        }) => true,
+        Expr::MethodCall(emc) => {
+            if emc.method == "len" {
+                return true;
+            }
+            if emc.method == "min" {
+                return emc.args.first().is_some_and(|a| expr_is_const_bound(a) || expr_is_existing_collection_len(a))
+                    || expr_is_const_bound(&emc.receiver)
+                    || expr_is_existing_collection_len(&emc.receiver);
+            }
+            if emc.method == "clamp" {
+                return emc.args.get(1).is_some_and(|a| expr_is_const_bound(a) || expr_is_existing_collection_len(a));
+            }
+            false
+        }
+        Expr::Call(ec) => {
+            let callee = compact_expr_snippet(&ec.func);
+            if callee == "min" || callee.ends_with("::min") {
+                return ec.args.iter().any(|a| expr_is_const_bound(a) || expr_is_existing_collection_len(a));
+            }
+            false
+        }
         Expr::Binary(eb) => {
             expr_is_existing_collection_len(&eb.left) || expr_is_existing_collection_len(&eb.right)
         }
+        Expr::Cast(ec) => expr_is_existing_collection_len(&ec.expr),
         Expr::Reference(er) => expr_is_existing_collection_len(&er.expr),
         Expr::Paren(ep) => expr_is_existing_collection_len(&ep.expr),
         _ => false,
