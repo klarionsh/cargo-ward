@@ -39,7 +39,7 @@ cargo ward --emit-klarion-policy klarion-policy.json
 ## GitHub Actions
 
 ```yaml
-- uses: Klarion-Technologies-INC/cargo-ward@v0.1
+- uses: klarionsh/cargo-ward@v0.1
   with:
     path: '.'
     fail-on: 'high'

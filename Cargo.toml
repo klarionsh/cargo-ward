@@ -6,8 +6,8 @@ rust-version = "1.78"
 license = "MIT OR Apache-2.0"
 description = "Fast deterministic taint, dominator-tree auth and panic-safety verifier for Rust codebases"
 readme = "README.md"
-repository = "https://github.com/Klarion-Technologies-INC/cargo-ward"
-homepage = "https://github.com/Klarion-Technologies-INC/cargo-ward"
+repository = "https://github.com/klarionsh/cargo-ward"
+homepage = "https://github.com/klarionsh/cargo-ward"
 keywords = ["security", "static-analysis", "taint", "cargo-subcommand", "verification"]
 categories = ["development-tools::cargo-plugins", "command-line-utilities"]
 

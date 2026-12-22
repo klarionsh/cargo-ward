@@ -68,7 +68,7 @@ pub fn to_sarif(report: &VerificationReport, root: &Path) -> Value {
                 "driver": {
                     "name": "cargo-ward",
                     "version": report.version,
-                    "informationUri": "https://github.com/Klarion-Technologies-INC/cargo-ward",
+                    "informationUri": "https://github.com/klarionsh/cargo-ward",
                     "rules": rules
                 }
             },
