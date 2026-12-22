@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="176" viewBox="0 0 960 176" fill="none">
+  <rect x="0.5" y="0.5" width="959" height="175" rx="14" fill="#121314" stroke="#ffffff" stroke-opacity="0.12"/>
+  <text x="24" y="30" fill="#ffffff" fill-opacity="0.42" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" letter-spacing="1.4">VERIFICATION PIPELINE  ·  COMPILE-TIME PROOFS TO RUNTIME BOUNDARY</text>
+
+  <!-- Stage 01 -->
+  <rect x="24" y="48" width="208" height="104" rx="10" fill="#18191b" stroke="#ffffff" stroke-opacity="0.16"/>
+  <circle cx="42" cy="68" r="3.5" fill="#ffffff" fill-opacity="0.65"/>
+  <text x="53" y="71" fill="#ffffff" fill-opacity="0.48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">STAGE 01 · PARSE</text>
+  <text x="38" y="98" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="15" font-weight="600">syn AST &amp; CFG IR</text>
+  <text x="38" y="119" fill="#ffffff" fill-opacity="0.54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Extractors, branches,</text>
+  <text x="38" y="135" fill="#ffffff" fill-opacity="0.54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Axum/Actix route trees</text>
+
+  <line x1="232" y1="100" x2="254" y2="100" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5"/>
+  <polygon points="252,96 252,104 258,100" fill="#ffffff" fill-opacity="0.4"/>
+
+  <!-- Stage 02 -->
+  <rect x="258" y="48" width="208" height="104" rx="10" fill="#18191b" stroke="#ffffff" stroke-opacity="0.16"/>
+  <circle cx="276" cy="68" r="3.5" fill="#ffffff" fill-opacity="0.65"/>
+  <text x="287" y="71" fill="#ffffff" fill-opacity="0.48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">STAGE 02 · SOLVER</text>
+  <text x="272" y="98" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="15" font-weight="600">Dominators &amp; Lattice</text>
+  <text x="272" y="119" fill="#ffffff" fill-opacity="0.54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Lengauer-Tarjan auth,</text>
+  <text x="272" y="135" fill="#ffffff" fill-opacity="0.54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Kildall fixpoint taint</text>
+
+  <line x1="466" y1="100" x2="488" y2="100" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5"/>
+  <polygon points="486,96 486,104 492,100" fill="#ffffff" fill-opacity="0.4"/>
+
+  <!-- Stage 03 -->
+  <rect x="492" y="48" width="208" height="104" rx="10" fill="#18191b" stroke="#ffffff" stroke-opacity="0.16"/>
+  <circle cx="510" cy="68" r="3.5" fill="#ffffff" fill-opacity="0.65"/>
+  <text x="521" y="71" fill="#ffffff" fill-opacity="0.48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">STAGE 03 · ATTEST</text>
+  <text x="506" y="98" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="15" font-weight="600">Proofs &amp; SARIF</text>
+  <text x="506" y="119" fill="#ffffff" fill-opacity="0.54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Witness paths, SARIF,</text>
+  <text x="506" y="135" fill="#ffffff" fill-opacity="0.54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Ed25519 Merkle certs</text>
+
+  <line x1="700" y1="100" x2="722" y2="100" stroke="#34d399" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <polygon points="720,96 720,104 726,100" fill="#34d399"/>
+
+  <!-- Stage 04 -->
+  <rect x="726" y="48" width="210" height="104" rx="10" fill="#18191b" stroke="#34d399" stroke-opacity="0.55" stroke-width="1.25"/>
+  <circle cx="744" cy="68" r="3.5" fill="#34d399"/>
+  <text x="755" y="71" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">STAGE 04 · RUNTIME</text>
+  <text x="740" y="98" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="15" font-weight="600">Klarion Guard Edge</text>
+  <text x="740" y="119" fill="#ffffff" fill-opacity="0.62" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">--emit-klarion-policy</text>
+  <text x="740" y="135" fill="#34d399" fill-opacity="0.88" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Observe-mode live API</text>
+</svg>

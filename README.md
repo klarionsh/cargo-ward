@@ -1,19 +1,64 @@
-# cargo-ward
+<p align="left">
+  <a href="https://klarion.sh/docs#cargo-ward">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/klarionsh/cargo-ward/main/assets/ward-banner-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/klarionsh/cargo-ward/main/assets/ward-banner-light.svg" />
+      <img src="https://raw.githubusercontent.com/klarionsh/cargo-ward/main/assets/ward-banner-dark.svg" alt="Klarion cargo-ward" width="100%" />
+    </picture>
+  </a>
+</p>
 
-Deterministic taint, dominator-tree auth and panic-safety verifier for Rust codebases. Built and maintained by [Klarion](https://klarion.sh).
+<p align="left">
+  <a href="https://github.com/klarionsh/cargo-ward/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/klarionsh/cargo-ward/ci.yml?branch=main&style=flat-square&label=CI&color=18191b" alt="CI" />
+  </a>
+  <a href="https://github.com/klarionsh/cargo-ward/blob/main/LICENSE-MIT">
+    <img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-18191b?style=flat-square" alt="License" />
+  </a>
+  <a href="https://github.com/klarionsh/cargo-ward">
+    <img src="https://img.shields.io/badge/rust-1.80%2B-18191b?style=flat-square" alt="Rust 1.80+" />
+  </a>
+  <a href="https://github.com/klarionsh/cargo-ward">
+    <img src="https://img.shields.io/badge/telemetry-zero%20%7C%20100%25%20offline-18191b?style=flat-square" alt="100% Offline" />
+  </a>
+  <a href="https://klarion.sh/sandbox">
+    <img src="https://img.shields.io/badge/runtime-Klarion%20Guard-059669?style=flat-square" alt="Klarion Guard" />
+  </a>
+</p>
 
-`rustc` proves memory safety and type safety, not security trust boundaries. Dynamic SQL queries, `PathBuf::join` absolute-path overwrites, SSRF sinks, missing route authentication, non-constant-time secret comparisons, permissive CORS, unbounded `bincode` deserialization and UTF-8 slice panics on untrusted input all compile cleanly. `cargo-ward` parses Rust workspaces directly via `syn`, constructs per-function control-flow graphs and Lengauer-Tarjan dominator trees, computes interprocedural call-graph summaries, solves path-sensitive monotone dataflow equations to fixed point and reports proved unsafe witness paths alongside proved safe invariants in milliseconds.
+<p align="left">
+  <a href="#install">Install</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#verification-model">Verification Model</a> ·
+  <a href="#properties-verified">12 CWE Rules</a> ·
+  <a href="#dogfood-benchmark">Benchmark</a> ·
+  <a href="#github-actions">GitHub Action</a> ·
+  <a href="https://klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust">Release Notes</a> ·
+  <a href="https://klarion.sh/sandbox">Live Runtime Sandbox</a>
+</p>
 
-- Zero code execution and zero `cargo build` required
-- Zero network calls, zero telemetry, 100% offline
-- Cross-function interprocedural taint tracing (`handler -> helper -> sink`)
-- Native GitHub Code Scanning SARIF 2.1.0 output and reusable GitHub Action
-- Optional Ed25519 verification certificates binding workspace file Merkle hashes
+---
+
+`rustc` proves memory safety and type safety, not security trust boundaries. Dynamic SQL queries, `PathBuf::join` absolute-path overwrites, SSRF sinks, missing route authentication, non-constant-time secret comparisons, permissive CORS, unbounded `bincode` deserialization and UTF-8 slice panics on untrusted input all compile cleanly.
+
+**`cargo-ward`** parses Rust workspaces directly via `syn`, constructs per-function control-flow graphs and Lengauer-Tarjan dominator trees, computes interprocedural call-graph summaries, solves path-sensitive monotone dataflow equations to fixed point and reports proved unsafe witness paths alongside proved safe invariants in milliseconds.
+
+- **Zero build & zero execution:** parses Rust source files directly without `cargo build` or nightly toolchains
+- **100% offline & deterministic:** zero network calls, zero LLM tokens, identical proof output on every run
+- **Interprocedural taint tracking:** traces `handler -> helper -> sink` across crates and modules
+- **Audit-ready CI output:** native GitHub Code Scanning SARIF 2.1.0, reusable GitHub Action and Ed25519 Merkle proof certificates
+- **Static-to-runtime bridge:** exports discovered Axum and Actix routes directly into a fail-open Observe-mode [Klarion Guard](https://klarion.sh) policy
+
+---
 
 ## Install
 
 ```bash
+# From crates.io
 cargo install cargo-ward
+
+# Or directly from GitHub
+cargo install --git https://github.com/klarionsh/cargo-ward
 ```
 
 ## Usage
@@ -28,26 +73,12 @@ cargo ward ./crates --show-proofs
 # Export GitHub SARIF 2.1.0 for CI code scanning
 cargo ward --sarif ward.sarif --fail-on high
 
-# Issue and verify an Ed25519 proof certificate
+# Issue and verify an Ed25519 Merkle proof certificate
 cargo ward --cert ward.cert.json
 cargo ward --verify-cert ward.cert.json
 
-# Generate a ready-to-import Observe-mode Klarion Guard runtime policy for all discovered HTTP routes
+# Generate a ready-to-import Observe-mode Klarion Guard policy for discovered HTTP routes
 cargo ward --emit-klarion-policy klarion-policy.json
-```
-
-## GitHub Actions
-
-```yaml
-- uses: klarionsh/cargo-ward@v0.1
-  with:
-    path: '.'
-    fail-on: 'high'
-    sarif: 'ward.sarif'
-- uses: github/codeql-action/upload-sarif@v3
-  if: always()
-  with:
-    sarif_file: 'ward.sarif'
 ```
 
 ## Example Output
@@ -61,49 +92,111 @@ PROVED UNSAFE [WARD-SQLI-001 / CWE-89] SQL injection via untrusted dynamic query
   witness: p = "' OR 1=1 --" reaches dynamic SQL sink `sqlx::raw_sql` without parameterized `.bind()`
   fix:     Use compile-time checked or parameterized queries (`sqlx::query("SELECT ... WHERE id = $1").bind(val)`), never `format!()` into SQL.
 
-Checked 42 Rust files (814 functions, 119 routes, 301 sinks) in 230ms · 0 network calls
+Checked 42 Rust files (814 functions, 119 routes, 300 sinks) in 252ms · 0 network calls
 ```
+
+---
 
 ## Verification Model
 
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/klarionsh/cargo-ward/main/assets/pipeline-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/klarionsh/cargo-ward/main/assets/pipeline-light.svg" />
+    <img src="https://raw.githubusercontent.com/klarionsh/cargo-ward/main/assets/pipeline-dark.svg" alt="cargo-ward four-stage verification pipeline" width="100%" />
+  </picture>
+</p>
+
 `cargo-ward` lowers Rust source files into a language-agnostic control-flow and dataflow IR and runs three deterministic passes:
 
-1. **Interprocedural Call-Graph Summary Fixpoint:** Computes cross-function parameter-to-sink summaries (`param_i -> sink`) alongside sanitizer, auth and CSRF helper summaries across the workspace.
-2. **CFG & Lengauer-Tarjan Dominator Analysis:** Builds a directed control-flow graph per function with branch-sensitive guard refinement edges (`if !is_safe(&p) { return Err(...); }` refines `p` on the continuation edge, and Axum `.route_layer(...)` / `.nest(...)` trees propagate middleware auth dominance).
-3. **Kildall Worklist Fixed-Point Solver:** Propagates a may-analysis taint lattice (`union` at joins) and a must-analysis auth/CSRF dominance lattice (`intersection` at joins) until convergence.
+1. **Interprocedural Call-Graph Summary Fixpoint:** computes cross-function parameter-to-sink summaries (`param_i -> sink`) alongside sanitizer, auth and CSRF helper summaries across the workspace.
+2. **CFG & Lengauer-Tarjan Dominator Analysis:** builds a directed control-flow graph per function with branch-sensitive guard refinement edges (`if !is_safe(&p) { return Err(...); }` refines `p` on the continuation edge, and Axum `.route_layer(...)` / `.nest(...)` trees propagate middleware auth dominance).
+3. **Kildall Worklist Fixed-Point Solver:** propagates a may-analysis taint lattice (`union` at joins) and a must-analysis auth/CSRF dominance lattice (`intersection` at joins) until convergence.
 
 ### Properties Verified
 
-| Code | CWE | Property |
+| Code | CWE | Severity | Property |
+| :--- | :--- | :--- | :--- |
+| `WARD-SQLI-001` | CWE-89 | `Critical` | Untrusted dynamic SQL flowing into `sqlx::raw_sql`, `query`, `diesel::sql_query`, `execute_batch` or `simple_query` (intraprocedural and interprocedural) |
+| `WARD-PATH-002` | CWE-22 | `High` | Untrusted paths reaching `PathBuf::join`/`push` (absolute-path overwrite) or `std::fs`/`tokio::fs` without dominating containment guard |
+| `WARD-CMD-003` | CWE-78 | `Critical` | Untrusted input reaching `Command::new` or shell-mode (`sh -c` / `cmd /C`) process arguments |
+| `WARD-SSRF-004` | CWE-918 | `High` | Untrusted URLs reaching `reqwest` or `TcpStream`/`UdpSocket::connect` without dominating public-IP egress validation |
+| `WARD-REDIR-005` | CWE-601 | `Medium` | Untrusted redirect targets reaching `Redirect::to`/`permanent`/`temporary` without relative-path guard or fixed relative literal prefix |
+| `WARD-CRYPTO-006` | CWE-208 | `High` | Short-circuit `==` / `!=` on cryptographic secret, HMAC, signature or token hash values instead of `subtle::ConstantTimeEq` |
+| `WARD-PANIC-007` | CWE-248 | `Medium` | Untrusted handler input reaching raw slice indexing `&s[..n]` or `.unwrap()`/`.expect()` without dominating bounds check |
+| `WARD-UNSAFE-008` | CWE-119 | `Critical` | Untrusted input reaching `unsafe` operations (`from_raw_parts`, `get_unchecked`, `transmute`, `set_len`, `copy_nonoverlapping`) without dominating bounds check |
+| `WARD-AUTH-009` | CWE-862 | `High` | Mutating HTTP routes (`POST`/`PUT`/`PATCH`/`DELETE`) in Axum/Actix not dominated by an auth extractor, middleware layer or session check |
+| `WARD-SECRET-010` | CWE-798 | `Critical` | Hardcoded live cloud, payment or VCS secret keys outside `#[cfg(test)]` |
+| `WARD-CORS-011` | CWE-942 | `High` | `CorsLayer::permissive()` or wildcard origin (`Any`) combined with `allow_credentials(true)` |
+| `WARD-DESER-012` | CWE-502 | `High` | Unbounded `bincode::deserialize` on untrusted request bytes without an explicit allocation limit |
+
+---
+
+## Dogfood Benchmark
+
+Measured on Klarion's own production Rust monorepo (`klarion-guard/saas/crates`) on Apple Silicon with `cargo-ward v0.1.0`:
+
+| Metric | Result | Notes |
 | :--- | :--- | :--- |
-| `WARD-SQLI-001` | CWE-89 | Untrusted dynamic SQL flowing into `sqlx::raw_sql`, `query`, `diesel::sql_query`, `execute_batch` or `simple_query` (intraprocedural and interprocedural) |
-| `WARD-PATH-002` | CWE-22 | Untrusted paths reaching `PathBuf::join`/`push` (absolute-path overwrite) or `std::fs`/`tokio::fs` without dominating containment guard |
-| `WARD-CMD-003` | CWE-78 | Untrusted input reaching `Command::new` or shell-mode (`sh -c` / `cmd /C`) process arguments |
-| `WARD-SSRF-004` | CWE-918 | Untrusted URLs reaching `reqwest` or `TcpStream`/`UdpSocket::connect` without dominating public-IP egress validation |
-| `WARD-REDIR-005` | CWE-601 | Untrusted redirect targets reaching `Redirect::to`/`permanent`/`temporary` without relative-path guard or fixed relative literal prefix |
-| `WARD-CRYPTO-006` | CWE-208 | Short-circuit `==` / `!=` on cryptographic secret, HMAC, signature or token hash values instead of `subtle::ConstantTimeEq` |
-| `WARD-PANIC-007` | CWE-248 | Untrusted handler input reaching raw slice indexing `&s[..n]` or `.unwrap()`/`.expect()` without dominating bounds check |
-| `WARD-UNSAFE-008` | CWE-119 | Untrusted input reaching `unsafe` operations (`from_raw_parts`, `get_unchecked`, `transmute`, `set_len`, `copy_nonoverlapping`) without dominating bounds check |
-| `WARD-AUTH-009` | CWE-862 | Mutating HTTP routes (`POST`/`PUT`/`PATCH`/`DELETE`) in Axum/Actix not dominated by an auth extractor, middleware layer or session check |
-| `WARD-SECRET-010` | CWE-798 | Hardcoded live cloud, payment or VCS secret keys outside `#[cfg(test)]` |
-| `WARD-CORS-011` | CWE-942 | `CorsLayer::permissive()` or wildcard origin (`Any`) combined with `allow_credentials(true)` |
-| `WARD-DESER-012` | CWE-502 | Unbounded `bincode::deserialize` on untrusted request bytes without an explicit allocation limit |
+| **Workspace analyzed** | `42 files · 814 functions` | `119` HTTP routes, `300` security-relevant sinks |
+| **End-to-end runtime** | `252 ms` | Single native binary, `0` network calls, no nightly `rustc` |
+| **Real finding caught** | `1` timing side channel | Non-constant-time token check in `MemoryStore::resolve_api_token` (fixed with `subtle::ConstantTimeEq`) |
+| **Verified invariants** | `298 proved safe` | `86` auth-dominated routes, `0` false positives |
+| **Runtime policy export** | `104 routes` | Auto-exported via `--emit-klarion-policy` in Observe mode |
 
-## Static Proofs + Runtime Defense ([Klarion Guard](https://klarion.sh))
+Read the full technical writeup at **[klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust](https://klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust)**.
 
-Static verification closes structural vulnerabilities in your own code before deploy, but static analysis cannot stop runtime attacks once your service is live: autonomous AI pentest agents probing OpenAPI schemas, credential stuffing over residential proxies, stealth browser automation, header prompt injection or zero-days in third-party dependencies.
+---
 
-When `cargo ward` verifies a Rust web service, you can export every discovered HTTP route into a ready-to-import, fail-open **Observe-mode** [Klarion Guard](https://klarion.sh) policy in one command:
+## GitHub Actions
+
+Drop `cargo-ward` into any Rust repository with native GitHub Security tab integration:
+
+```yaml
+- uses: klarionsh/cargo-ward@v0.1
+  with:
+    path: '.'
+    fail-on: 'high'
+    sarif: 'ward.sarif'
+
+- uses: github/codeql-action/upload-sarif@v3
+  if: always()
+  with:
+    sarif_file: 'ward.sarif'
+```
+
+---
+
+## Static Proofs + Runtime Defense
+
+<p align="left">
+  <a href="https://klarion.sh">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/klarionsh/.github/main/assets/klarion-banner-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/klarionsh/.github/main/assets/klarion-banner-light.svg" />
+      <img src="https://raw.githubusercontent.com/klarionsh/.github/main/assets/klarion-banner-dark.svg" alt="Klarion Guard" width="82%" />
+    </picture>
+  </a>
+</p>
+
+Static verification closes structural vulnerabilities in your own code before merge, but static analysis cannot stop runtime attacks once your service is live: autonomous AI pentest agents probing OpenAPI schemas, credential stuffing over residential proxies, stealth browser automation, header prompt injection or zero-days in third-party dependencies.
+
+Export every statically discovered Axum or Actix route into a fail-open **Observe-mode** [Klarion Guard](https://klarion.sh) policy in one command:
 
 ```bash
 cargo ward --emit-klarion-policy klarion-policy.json
 ```
 
-- Test Klarion Guard's sub-5 microsecond runtime engine live with zero signup: **[klarion.sh/sandbox](https://klarion.sh/sandbox)**
-- Drop-in Axum middleware, 4 global regions or 100% air-gapped offline VPC binary: **[klarion.sh/docs](https://klarion.sh/docs)**
+| Resource | Link |
+| :--- | :--- |
+| **Live Runtime Sandbox** | Test Klarion Guard's sub-6 microsecond engine with zero signup: [klarion.sh/sandbox](https://klarion.sh/sandbox) |
+| **Documentation & SDKs** | Drop-in Axum middleware (`cargo add klarion-axum`), 4 global regions or air-gapped VPC: [klarion.sh/docs](https://klarion.sh/docs#cargo-ward) |
+| **Klarion Open Source** | All public clients, proxy sidecars and wire protocol specs: [github.com/klarionsh](https://github.com/klarionsh) |
 
 *(Pass `--quiet` or set `WARD_NO_HINT=1` in CI to suppress the runtime-boundary footer.)*
 
+---
+
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Security disclosures: [security@klarion.sh](mailto:security@klarion.sh).
