@@ -1,0 +1,27 @@
+name: 'cargo-ward Rust Security Verifier'
+description: 'Run deterministic taint, dominator-tree auth and panic-safety verification on Rust codebases with SARIF output.'
+branding:
+  icon: 'shield'
+  color: 'gray-dark'
+inputs:
+  path:
+    description: 'Workspace or directory to verify'
+    required: false
+    default: '.'
+  fail-on:
+    description: 'Minimum severity to fail CI (none, critical, high, medium)'
+    required: false
+    default: 'high'
+  sarif:
+    description: 'Optional output path for SARIF 2.1.0 report'
+    required: false
+    default: 'ward.sarif'
+runs:
+  using: 'composite'
+  steps:
+    - name: Install cargo-ward
+      shell: bash
+      run: cargo install cargo-ward --locked || cargo install --path . --locked
+    - name: Run cargo ward
+      shell: bash
+      run: cargo ward "${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --sarif "${{ inputs.sarif }}" --quiet
