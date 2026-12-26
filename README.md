@@ -367,7 +367,7 @@ Read the full technical writeup at **[klarion.sh/blog/introducing-cargo-ward-sta
 Drop `cargo-ward` into any Rust repository with native GitHub Security tab integration:
 
 ```yaml
-- uses: klarionsh/cargo-ward@v0.8.0
+- uses: klarionsh/cargo-ward@v0.8.1
   with:
     path: '.'
     fail-on: 'high'
