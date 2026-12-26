@@ -330,7 +330,7 @@ impl RuleRegistry {
                 + self.auth_functions.len()
                 + self.csrf_functions.len()
                 + self.sanitizers.len(),
-            structural_matchers: 108,
+            structural_matchers: 156,
         }
     }
 
@@ -521,6 +521,9 @@ pub fn parse_taint_mask_names(names: &[String]) -> TaintMask {
             "CSV" => TaintMask::CSV,
             "XML" => TaintMask::XML,
             "UPLOAD" => TaintMask::UPLOAD,
+            "XPATH" => TaintMask::XPATH,
+            "MODEL" => TaintMask::MODEL,
+            "LLM_OUT" => TaintMask::LLM_OUT,
             "ALL_INPUT" => TaintMask::ALL_INPUT,
             _ => TaintMask::EMPTY,
         };

@@ -12,7 +12,22 @@
     "authtoken",
     "bearerauth",
     "signedrequest",
-    "principal"
+    "principal",
+    "authcontext",
+    "verifiedsession",
+    "authenticatedadmin",
+    "operatorauth",
+    "mcpauth",
+    "apikeyauth",
+    "sessionclaims",
+    "clerkclaims",
+    "oauthclaims",
+    "mtlsidentity",
+    "tenantcontext",
+    "workspaceauth",
+    "signedwebhook",
+    "adminsession",
+    "staffuser"
   ],
   "auth_functions": [
     "resolve_session",
@@ -28,7 +43,26 @@
     "verify_stripe_signature",
     "verify_webhook_signature",
     "evaluate_signed_request",
-    "check_auth"
+    "check_auth",
+    "verify_hmac",
+    "verify_signature",
+    "verify_ed25519",
+    "verify_svix_signature",
+    "verify_github_signature",
+    "verify_slack_signature",
+    "verify_shopify_hmac",
+    "verify_mcp_token",
+    "authenticate_mcp",
+    "authorize_tenant",
+    "authorize_org",
+    "require_workspace_access",
+    "validate_session",
+    "validate_jwt",
+    "check_bearer_token",
+    "verify_oauth_token",
+    "require_mcp_auth",
+    "verify_webhook_hmac",
+    "authenticate_request"
   ],
   "csrf_functions": [
     "verify_csrf",
@@ -36,7 +70,15 @@
     "check_csrf",
     "verify_origin",
     "validate_csrf",
-    "check_same_origin"
+    "check_same_origin",
+    "verify_csrf_token",
+    "check_csrf_token",
+    "validate_origin",
+    "verify_sec_fetch_site",
+    "require_same_origin",
+    "verify_double_submit_cookie",
+    "check_origin_header",
+    "assert_same_origin"
   ],
   "sanitizers": [
     {
@@ -313,6 +355,217 @@
         "CSV"
       ],
       "reason": "CSV formula prefix escaping"
+    },
+    {
+      "pattern": "ammonia::Builder",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "ammonia HTML sanitizer builder"
+    },
+    {
+      "pattern": "askama_escape::escape",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "Askama HTML escaping"
+    },
+    {
+      "pattern": "v_htmlescape::escape",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "v_htmlescape HTML escaping"
+    },
+    {
+      "pattern": "pulldown_cmark_escape::escape_html",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "pulldown-cmark HTML escaping"
+    },
+    {
+      "pattern": "quick_xml::escape::escape",
+      "clears": [
+        "XML",
+        "XSS"
+      ],
+      "reason": "quick-xml entity escaping"
+    },
+    {
+      "pattern": "xml::escape::escape_str_attribute",
+      "clears": [
+        "XML"
+      ],
+      "reason": "XML attribute escaping"
+    },
+    {
+      "pattern": "xml::escape::escape_str_pcdata",
+      "clears": [
+        "XML"
+      ],
+      "reason": "XML PCDATA escaping"
+    },
+    {
+      "pattern": "escape_xml(",
+      "clears": [
+        "XML"
+      ],
+      "reason": "XML escaping helper"
+    },
+    {
+      "pattern": "sanitize_xpath",
+      "clears": [
+        "XPATH"
+      ],
+      "reason": "XPath literal sanitization"
+    },
+    {
+      "pattern": "xpath_escape",
+      "clears": [
+        "XPATH"
+      ],
+      "reason": "XPath escaping helper"
+    },
+    {
+      "pattern": "validate_ssrf_url",
+      "clears": [
+        "SSRF",
+        "MCP_TOOL"
+      ],
+      "reason": "SSRF URL allowlist validation"
+    },
+    {
+      "pattern": "check_ssrf",
+      "clears": [
+        "SSRF",
+        "MCP_TOOL"
+      ],
+      "reason": "SSRF guard check"
+    },
+    {
+      "pattern": "assert_public_ip",
+      "clears": [
+        "SSRF",
+        "MCP_TOOL"
+      ],
+      "reason": "public IP egress verification"
+    },
+    {
+      "pattern": "is_safe_outbound_url",
+      "clears": [
+        "SSRF",
+        "MCP_TOOL"
+      ],
+      "reason": "outbound URL egress guard"
+    },
+    {
+      "pattern": "ensure_workspace_path",
+      "clears": [
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "workspace root containment check"
+    },
+    {
+      "pattern": "resolve_within_workspace",
+      "clears": [
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "workspace root canonical resolution"
+    },
+    {
+      "pattern": "safe_join(",
+      "clears": [
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "confined safe_join() path helper"
+    },
+    {
+      "pattern": "canonicalize_within",
+      "clears": [
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "canonical containment check"
+    },
+    {
+      "pattern": "checked_mul(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "overflow-checked multiplication"
+    },
+    {
+      "pattern": "checked_add(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "overflow-checked addition"
+    },
+    {
+      "pattern": "saturating_mul(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "saturating multiplication"
+    },
+    {
+      "pattern": "saturating_add(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "saturating addition"
+    },
+    {
+      "pattern": "verify_model_digest",
+      "clears": [
+        "MODEL"
+      ],
+      "reason": "cryptographic model weight digest verification"
+    },
+    {
+      "pattern": "verify_sha256",
+      "clears": [
+        "MODEL",
+        "PATH"
+      ],
+      "reason": "SHA-256 artifact integrity verification"
+    },
+    {
+      "pattern": "std::str::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "checked UTF-8 validation"
+    },
+    {
+      "pattern": "String::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "checked UTF-8 String validation"
+    },
+    {
+      "pattern": "escape_csv_cell",
+      "clears": [
+        "CSV"
+      ],
+      "reason": "CSV cell formula sanitization"
+    },
+    {
+      "pattern": "sanitize_llm_html",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "LLM HTML output sanitization"
     }
   ]
 }

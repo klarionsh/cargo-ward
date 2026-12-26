@@ -102,6 +102,8 @@ pub fn verify_program_with(
 
     // Map handler short names -> whether EVERY non-error return path is auth-dominated
     let mut handler_auth_proved: HashMap<String, (bool, String, SourceSpan)> = HashMap::new();
+    // Map handler short names -> (uses_cookie_auth, has_csrf_guard, span)
+    let mut handler_csrf_info: HashMap<String, (bool, bool, SourceSpan)> = HashMap::new();
 
     for func in &program.functions {
         if func.is_test && !include_tests {
@@ -403,14 +405,15 @@ pub fn verify_program_with(
         // Also check direct dominator-based auth for functions that guard auth in an early-return block
         // (even if early-return error paths exit before auth succeeds, the non-error body is auth-dominated).
         let mut auth_guard_blocks: HashSet<usize> = HashSet::new();
+        let mut csrf_guard_blocks: HashSet<usize> = HashSet::new();
         for b in &func.blocks {
-            if solution
-                .out_states
-                .get(&b.id)
-                .map(|s| s.auth_established)
-                .unwrap_or(false)
-            {
-                auth_guard_blocks.insert(b.id);
+            if let Some(os) = solution.out_states.get(&b.id) {
+                if os.auth_established {
+                    auth_guard_blocks.insert(b.id);
+                }
+                if os.csrf_established {
+                    csrf_guard_blocks.insert(b.id);
+                }
             }
         }
         let body_has_auth = func.has_auth_extractor
@@ -424,6 +427,11 @@ pub fn verify_program_with(
             "no auth/session guard detected in handler CFG".into()
         };
         handler_auth_proved.insert(func.name.clone(), (body_has_auth, reason_str, func.span.clone()));
+        let has_csrf = func.has_csrf_guard || !csrf_guard_blocks.is_empty();
+        handler_csrf_info.insert(
+            func.name.clone(),
+            (func.uses_cookie_auth, has_csrf, func.span.clone()),
+        );
     }
 
     // Hardcoded secrets found outside #[cfg(test)]
@@ -485,6 +493,12 @@ pub fn verify_program_with(
             .next()
             .unwrap_or(&route.handler_symbol);
         let lower_path = route.path.to_ascii_lowercase();
+        let is_mcp_route = lower_path == "/mcp"
+            || lower_path.ends_with("/mcp")
+            || lower_path.contains("/mcp/sse")
+            || lower_path.contains("/mcp/messages");
+        let is_webhook_route =
+            is_mutating && (lower_path.contains("webhook") || lower_path.contains("/hooks/"));
         let is_public_intentional = !is_mutating
             || lower_path.contains("signin")
             || lower_path.contains("login")
@@ -494,7 +508,6 @@ pub fn verify_program_with(
             || lower_path.contains("reset-password")
             || lower_path.contains("verify-email")
             || lower_path.contains("mfa/verify")
-            || lower_path.contains("webhook")
             || lower_path.contains("/public/")
             || lower_path.contains("/health")
             || lower_path.contains("/inquiry")
@@ -505,8 +518,7 @@ pub fn verify_program_with(
             || lower_path.contains("/v1/decision")
             || lower_path.contains("/v1/hint")
             || lower_path.contains("/api/report")
-            || lower_path.contains("/api/command")
-            || lower_path == "/mcp";
+            || lower_path.contains("/api/command");
 
         if route.middleware_auth {
             let basis = "router middleware layer strictly dominates handler".to_string();
@@ -519,8 +531,20 @@ pub fn verify_program_with(
                 span: route.span.clone(),
             });
             proofs.push(SafetyProof {
-                rule: RuleId::MissingRouteAuth,
-                code: RuleId::MissingRouteAuth.code().into(),
+                rule: if is_mcp_route {
+                    RuleId::UnauthenticatedMcpEndpoint
+                } else if is_webhook_route {
+                    RuleId::UnverifiedWebhookHandler
+                } else {
+                    RuleId::MissingRouteAuth
+                },
+                code: if is_mcp_route {
+                    RuleId::UnauthenticatedMcpEndpoint.code().into()
+                } else if is_webhook_route {
+                    RuleId::UnverifiedWebhookHandler.code().into()
+                } else {
+                    RuleId::MissingRouteAuth.code().into()
+                },
                 function: route.handler_symbol.clone(),
                 subject: format!("{} {}", route.method, route.path),
                 span: route.span.clone(),
@@ -531,6 +555,13 @@ pub fn verify_program_with(
 
         if let Some((proved, basis, h_span)) = handler_auth_proved.get(short_handler) {
             if *proved {
+                let proof_rule = if is_mcp_route {
+                    RuleId::UnauthenticatedMcpEndpoint
+                } else if is_webhook_route {
+                    RuleId::UnverifiedWebhookHandler
+                } else {
+                    RuleId::MissingRouteAuth
+                };
                 route_audits.push(RouteAudit {
                     method: route.method.clone(),
                     path: route.path.clone(),
@@ -540,12 +571,94 @@ pub fn verify_program_with(
                     span: route.span.clone(),
                 });
                 proofs.push(SafetyProof {
-                    rule: RuleId::MissingRouteAuth,
-                    code: RuleId::MissingRouteAuth.code().into(),
+                    rule: proof_rule,
+                    code: proof_rule.code().into(),
                     function: route.handler_symbol.clone(),
                     subject: format!("{} {}", route.method, route.path),
                     span: route.span.clone(),
                     proof_basis: format!("handler CFG auth guard: {basis}"),
+                });
+            } else if is_mcp_route {
+                route_audits.push(RouteAudit {
+                    method: route.method.clone(),
+                    path: route.path.clone(),
+                    handler: route.handler_symbol.clone(),
+                    status: "PROVED_UNSAFE".into(),
+                    basis: "MCP endpoint lacks dominating auth/token guard".into(),
+                    span: route.span.clone(),
+                });
+                findings.push(Finding {
+                    rule: RuleId::UnauthenticatedMcpEndpoint,
+                    code: RuleId::UnauthenticatedMcpEndpoint.code().into(),
+                    cwe: RuleId::UnauthenticatedMcpEndpoint.cwe().into(),
+                    severity: RuleId::UnauthenticatedMcpEndpoint.severity(),
+                    title: RuleId::UnauthenticatedMcpEndpoint.title().into(),
+                    function: route.handler_symbol.clone(),
+                    span: h_span.clone(),
+                    detail: format!(
+                        "MCP endpoint `{} {}` dispatches to `{}` without a dominating authentication middleware or token verification guard.",
+                        route.method, route.path, route.handler_symbol
+                    ),
+                    witness: format!(
+                        "Unauthenticated HTTP `{} {}` invokes MCP server handler `{}` directly.",
+                        route.method, route.path, short_handler
+                    ),
+                    remediation: remediation_for(RuleId::UnauthenticatedMcpEndpoint).into(),
+                    trace: vec![
+                        TraceStep {
+                            kind: "route".into(),
+                            symbol: format!("{} {}", route.method, route.path),
+                            detail: "MCP endpoint registered without auth middleware".into(),
+                            span: route.span.clone(),
+                        },
+                        TraceStep {
+                            kind: "handler".into(),
+                            symbol: route.handler_symbol.clone(),
+                            detail: "no dominating auth extractor or MCP token guard".into(),
+                            span: h_span.clone(),
+                        },
+                    ],
+                });
+            } else if is_webhook_route {
+                route_audits.push(RouteAudit {
+                    method: route.method.clone(),
+                    path: route.path.clone(),
+                    handler: route.handler_symbol.clone(),
+                    status: "PROVED_UNSAFE".into(),
+                    basis: "webhook handler lacks cryptographic HMAC/signature verification".into(),
+                    span: route.span.clone(),
+                });
+                findings.push(Finding {
+                    rule: RuleId::UnverifiedWebhookHandler,
+                    code: RuleId::UnverifiedWebhookHandler.code().into(),
+                    cwe: RuleId::UnverifiedWebhookHandler.cwe().into(),
+                    severity: RuleId::UnverifiedWebhookHandler.severity(),
+                    title: RuleId::UnverifiedWebhookHandler.title().into(),
+                    function: route.handler_symbol.clone(),
+                    span: h_span.clone(),
+                    detail: format!(
+                        "Webhook route `{} {}` dispatches to `{}` without cryptographic signature or HMAC verification.",
+                        route.method, route.path, route.handler_symbol
+                    ),
+                    witness: format!(
+                        "Forged POST `{}` payload reaches `{}` without verifying webhook signature.",
+                        route.path, short_handler
+                    ),
+                    remediation: remediation_for(RuleId::UnverifiedWebhookHandler).into(),
+                    trace: vec![
+                        TraceStep {
+                            kind: "route".into(),
+                            symbol: format!("{} {}", route.method, route.path),
+                            detail: "inbound webhook route".into(),
+                            span: route.span.clone(),
+                        },
+                        TraceStep {
+                            kind: "handler".into(),
+                            symbol: route.handler_symbol.clone(),
+                            detail: "no signature/HMAC verification guard in handler CFG".into(),
+                            span: h_span.clone(),
+                        },
+                    ],
                 });
             } else if is_public_intentional {
                 route_audits.push(RouteAudit {
@@ -553,7 +666,7 @@ pub fn verify_program_with(
                     path: route.path.clone(),
                     handler: route.handler_symbol.clone(),
                     status: "PUBLIC_INTENTIONAL".into(),
-                    basis: "read-only or intentionally unauthenticated endpoint (auth/webhook/public)".into(),
+                    basis: "read-only or intentionally unauthenticated endpoint (auth/public)".into(),
                     span: route.span.clone(),
                 });
             } else {
@@ -597,6 +710,51 @@ pub fn verify_program_with(
                         },
                     ],
                 });
+            }
+
+            // Cookie-authenticated mutating routes require CSRF / Origin verification (`WARD-CSRF-091`)
+            if is_mutating
+                && !is_public_intentional
+                && !is_mcp_route
+                && !is_webhook_route
+                && !route.middleware_csrf
+            {
+                if let Some((uses_cookie, has_csrf, c_span)) = handler_csrf_info.get(short_handler) {
+                    if *uses_cookie && !*has_csrf {
+                        findings.push(Finding {
+                            rule: RuleId::MissingCsrfOnCookieMutation,
+                            code: RuleId::MissingCsrfOnCookieMutation.code().into(),
+                            cwe: RuleId::MissingCsrfOnCookieMutation.cwe().into(),
+                            severity: RuleId::MissingCsrfOnCookieMutation.severity(),
+                            title: RuleId::MissingCsrfOnCookieMutation.title().into(),
+                            function: route.handler_symbol.clone(),
+                            span: c_span.clone(),
+                            detail: format!(
+                                "Cookie-authenticated mutating route `{} {}` (`{}`) lacks a CSRF token or Origin/Sec-Fetch-Site verification guard.",
+                                route.method, route.path, route.handler_symbol
+                            ),
+                            witness: format!(
+                                "Cross-site form/fetch triggers `{} {}` carrying the victim's session cookie.",
+                                route.method, route.path
+                            ),
+                            remediation: remediation_for(RuleId::MissingCsrfOnCookieMutation).into(),
+                            trace: vec![
+                                TraceStep {
+                                    kind: "route".into(),
+                                    symbol: format!("{} {}", route.method, route.path),
+                                    detail: "cookie-authenticated mutating route".into(),
+                                    span: route.span.clone(),
+                                },
+                                TraceStep {
+                                    kind: "handler".into(),
+                                    symbol: route.handler_symbol.clone(),
+                                    detail: "no CSRF token or Origin check in handler CFG".into(),
+                                    span: c_span.clone(),
+                                },
+                            ],
+                        });
+                    }
+                }
             }
         } else {
             route_audits.push(RouteAudit {
@@ -882,6 +1040,102 @@ pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         RuleId::UnpinnedCargoDependency => {
             "Unpinned git branch or `*` dependency silently pulls tampered upstream commits on build".into()
         }
+        RuleId::UnauthenticatedMcpEndpoint => {
+            "Unauthenticated caller invokes MCP tools/resources over HTTP/SSE without bearer or OAuth verification".into()
+        }
+        RuleId::UnsandboxedLlmCodeExec => {
+            format!("Prompt-injected model output `{var}` executes arbitrary host code inside `{sink}`")
+        }
+        RuleId::UnboundedAgentLoop => {
+            "Adversarial prompt traps autonomous agent in infinite LLM/tool loop, exhausting tokens and CPU".into()
+        }
+        RuleId::LlmToolSecretLeak => {
+            "Host environment variables or API keys returned to LLM context can be exfiltrated via prompt injection".into()
+        }
+        RuleId::UnsanitizedLlmHtmlRender => {
+            format!("Prompt-injected `<script>` / `<img onerror=...>` in `{var}` executes in user browser via `{sink}`")
+        }
+        RuleId::UntrustedModelArtifactLoad => {
+            format!("Attacker-controlled model path `{var}` loads tampered weights or pickle payload in `{sink}`")
+        }
+        RuleId::McpWorkspaceEscape => {
+            format!("MCP tool argument `{var} = \"../../.ssh/id_rsa\"` escapes workspace root at `{sink}`")
+        }
+        RuleId::AgentFetcherSsrf => {
+            format!("Indirect prompt injection directs `{var} = \"http://169.254.169.254/latest/meta-data/\"` into `{sink}`")
+        }
+        RuleId::UnsafeDoubleFree => {
+            "Freeing the same raw pointer twice corrupts the allocator freelist and triggers RCE / abort (UB)".into()
+        }
+        RuleId::UnsafeTransmuteUb => {
+            "Invalid `mem::transmute` violates Rust aliasing or type-validity invariants (instant UB)".into()
+        }
+        RuleId::FfiMissingNullTerminator => {
+            "C callee reads past end of non-NUL-terminated Rust `&str` buffer into adjacent heap secrets".into()
+        }
+        RuleId::IncorrectSizeOfReference => {
+            "`size_of::<&T>()` returns 8 bytes (pointer width) instead of pointee size, truncating or corrupting memory".into()
+        }
+        RuleId::UnsafeOutOfBoundsWrite => {
+            format!("Untrusted `{var}` drives out-of-bounds memory write inside `{sink}` without bounds proof")
+        }
+        RuleId::UnsafeOutOfBoundsRead => {
+            format!("Untrusted `{var}` drives out-of-bounds memory read inside `{sink}` without bounds proof")
+        }
+        RuleId::UntrustedIntegerOverflowAlloc => {
+            format!("Crafted `{var}` wraps allocation size multiplication to small buffer, leading to OOB write/OOM")
+        }
+        RuleId::UnsafeNumericTruncation => {
+            format!("Large 64-bit `{var}` silently truncates via narrowing `as` cast before `{sink}`")
+        }
+        RuleId::UncheckedUtf8FromUntrusted => {
+            format!("Invalid UTF-8 byte sequence `[0xff, 0xfe]` in `{var}` triggers instant Rust UB in `{sink}`")
+        }
+        RuleId::MaybeUninitWithoutWrite => {
+            "Calling `.assume_init()` on freshly created `MaybeUninit::uninit()` triggers immediate UB".into()
+        }
+        RuleId::UnverifiedWebhookHandler => {
+            "Forged POST payload from any internet IP triggers billing, provisioning or state-change webhook".into()
+        }
+        RuleId::HeaderIpAuthSpoofing => {
+            "Attacker sends `X-Forwarded-For: 127.0.0.1` to bypass IP allowlist or auth decision".into()
+        }
+        RuleId::MissingCsrfOnCookieMutation => {
+            "Malicious third-party site submits cross-site POST carrying victim's session cookie".into()
+        }
+        RuleId::MassAssignmentOverposting => {
+            "Attacker sends `{\"is_admin\": true, \"role\": \"owner\"}` in JSON body to escalate privileges".into()
+        }
+        RuleId::PotentialIdorDirectLookup => {
+            "Authenticated user substitutes another tenant's UUID in path parameter to modify/delete foreign record".into()
+        }
+        RuleId::IgnoredSignatureVerifyResult => {
+            "Forged signature fails verification but ignored return value allows execution to proceed".into()
+        }
+        RuleId::AeadNonceReuse => {
+            "Encrypting two plaintexts under the same key+nonce leaks `P1 XOR P2` and breaks AEAD forgery resistance".into()
+        }
+        RuleId::UnzeroizedKeyMaterial => {
+            "Cryptographic private/master key bytes linger in freed heap memory or core dumps after drop".into()
+        }
+        RuleId::XmlTagInjection => {
+            format!("{var} = \"</role><role>admin</role>\" injects arbitrary XML structure in `{sink}`")
+        }
+        RuleId::XPathInjection => {
+            format!("{var} = \"' or '1'='1\" bypasses XPath predicate logic inside `{sink}`")
+        }
+        RuleId::SymlinkFollowBeforeMutation => {
+            "Attacker plants symlink at target path; `fs::metadata` follows symlink and mutates unintended file".into()
+        }
+        RuleId::BacktraceExposureInResponse => {
+            "HTTP response exposes internal file paths, symbol names and memory frame details via `Backtrace`".into()
+        }
+        RuleId::UnboundedChannelInHandler => {
+            "Burst of HTTP requests fills unbounded channel queue without backpressure until process OOMs".into()
+        }
+        RuleId::BuildScriptSecretExfil => {
+            "Compromised build script or proc-macro reads host SSH/AWS/Cargo credentials at compile time".into()
+        }
     }
 }
 
@@ -1096,6 +1350,102 @@ pub fn remediation_for(rule: RuleId) -> &'static str {
         }
         RuleId::UnpinnedCargoDependency => {
             "Pin git dependencies to an exact commit hash (`rev = \"<40-char-sha>\"`) and specify explicit semver versions."
+        }
+        RuleId::UnauthenticatedMcpEndpoint => {
+            "Require OAuth2/Bearer authentication middleware or a verified auth extractor on all `/mcp` and `/sse` routes."
+        }
+        RuleId::UnsandboxedLlmCodeExec => {
+            "Execute model-generated code strictly inside an isolated microVM, container or fuel-bounded WASM sandbox."
+        }
+        RuleId::UnboundedAgentLoop => {
+            "Enforce an explicit `max_steps` / `max_turns` counter and token budget on every agentic `loop` / `while`."
+        }
+        RuleId::LlmToolSecretLeak => {
+            "Never dump `std::env::vars()` or credential env vars into tool responses; return only scoped allowlisted metadata."
+        }
+        RuleId::UnsanitizedLlmHtmlRender => {
+            "Sanitize LLM markdown/HTML output with `ammonia::clean(...)` or `html_escape::encode_text(...)` before rendering."
+        }
+        RuleId::UntrustedModelArtifactLoad => {
+            "Load model weights only from pinned, SHA-256 verified safetensors artifacts in a trusted read-only directory."
+        }
+        RuleId::McpWorkspaceEscape => {
+            "Canonicalize the workspace root and requested path, then enforce `canon.starts_with(&workspace_root)` before I/O."
+        }
+        RuleId::AgentFetcherSsrf => {
+            "Validate resolved DNS IPs to block loopback, RFC1918, link-local and cloud metadata (`169.254.169.254`) before fetching."
+        }
+        RuleId::UnsafeDoubleFree => {
+            "Transfer raw pointer ownership cleanly once or wrap in an RAII smart pointer (`Box`/`Arc`) without duplicate `from_raw`."
+        }
+        RuleId::UnsafeTransmuteUb => {
+            "Eliminate `mem::transmute`; use `TryFrom`, `bytemuck`, `from_ne_bytes`, or `UnsafeCell` for interior mutability."
+        }
+        RuleId::FfiMissingNullTerminator => {
+            "Convert Rust strings with `let cs = CString::new(s)?;` and pass `cs.as_ptr()` so C callees receive a NUL byte."
+        }
+        RuleId::IncorrectSizeOfReference => {
+            "Pass the concrete pointee type `std::mem::size_of::<T>()` (not `&T`) or `std::mem::size_of_val(slice)`."
+        }
+        RuleId::UnsafeOutOfBoundsWrite => {
+            "Establish a dominating bounds proof (`if idx < buf.len()`) before `unsafe` writes, or use safe mutable slice APIs."
+        }
+        RuleId::UnsafeOutOfBoundsRead => {
+            "Verify buffer length and NUL termination before `unsafe` pointer reads, or use safe `.get()` / `CStr::from_bytes_until_nul`."
+        }
+        RuleId::UntrustedIntegerOverflowAlloc => {
+            "Use `checked_mul` / `checked_add` and cap against `MAX_ALLOC_BYTES` before `Layout::from_size_align` or `with_capacity`."
+        }
+        RuleId::UnsafeNumericTruncation => {
+            "Use `usize::try_from(val)` / `u32::try_from(val)` instead of truncating `as` casts on untrusted integers."
+        }
+        RuleId::UncheckedUtf8FromUntrusted => {
+            "Use checked `std::str::from_utf8(bytes)?` or `String::from_utf8(bytes)?` on all external or network byte buffers."
+        }
+        RuleId::MaybeUninitWithoutWrite => {
+            "Initialize the `MaybeUninit<T>` via `.write(val)` or validated FFI out-pointer before calling `.assume_init()`."
+        }
+        RuleId::UnverifiedWebhookHandler => {
+            "Verify the provider webhook HMAC/Ed25519 signature (`Stripe-Signature`, `X-Hub-Signature-256`) in constant time before processing."
+        }
+        RuleId::HeaderIpAuthSpoofing => {
+            "Extract peer IP from the trusted reverse-proxy socket or verify a signed proxy header before authorizing requests."
+        }
+        RuleId::MissingCsrfOnCookieMutation => {
+            "Require a dominating CSRF token check, `Sec-Fetch-Site: same-origin` check or `Origin` allowlist on cookie-authenticated mutations."
+        }
+        RuleId::MassAssignmentOverposting => {
+            "Use a dedicated input DTO containing only user-editable fields, or mark privileged fields `#[serde(skip_deserializing)]`."
+        }
+        RuleId::PotentialIdorDirectLookup => {
+            "Scope every resource mutation query to the authenticated principal (`WHERE id = $1 AND org_id = $2`)."
+        }
+        RuleId::IgnoredSignatureVerifyResult => {
+            "Propagate the verification result (`verify(...)?;` or `if verify(...).is_err() { return Err(...); }`); never discard it."
+        }
+        RuleId::AeadNonceReuse => {
+            "Generate a fresh random or strictly monotonic unique nonce from `OsRng` for every single AEAD `.encrypt()` invocation."
+        }
+        RuleId::UnzeroizedKeyMaterial => {
+            "Derive `zeroize::Zeroize` and `zeroize::ZeroizeOnDrop` (or wrap keys in `secrecy::SecretBox`) so key bytes clear on drop."
+        }
+        RuleId::XmlTagInjection => {
+            "Use a structured XML serializer (`quick_xml::Writer`) that automatically escapes `<`, `>`, `&`, `'` and `\"`."
+        }
+        RuleId::XPathInjection => {
+            "Bind untrusted values as XPath variables (`Context::set_variable`) rather than concatenating them into XPath expressions."
+        }
+        RuleId::SymlinkFollowBeforeMutation => {
+            "Use `fs::symlink_metadata` (lstat) and atomic `OpenOptions` (`O_NOFOLLOW`) instead of `fs::metadata` before file mutations."
+        }
+        RuleId::BacktraceExposureInResponse => {
+            "Log backtraces strictly to internal server logs and return a correlation ID in HTTP error responses."
+        }
+        RuleId::UnboundedChannelInHandler => {
+            "Use a bounded channel (`tokio::sync::mpsc::channel(CAPACITY)`) and return `429` / `503` when capacity is reached."
+        }
+        RuleId::BuildScriptSecretExfil => {
+            "Remove credential file and environment reads from `build.rs` and proc-macros; audit third-party build scripts carefully."
         }
     }
 }

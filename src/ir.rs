@@ -38,6 +38,9 @@ impl TaintMask {
     pub const CSV: Self = Self(1 << 21);
     pub const XML: Self = Self(1 << 22);
     pub const UPLOAD: Self = Self(1 << 23);
+    pub const XPATH: Self = Self(1 << 24);
+    pub const MODEL: Self = Self(1 << 25);
+    pub const LLM_OUT: Self = Self(1 << 26);
 
     pub const ALL_INPUT: Self = Self(
         Self::SQLI.0
@@ -61,7 +64,9 @@ impl TaintMask {
             | Self::EXPR.0
             | Self::CSV.0
             | Self::XML.0
-            | Self::UPLOAD.0,
+            | Self::UPLOAD.0
+            | Self::XPATH.0
+            | Self::MODEL.0,
     );
 
     #[inline]
@@ -174,6 +179,39 @@ pub enum RuleId {
     HandlerLockPoisoning,
     SecretInQueryParam,
     UnpinnedCargoDependency,
+    // Phase 3 Expansion (WARD-071 through WARD-102): AI/MCP, Deep Unsafe/FFI, Auth/Crypto/Web Depth
+    UnauthenticatedMcpEndpoint,
+    UnsandboxedLlmCodeExec,
+    UnboundedAgentLoop,
+    LlmToolSecretLeak,
+    UnsanitizedLlmHtmlRender,
+    UntrustedModelArtifactLoad,
+    McpWorkspaceEscape,
+    AgentFetcherSsrf,
+    UnsafeDoubleFree,
+    UnsafeTransmuteUb,
+    FfiMissingNullTerminator,
+    IncorrectSizeOfReference,
+    UnsafeOutOfBoundsWrite,
+    UnsafeOutOfBoundsRead,
+    UntrustedIntegerOverflowAlloc,
+    UnsafeNumericTruncation,
+    UncheckedUtf8FromUntrusted,
+    MaybeUninitWithoutWrite,
+    UnverifiedWebhookHandler,
+    HeaderIpAuthSpoofing,
+    MissingCsrfOnCookieMutation,
+    MassAssignmentOverposting,
+    PotentialIdorDirectLookup,
+    IgnoredSignatureVerifyResult,
+    AeadNonceReuse,
+    UnzeroizedKeyMaterial,
+    XmlTagInjection,
+    XPathInjection,
+    SymlinkFollowBeforeMutation,
+    BacktraceExposureInResponse,
+    UnboundedChannelInHandler,
+    BuildScriptSecretExfil,
 }
 
 impl RuleId {
@@ -248,6 +286,38 @@ impl RuleId {
         Self::HandlerLockPoisoning,
         Self::SecretInQueryParam,
         Self::UnpinnedCargoDependency,
+        Self::UnauthenticatedMcpEndpoint,
+        Self::UnsandboxedLlmCodeExec,
+        Self::UnboundedAgentLoop,
+        Self::LlmToolSecretLeak,
+        Self::UnsanitizedLlmHtmlRender,
+        Self::UntrustedModelArtifactLoad,
+        Self::McpWorkspaceEscape,
+        Self::AgentFetcherSsrf,
+        Self::UnsafeDoubleFree,
+        Self::UnsafeTransmuteUb,
+        Self::FfiMissingNullTerminator,
+        Self::IncorrectSizeOfReference,
+        Self::UnsafeOutOfBoundsWrite,
+        Self::UnsafeOutOfBoundsRead,
+        Self::UntrustedIntegerOverflowAlloc,
+        Self::UnsafeNumericTruncation,
+        Self::UncheckedUtf8FromUntrusted,
+        Self::MaybeUninitWithoutWrite,
+        Self::UnverifiedWebhookHandler,
+        Self::HeaderIpAuthSpoofing,
+        Self::MissingCsrfOnCookieMutation,
+        Self::MassAssignmentOverposting,
+        Self::PotentialIdorDirectLookup,
+        Self::IgnoredSignatureVerifyResult,
+        Self::AeadNonceReuse,
+        Self::UnzeroizedKeyMaterial,
+        Self::XmlTagInjection,
+        Self::XPathInjection,
+        Self::SymlinkFollowBeforeMutation,
+        Self::BacktraceExposureInResponse,
+        Self::UnboundedChannelInHandler,
+        Self::BuildScriptSecretExfil,
     ];
 
     pub fn from_code(input: &str) -> Option<Self> {
@@ -330,6 +400,38 @@ impl RuleId {
             Self::HandlerLockPoisoning => "WARD-LOCKPOISON-068",
             Self::SecretInQueryParam => "WARD-QUERYSECRET-069",
             Self::UnpinnedCargoDependency => "WARD-CARGOTOML-070",
+            Self::UnauthenticatedMcpEndpoint => "WARD-MCPAUTH-071",
+            Self::UnsandboxedLlmCodeExec => "WARD-LLMEXEC-072",
+            Self::UnboundedAgentLoop => "WARD-AGENTLOOP-073",
+            Self::LlmToolSecretLeak => "WARD-LLMENVLEAK-074",
+            Self::UnsanitizedLlmHtmlRender => "WARD-LLMXSS-075",
+            Self::UntrustedModelArtifactLoad => "WARD-MODELDESER-076",
+            Self::McpWorkspaceEscape => "WARD-MCPFS-077",
+            Self::AgentFetcherSsrf => "WARD-RAGSSRF-078",
+            Self::UnsafeDoubleFree => "WARD-DOUBLEFREE-079",
+            Self::UnsafeTransmuteUb => "WARD-TRANSMUTE-080",
+            Self::FfiMissingNullTerminator => "WARD-NULTERM-081",
+            Self::IncorrectSizeOfReference => "WARD-SIZEOFREF-082",
+            Self::UnsafeOutOfBoundsWrite => "WARD-OOBWRITE-083",
+            Self::UnsafeOutOfBoundsRead => "WARD-OOBREAD-084",
+            Self::UntrustedIntegerOverflowAlloc => "WARD-INTOVERFLOW-085",
+            Self::UnsafeNumericTruncation => "WARD-TRUNCATION-086",
+            Self::UncheckedUtf8FromUntrusted => "WARD-UNCHECKEDUTF8-087",
+            Self::MaybeUninitWithoutWrite => "WARD-ASSUMEINIT-088",
+            Self::UnverifiedWebhookHandler => "WARD-WEBHOOKSIG-089",
+            Self::HeaderIpAuthSpoofing => "WARD-XFFSPOOF-090",
+            Self::MissingCsrfOnCookieMutation => "WARD-CSRF-091",
+            Self::MassAssignmentOverposting => "WARD-MASSASSIGN-092",
+            Self::PotentialIdorDirectLookup => "WARD-IDOR-093",
+            Self::IgnoredSignatureVerifyResult => "WARD-HMACIGNORE-094",
+            Self::AeadNonceReuse => "WARD-NONCEREUSE-095",
+            Self::UnzeroizedKeyMaterial => "WARD-ZEROIZE-096",
+            Self::XmlTagInjection => "WARD-XMLINJ-097",
+            Self::XPathInjection => "WARD-XPATH-098",
+            Self::SymlinkFollowBeforeMutation => "WARD-SYMLINK-099",
+            Self::BacktraceExposureInResponse => "WARD-BACKTRACE-100",
+            Self::UnboundedChannelInHandler => "WARD-UNBOUNDEDCHAN-101",
+            Self::BuildScriptSecretExfil => "WARD-BUILDRSSECRET-102",
         }
     }
 
@@ -405,6 +507,38 @@ impl RuleId {
             Self::HandlerLockPoisoning => "CWE-662",
             Self::SecretInQueryParam => "CWE-598",
             Self::UnpinnedCargoDependency => "CWE-829",
+            Self::UnauthenticatedMcpEndpoint => "CWE-862",
+            Self::UnsandboxedLlmCodeExec => "CWE-94",
+            Self::UnboundedAgentLoop => "CWE-400",
+            Self::LlmToolSecretLeak => "CWE-200",
+            Self::UnsanitizedLlmHtmlRender => "CWE-79",
+            Self::UntrustedModelArtifactLoad => "CWE-502",
+            Self::McpWorkspaceEscape => "CWE-22",
+            Self::AgentFetcherSsrf => "CWE-918",
+            Self::UnsafeDoubleFree => "CWE-415",
+            Self::UnsafeTransmuteUb => "CWE-704",
+            Self::FfiMissingNullTerminator => "CWE-170",
+            Self::IncorrectSizeOfReference => "CWE-131",
+            Self::UnsafeOutOfBoundsWrite => "CWE-787",
+            Self::UnsafeOutOfBoundsRead => "CWE-125",
+            Self::UntrustedIntegerOverflowAlloc => "CWE-190",
+            Self::UnsafeNumericTruncation => "CWE-681",
+            Self::UncheckedUtf8FromUntrusted => "CWE-704",
+            Self::MaybeUninitWithoutWrite => "CWE-908",
+            Self::UnverifiedWebhookHandler => "CWE-345",
+            Self::HeaderIpAuthSpoofing => "CWE-290",
+            Self::MissingCsrfOnCookieMutation => "CWE-352",
+            Self::MassAssignmentOverposting => "CWE-915",
+            Self::PotentialIdorDirectLookup => "CWE-639",
+            Self::IgnoredSignatureVerifyResult => "CWE-347",
+            Self::AeadNonceReuse => "CWE-323",
+            Self::UnzeroizedKeyMaterial => "CWE-244",
+            Self::XmlTagInjection => "CWE-91",
+            Self::XPathInjection => "CWE-643",
+            Self::SymlinkFollowBeforeMutation => "CWE-59",
+            Self::BacktraceExposureInResponse => "CWE-215",
+            Self::UnboundedChannelInHandler => "CWE-400",
+            Self::BuildScriptSecretExfil => "CWE-200",
         }
     }
 
@@ -421,12 +555,19 @@ impl RuleId {
             | Self::EmailHeaderInjection
             | Self::ExpressionInjection
             | Self::CsvFormulaInjection
-            | Self::CommandArgumentInjection => "Injection",
+            | Self::CommandArgumentInjection
+            | Self::XmlTagInjection
+            | Self::XPathInjection => "Injection",
             Self::MissingRouteAuth
             | Self::JwtSignatureBypass
             | Self::JwtExpirationDisabled
             | Self::DebugAuthBypass
-            | Self::InsecureCookieFlags => "Auth & Session",
+            | Self::InsecureCookieFlags
+            | Self::UnverifiedWebhookHandler
+            | Self::HeaderIpAuthSpoofing
+            | Self::MissingCsrfOnCookieMutation
+            | Self::MassAssignmentOverposting
+            | Self::PotentialIdorDirectLookup => "Auth & Session",
             Self::TimingSideChannel
             | Self::DisabledTlsVerification
             | Self::WeakCryptoHash
@@ -437,14 +578,27 @@ impl RuleId {
             | Self::WeakPasswordKdf
             | Self::HardcodedCryptoKey
             | Self::CleartextSecretTransmission
-            | Self::WeakTlsProtocolVersion => "Crypto & TLS",
+            | Self::WeakTlsProtocolVersion
+            | Self::IgnoredSignatureVerifyResult
+            | Self::AeadNonceReuse
+            | Self::UnzeroizedKeyMaterial => "Crypto & TLS",
             Self::UnsafeTaintedReach
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
             | Self::FfiUncaughtPanicUb
             | Self::MutableStaticGlobalUb
             | Self::UnsafeNullPtrDeref
-            | Self::UnsafeSendSyncImpl => "Unsafe & FFI",
+            | Self::UnsafeSendSyncImpl
+            | Self::UnsafeDoubleFree
+            | Self::UnsafeTransmuteUb
+            | Self::FfiMissingNullTerminator
+            | Self::IncorrectSizeOfReference
+            | Self::UnsafeOutOfBoundsWrite
+            | Self::UnsafeOutOfBoundsRead
+            | Self::UntrustedIntegerOverflowAlloc
+            | Self::UnsafeNumericTruncation
+            | Self::UncheckedUtf8FromUntrusted
+            | Self::MaybeUninitWithoutWrite => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
@@ -454,7 +608,8 @@ impl RuleId {
             | Self::WorldWritablePermissions
             | Self::XmlXxe
             | Self::UnrestrictedFileUpload
-            | Self::FilesystemToctou => "FS & Deser",
+            | Self::FilesystemToctou
+            | Self::SymlinkFollowBeforeMutation => "FS & Deser",
             Self::Ssrf
             | Self::OpenRedirect
             | Self::PermissiveCors
@@ -469,15 +624,28 @@ impl RuleId {
             | Self::BlockingCallInAsync
             | Self::StdMutexAcrossAwait
             | Self::UntrustedDivideByZero
-            | Self::HandlerLockPoisoning => "Async & DoS",
+            | Self::HandlerLockPoisoning
+            | Self::UnboundedChannelInHandler => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
             | Self::HardcodedDbUriPassword
             | Self::ErrorDebugLeakInResponse
-            | Self::SecretInQueryParam => "Secrets & PII",
-            Self::McpToolCommandInjection | Self::SystemPromptInjection => "AI & MCP",
-            Self::BuildScriptSupplyChain | Self::UnpinnedCargoDependency => "Supply Chain",
+            | Self::SecretInQueryParam
+            | Self::BacktraceExposureInResponse => "Secrets & PII",
+            Self::McpToolCommandInjection
+            | Self::SystemPromptInjection
+            | Self::UnauthenticatedMcpEndpoint
+            | Self::UnsandboxedLlmCodeExec
+            | Self::UnboundedAgentLoop
+            | Self::LlmToolSecretLeak
+            | Self::UnsanitizedLlmHtmlRender
+            | Self::UntrustedModelArtifactLoad
+            | Self::McpWorkspaceEscape
+            | Self::AgentFetcherSsrf => "AI & MCP",
+            Self::BuildScriptSupplyChain
+            | Self::UnpinnedCargoDependency
+            | Self::BuildScriptSecretExfil => "Supply Chain",
         }
     }
 
@@ -553,6 +721,38 @@ impl RuleId {
             Self::HandlerLockPoisoning => "`std::sync::Mutex::lock().unwrap()` in handler risks cascading lock-poison DoS",
             Self::SecretInQueryParam => "Sensitive credential accepted via URL query string (leaks in logs/proxies)",
             Self::UnpinnedCargoDependency => "`Cargo.toml` contains unpinned git branch or wildcard `*` dependency",
+            Self::UnauthenticatedMcpEndpoint => "Exposed MCP/SSE endpoint lacks dominating authentication guard",
+            Self::UnsandboxedLlmCodeExec => "LLM or agent output executed in shell, script engine or dynamic library",
+            Self::UnboundedAgentLoop => "Unbounded agent/tool execution loop lacks maximum step or iteration cap",
+            Self::LlmToolSecretLeak => "Process environment secrets exposed to LLM or MCP tool output",
+            Self::UnsanitizedLlmHtmlRender => "LLM or agent output rendered as raw HTML without sanitization (XSS)",
+            Self::UntrustedModelArtifactLoad => "Untrusted ML model weights or archive loaded from tainted path/bytes",
+            Self::McpWorkspaceEscape => "MCP filesystem tool accesses path without workspace canonical containment",
+            Self::AgentFetcherSsrf => "AI agent or RAG URL fetcher performs outbound HTTP without SSRF guard",
+            Self::UnsafeDoubleFree => "Potential double-free via duplicate ownership reclamation (`from_raw` / `free`)",
+            Self::UnsafeTransmuteUb => "Dangerous `mem::transmute` breaks aliasing or casts untrusted input to pointer/enum",
+            Self::FfiMissingNullTerminator => "Non-NUL-terminated Rust `&str`/`String` passed directly as C string pointer",
+            Self::IncorrectSizeOfReference => "`size_of::<&T>()` or `size_of_val(&ptr)` computes pointer width instead of pointee size",
+            Self::UnsafeOutOfBoundsWrite => "Untrusted offset or length reaches unsafe memory write (`ptr::write` / `from_raw_parts_mut`)",
+            Self::UnsafeOutOfBoundsRead => "Untrusted offset or length reaches unsafe memory read (`ptr::read` / `from_raw_parts`)",
+            Self::UntrustedIntegerOverflowAlloc => "Unchecked arithmetic on untrusted size flows into heap allocation or `set_len`",
+            Self::UnsafeNumericTruncation => "Lossy integer narrowing cast (`as u32`/`u16`/`u8`) on untrusted size before allocation/unsafe",
+            Self::UncheckedUtf8FromUntrusted => "`from_utf8_unchecked` called on untrusted bytes risks undefined behavior",
+            Self::MaybeUninitWithoutWrite => "`MaybeUninit::uninit().assume_init()` invoked without dominating write",
+            Self::UnverifiedWebhookHandler => "Inbound webhook endpoint lacks cryptographic HMAC/signature verification",
+            Self::HeaderIpAuthSpoofing => "Authorization or allowlist trusts spoofable `X-Forwarded-For` / `X-Real-IP` header",
+            Self::MissingCsrfOnCookieMutation => "Cookie-authenticated state mutation lacks CSRF token or Origin check",
+            Self::MassAssignmentOverposting => "Direct request JSON deserialized into privileged account/role update without DTO projection",
+            Self::PotentialIdorDirectLookup => "Direct object `UPDATE`/`DELETE` by request ID lacks tenant/owner predicate",
+            Self::IgnoredSignatureVerifyResult => "Cryptographic signature or HMAC verification return value is discarded",
+            Self::AeadNonceReuse => "AEAD encryption (`AES-GCM`/`ChaCha20Poly1305`) reuses constant or zeroed nonce",
+            Self::UnzeroizedKeyMaterial => "Private or master cryptographic key struct lacks `Zeroize` / `ZeroizeOnDrop`",
+            Self::XmlTagInjection => "Untrusted input interpolated into XML document without XML escaping",
+            Self::XPathInjection => "Untrusted input interpolated into XPath query expression",
+            Self::SymlinkFollowBeforeMutation => "Filesystem mutation (`write`/`remove_file`) follows untrusted path without symlink check",
+            Self::BacktraceExposureInResponse => "Stack backtrace (`Backtrace::capture` / `force_capture`) returned in HTTP response",
+            Self::UnboundedChannelInHandler => "Unbounded MPSC/broadcast channel created or fed inside HTTP handler risks OOM DoS",
+            Self::BuildScriptSecretExfil => "`build.rs` reads sensitive environment variables or credential files",
         }
     }
 
@@ -576,7 +776,21 @@ impl RuleId {
             | Self::HardcodedDbUriPassword
             | Self::McpToolCommandInjection
             | Self::BuildScriptSupplyChain
-            | Self::UnsafeNullPtrDeref => Severity::Critical,
+            | Self::UnsafeNullPtrDeref
+            | Self::UnauthenticatedMcpEndpoint
+            | Self::UnsandboxedLlmCodeExec
+            | Self::UntrustedModelArtifactLoad
+            | Self::McpWorkspaceEscape
+            | Self::AgentFetcherSsrf
+            | Self::UnsafeDoubleFree
+            | Self::UnsafeTransmuteUb
+            | Self::UnsafeOutOfBoundsWrite
+            | Self::UncheckedUtf8FromUntrusted
+            | Self::MaybeUninitWithoutWrite
+            | Self::UnverifiedWebhookHandler
+            | Self::IgnoredSignatureVerifyResult
+            | Self::AeadNonceReuse
+            | Self::BuildScriptSecretExfil => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -616,7 +830,23 @@ impl RuleId {
             | Self::WebSocketOriginMissing
             | Self::UnsafeSendSyncImpl
             | Self::SecretInQueryParam
-            | Self::UnpinnedCargoDependency => Severity::High,
+            | Self::UnpinnedCargoDependency
+            | Self::UnboundedAgentLoop
+            | Self::LlmToolSecretLeak
+            | Self::UnsanitizedLlmHtmlRender
+            | Self::FfiMissingNullTerminator
+            | Self::IncorrectSizeOfReference
+            | Self::UnsafeOutOfBoundsRead
+            | Self::UntrustedIntegerOverflowAlloc
+            | Self::UnsafeNumericTruncation
+            | Self::HeaderIpAuthSpoofing
+            | Self::MissingCsrfOnCookieMutation
+            | Self::MassAssignmentOverposting
+            | Self::PotentialIdorDirectLookup
+            | Self::UnzeroizedKeyMaterial
+            | Self::XmlTagInjection
+            | Self::XPathInjection
+            | Self::SymlinkFollowBeforeMutation => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
@@ -627,7 +857,9 @@ impl RuleId {
             | Self::HttpClientNoTimeout
             | Self::FilesystemToctou
             | Self::UntrustedDivideByZero
-            | Self::HandlerLockPoisoning => Severity::Medium,
+            | Self::HandlerLockPoisoning
+            | Self::BacktraceExposureInResponse
+            | Self::UnboundedChannelInHandler => Severity::Medium,
         }
     }
 
@@ -655,8 +887,20 @@ impl RuleId {
             Self::McpToolCommandInjection => TaintMask::MCP_TOOL,
             Self::ExpressionInjection => TaintMask::EXPR,
             Self::CsvFormulaInjection => TaintMask::CSV,
-            Self::XmlXxe => TaintMask::XML,
+            Self::XmlXxe | Self::XmlTagInjection => TaintMask::XML,
             Self::UnrestrictedFileUpload => TaintMask::UPLOAD,
+            Self::XPathInjection => TaintMask::XPATH,
+            Self::UntrustedModelArtifactLoad => TaintMask::MODEL,
+            Self::UnsanitizedLlmHtmlRender => TaintMask::LLM_OUT,
+            Self::UnsandboxedLlmCodeExec => TaintMask::LLM_OUT.union(TaintMask::SCRIPT),
+            Self::McpWorkspaceEscape => TaintMask::MCP_TOOL.union(TaintMask::PATH),
+            Self::AgentFetcherSsrf => TaintMask::MCP_TOOL.union(TaintMask::SSRF),
+            Self::UnsafeOutOfBoundsWrite
+            | Self::UnsafeOutOfBoundsRead
+            | Self::UnsafeTransmuteUb
+            | Self::UncheckedUtf8FromUntrusted => TaintMask::UNSAFE_MEM,
+            Self::UntrustedIntegerOverflowAlloc | Self::UnsafeNumericTruncation => TaintMask::ALLOC,
+            Self::SymlinkFollowBeforeMutation => TaintMask::PATH,
             _ => TaintMask::EMPTY,
         }
     }
@@ -805,6 +1049,10 @@ pub struct FunctionIr {
     pub is_handler_like: bool,
     pub is_test: bool,
     pub has_auth_extractor: bool,
+    #[serde(default)]
+    pub uses_cookie_auth: bool,
+    #[serde(default)]
+    pub has_csrf_guard: bool,
     pub entry: BlockId,
     pub blocks: Vec<BasicBlock>,
     pub edges: Vec<(BlockId, BlockId, EdgeKind)>,

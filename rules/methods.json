@@ -238,5 +238,597 @@
     "arg_idx": 0,
     "literal_proves_safe": false,
     "safe_reason": ""
+  },
+  {
+    "method": "execute_raw",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "query_raw_sql",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "exec_raw",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "execute_sql",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL statement"
+  },
+  {
+    "method": "sql",
+    "receiver_hint": "ctx",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal DataFusion SQL"
+  },
+  {
+    "method": "sql",
+    "receiver_hint": "session",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SQL"
+  },
+  {
+    "method": "run_command",
+    "receiver_hint": "db",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MongoDB command"
+  },
+  {
+    "method": "run_command",
+    "receiver_hint": "database",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MongoDB command"
+  },
+  {
+    "method": "query_unpaged",
+    "receiver_hint": "session",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CQL query"
+  },
+  {
+    "method": "query_iter",
+    "receiver_hint": "session",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CQL query"
+  },
+  {
+    "method": "execute_statement",
+    "receiver_hint": "dynamo",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal PartiQL statement"
+  },
+  {
+    "method": "parse_query",
+    "receiver_hint": "parser",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Tantivy query"
+  },
+  {
+    "method": "parse_query",
+    "receiver_hint": "query_parser",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Tantivy query"
+  },
+  {
+    "method": "render_str",
+    "receiver_hint": "env",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MiniJinja template"
+  },
+  {
+    "method": "render_str",
+    "receiver_hint": "jinja",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MiniJinja template"
+  },
+  {
+    "method": "render_named_str",
+    "receiver_hint": "env",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MiniJinja template"
+  },
+  {
+    "method": "add_template_owned",
+    "receiver_hint": "env",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal MiniJinja template"
+  },
+  {
+    "method": "add_raw_templates",
+    "receiver_hint": "tera",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Tera templates"
+  },
+  {
+    "method": "one_off",
+    "receiver_hint": "tera",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Tera template"
+  },
+  {
+    "method": "parse",
+    "receiver_hint": "liquid",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Liquid template"
+  },
+  {
+    "method": "compile_str",
+    "receiver_hint": "mustache",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Mustache template"
+  },
+  {
+    "method": "eval_with_scope",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script"
+  },
+  {
+    "method": "compile_with_scope",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script"
+  },
+  {
+    "method": "eval_file",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Rhai script file"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "lua",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Lua expression"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "ctx",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal JS expression"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "js",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal JS expression"
+  },
+  {
+    "method": "eval_bound",
+    "receiver_hint": "py",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Python expression"
+  },
+  {
+    "method": "run_bound",
+    "receiver_hint": "py",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal Python script"
+  },
+  {
+    "method": "execute_script",
+    "receiver_hint": "js",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal JS script"
+  },
+  {
+    "method": "exec",
+    "receiver_hint": "channel",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal SSH command"
+  },
+  {
+    "method": "evaluate",
+    "receiver_hint": "xpath",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XPath"
+  },
+  {
+    "method": "findvalue",
+    "receiver_hint": "xpath",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XPath"
+  },
+  {
+    "method": "findnodes",
+    "receiver_hint": "xpath",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XPath"
+  },
+  {
+    "method": "evaluate_xpath",
+    "receiver_hint": "",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XPath"
+  },
+  {
+    "method": "build",
+    "receiver_hint": "factory",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XPath"
+  },
+  {
+    "method": "commit_from_file",
+    "receiver_hint": "builder",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal model path"
+  },
+  {
+    "method": "commit_from_file",
+    "receiver_hint": "session",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal model path"
+  },
+  {
+    "method": "commit_from_memory",
+    "receiver_hint": "builder",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "commit_from_memory",
+    "receiver_hint": "session",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "with_model_from_file",
+    "receiver_hint": "builder",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal model path"
+  },
+  {
+    "method": "with_model_from_memory",
+    "receiver_hint": "builder",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "load_from_file",
+    "receiver_hint": "model",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal model path"
+  },
+  {
+    "method": "load_on_device",
+    "receiver_hint": "model",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal model path"
+  },
+  {
+    "method": "get_unchecked_mut",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "set_len",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "copy_from_nonoverlapping",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "copy_to_nonoverlapping",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "write_bytes",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "write_volatile",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "write_unaligned",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "read_volatile",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "read_unaligned",
+    "receiver_hint": "",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "unpack",
+    "receiver_hint": "archive",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "unpack_in",
+    "receiver_hint": "entry",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "extract",
+    "receiver_hint": "archive",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "extract",
+    "receiver_hint": "zip",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "to",
+    "receiver_hint": "mail",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email recipient"
+  },
+  {
+    "method": "cc",
+    "receiver_hint": "mail",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email recipient"
+  },
+  {
+    "method": "bcc",
+    "receiver_hint": "mail",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email recipient"
+  },
+  {
+    "method": "reply_to",
+    "receiver_hint": "mail",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email reply-to"
+  },
+  {
+    "method": "subject",
+    "receiver_hint": "mail",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email subject"
+  },
+  {
+    "method": "subject",
+    "receiver_hint": "email",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal email subject"
+  },
+  {
+    "method": "write_byte_record",
+    "receiver_hint": "csv",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV record"
+  },
+  {
+    "method": "write_byte_record",
+    "receiver_hint": "wtr",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV record"
+  },
+  {
+    "method": "write_field",
+    "receiver_hint": "csv",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV field"
+  },
+  {
+    "method": "write_field",
+    "receiver_hint": "wtr",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CSV field"
+  },
+  {
+    "method": "parse_file",
+    "receiver_hint": "parser",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XML file"
+  },
+  {
+    "method": "parse_string_with_options",
+    "receiver_hint": "parser",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal XML document"
+  },
+  {
+    "method": "compile",
+    "receiver_hint": "cel",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal CEL expression"
+  },
+  {
+    "method": "compile",
+    "receiver_hint": "jmes",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal JMESPath expression"
+  },
+  {
+    "method": "select",
+    "receiver_hint": "jsonpath",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal JSONPath expression"
+  },
+  {
+    "method": "append_header",
+    "receiver_hint": "res",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal HTTP header"
+  },
+  {
+    "method": "insert_header",
+    "receiver_hint": "res",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static literal HTTP header"
   }
 ]

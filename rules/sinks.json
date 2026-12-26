@@ -2483,5 +2483,1916 @@
     "arg_idx": 0,
     "literal_proves_safe": true,
     "safe_reason": "compile-time static XML document"
+  },
+  {
+    "path": "ort::session::SessionBuilder::commit_from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time model path"
+  },
+  {
+    "path": "ort::session::SessionBuilder::commit_from_memory",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ort::SessionBuilder::commit_from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time model path"
+  },
+  {
+    "path": "ort::SessionBuilder::commit_from_memory",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ort::SessionBuilder::with_model_from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time model path"
+  },
+  {
+    "path": "ort::SessionBuilder::with_model_from_memory",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tch::CModule::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time TorchScript path"
+  },
+  {
+    "path": "tch::CModule::load_on_device",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time TorchScript path"
+  },
+  {
+    "path": "tch::CModule::load_data",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tch::CModule::load_data_on_device",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tch::Tensor::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time tensor path"
+  },
+  {
+    "path": "tch::Tensor::load_multi",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time tensor path"
+  },
+  {
+    "path": "tch::nn::VarStore::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time VarStore path"
+  },
+  {
+    "path": "candle_core::safetensors::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time SafeTensors path"
+  },
+  {
+    "path": "candle_core::safetensors::load_buffer",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "candle_core::pickle::read_all",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time pickle path"
+  },
+  {
+    "path": "candle_core::pickle::read_pth_tensor_info",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time pth path"
+  },
+  {
+    "path": "candle_core::quantized::gguf_file::Content::read",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "candle_core::quantized::ggml_file::Content::read",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "safetensors::SafeTensors::deserialize",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "safetensors::tensor::SafeTensors::deserialize",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "llama_cpp::LlamaModel::load_from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time GGUF path"
+  },
+  {
+    "path": "llama_cpp_2::model::LlamaModel::load_from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time GGUF path"
+  },
+  {
+    "path": "tokenizers::Tokenizer::from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time tokenizer path"
+  },
+  {
+    "path": "tokenizers::Tokenizer::from_bytes",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "whisper_rs::WhisperContext::new_with_params",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time Whisper model path"
+  },
+  {
+    "path": "xgboost::Booster::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time XGBoost model path"
+  },
+  {
+    "path": "xgboost::Booster::load_buffer",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "lightgbm::Booster::from_file",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time LightGBM model path"
+  },
+  {
+    "path": "catboost::Model::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time CatBoost model path"
+  },
+  {
+    "path": "tract_onnx::onnx::model_for_path",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time ONNX model path"
+  },
+  {
+    "path": "burn::record::BinFileRecorder::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time Burn record path"
+  },
+  {
+    "path": "burn::record::NamedMpkFileRecorder::load",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time Burn record path"
+  },
+  {
+    "path": "std::str::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::str::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "str::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::str::from_utf8_unchecked_mut",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::str::from_utf8_unchecked_mut",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "str::from_utf8_unchecked_mut",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "String::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::string::String::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "alloc::string::String::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "simdutf8::basic::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "simdutf8::compat::from_utf8_unchecked",
+    "rule": "UNCHECKED_UTF8_FROM_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::write",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::write",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::write",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::write_volatile",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::write_volatile",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::write_volatile",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::write_unaligned",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::write_unaligned",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::write_unaligned",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::write_bytes",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::write_bytes",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::write_bytes",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::copy",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::copy",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::copy",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::copy_nonoverlapping",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::copy_nonoverlapping",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::copy_nonoverlapping",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::slice::from_raw_parts_mut",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::slice::from_raw_parts_mut",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "slice::from_raw_parts_mut",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::memcpy",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::memmove",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::memset",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::strcpy",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::strncpy",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::strcat",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::sprintf",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::read",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::read",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::read",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::read_volatile",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::read_volatile",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::read_volatile",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::read_unaligned",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::read_unaligned",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ptr::read_unaligned",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::slice::from_raw_parts",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::slice::from_raw_parts",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "slice::from_raw_parts",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ffi::CStr::from_ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ffi::CStr::from_ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "CStr::from_ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::strlen",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::strcmp",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::memcmp",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 2,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "sxd_xpath::evaluate_xpath",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "evaluate_xpath",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "sxd_xpath::Factory::build",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "libxml::xpath::Context::evaluate",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "libxml::xpath::Context::findvalue",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "libxml::xpath::Context::findnodes",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "xee_xpath::Queries::sequence",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "xee_xpath::Queries::one",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "xrust::xpath::parse",
+    "rule": "X_PATH_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XPath expression"
+  },
+  {
+    "path": "libxml::parser::Parser::parse_string_with_options",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XML document"
+  },
+  {
+    "path": "libxml::parser::Parser::parse_file_with_options",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XML document"
+  },
+  {
+    "path": "libxml::tree::Document::parse_str",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XML document"
+  },
+  {
+    "path": "xml::reader::ParserConfig::create_reader",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static XML document"
+  },
+  {
+    "path": "deadpool_postgres::Client::query",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "deadpool_postgres::Client::query_one",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "deadpool_postgres::Client::query_opt",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "deadpool_postgres::Client::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "deadpool_postgres::Client::batch_execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "deadpool_postgres::Client::simple_query",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "bb8_postgres::tokio_postgres::Client::query",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "bb8_postgres::tokio_postgres::Client::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "diesel_async::SimpleAsyncConnection::batch_execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "sea_orm::DatabaseConnection::execute_unprepared",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "turso::Connection::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "turso::Connection::query",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "turso::Connection::execute_batch",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "sqlx::PgPool::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "sqlx::SqlitePool::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "sqlx::MySqlPool::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "sqlx::AnyPool::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "mysql_async::Conn::query_drop",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "mysql_async::Conn::query_first",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "mysql_async::Conn::query_map",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "mysql::PooledConn::query_drop",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "mysql::PooledConn::query_first",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "oracle::Connection::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "oracle::Connection::query",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "oracle::Connection::query_row",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "datafusion::execution::context::SessionContext::sql",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "polars_sql::SQLContext::execute",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time literal SQL query string"
+  },
+  {
+    "path": "surrealdb::Surreal::query",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SurrealQL query"
+  },
+  {
+    "path": "neo4rs::query",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Cypher query"
+  },
+  {
+    "path": "neo4rs::Graph::run",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Cypher query"
+  },
+  {
+    "path": "neo4rs::Graph::execute",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Cypher query"
+  },
+  {
+    "path": "mongodb::Database::run_command",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB command"
+  },
+  {
+    "path": "mongodb::Collection::aggregate",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static aggregation pipeline"
+  },
+  {
+    "path": "redis::Script::new",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Lua Redis script"
+  },
+  {
+    "path": "valkey::cmd",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Valkey command"
+  },
+  {
+    "path": "scylla::Session::query_iter",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static CQL query"
+  },
+  {
+    "path": "scylla::Session::prepare",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static CQL query"
+  },
+  {
+    "path": "cassandra_cpp::Session::execute",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static CQL query"
+  },
+  {
+    "path": "cdrs_tokio::cluster::session::Session::query",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static CQL query"
+  },
+  {
+    "path": "influxdb2::Client::query_raw",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Flux query"
+  },
+  {
+    "path": "tantivy::query::QueryParser::parse_query",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Tantivy query"
+  },
+  {
+    "path": "elasticsearch::Elasticsearch::search",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Elasticsearch query"
+  },
+  {
+    "path": "opensearch::OpenSearch::search",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static OpenSearch query"
+  },
+  {
+    "path": "aws_sdk_dynamodb::Client::execute_statement",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static PartiQL statement"
+  },
+  {
+    "path": "reqwest::blocking::Client::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::blocking::Client::post",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::blocking::Client::put",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::blocking::Client::delete",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::blocking::Client::patch",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::blocking::Client::request",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::Client::head",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "reqwest::Client::request",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "ureq::request",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "ureq::Agent::put",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "ureq::Agent::delete",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "ureq::Agent::request",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "surf::Client::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "surf::Client::post",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "isahc::HttpClient::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "isahc::HttpClient::post",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "awc::Client::request",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "hyper_util::client::legacy::Client::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "cyper::Client::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "cyper::Client::post",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "wreq::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "wreq::Client::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "wreq::Client::post",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "rquest::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "rquest::Client::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "http_req::request::get",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "curl::easy::Easy::url",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "curl::easy::Easy2::url",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static URL"
+  },
+  {
+    "path": "tokio_tungstenite::connect_async_tls_with_config",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static WebSocket URL"
+  },
+  {
+    "path": "run_script::run_or_exit",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static script"
+  },
+  {
+    "path": "run_script::spawn",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static script"
+  },
+  {
+    "path": "exec::Command::new",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "nix::unistd::execv",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "nix::unistd::execve",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "nix::unistd::execvp",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "nix::unistd::execvpe",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "libc::system",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static shell string"
+  },
+  {
+    "path": "libc::popen",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static shell string"
+  },
+  {
+    "path": "libc::execv",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "libc::execve",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "libc::execvp",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "libc::execl",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static binary path"
+  },
+  {
+    "path": "ssh2::Channel::exec",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SSH command"
+  },
+  {
+    "path": "portable_pty::CommandBuilder::new",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static PTY command"
+  },
+  {
+    "path": "fs_err::read",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::read_to_string",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::write",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::remove_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::remove_dir",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::remove_dir_all",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::copy",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::rename",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::File::open",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_err::File::create",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "fs_extra::file::move_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "zip::ZipArchive::extract",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tar::Archive::unpack",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tar::Entry::unpack",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tar::Entry::unpack_in",
+    "rule": "ZIP_SLIP_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "mlua::Lua::load",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Lua chunk"
+  },
+  {
+    "path": "rlua::Lua::load",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Lua chunk"
+  },
+  {
+    "path": "starlark::syntax::AstModule::parse",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Starlark module"
+  },
+  {
+    "path": "wasmi::Module::new",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static WASM module"
+  },
+  {
+    "path": "extism::Plugin::new",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Extism plugin"
+  },
+  {
+    "path": "v8::Script::compile",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static V8 script"
+  },
+  {
+    "path": "rustpython_vm::Interpreter::enter",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Python block"
+  },
+  {
+    "path": "pyo3::Python::eval_bound",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Python eval"
+  },
+  {
+    "path": "pyo3::Python::run_bound",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Python run"
+  },
+  {
+    "path": "mustache::compile_str",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Mustache template"
+  },
+  {
+    "path": "ramhorns::Template::new",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Ramhorns template"
+  },
+  {
+    "path": "upon::Engine::add_template",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Upon template"
+  },
+  {
+    "path": "liquid::Parser::parse",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Liquid template"
+  },
+  {
+    "path": "minijinja::Environment::add_template",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "path": "minijinja::Environment::render_str",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "path": "bitcode::deserialize",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "bitcode::decode",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "pot::from_slice",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "pot::from_reader",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "musli::wire::from_slice",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "musli::storage::from_slice",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_bare::from_slice",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_bare::from_reader",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_lexpr::from_str",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_hjson::from_str",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_json5::from_str",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "toml::from_str",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "speedy::Readable::read_from_buffer",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wincode::deserialize",
+    "rule": "UNBOUNDED_DESERIALIZATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "axum::response::Redirect::to",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "axum::response::Redirect::temporary",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "axum::response::Redirect::permanent",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "actix_web::web::Redirect::to",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "rocket::response::Redirect::to",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "rocket::response::Redirect::temporary",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "rocket::response::Redirect::permanent",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "warp::redirect::temporary",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "warp::redirect::found",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "warp::redirect::see_other",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "poem::web::Redirect::temporary",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "poem::web::Redirect::moved_permanent",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "salvo::prelude::Redirect::other",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "salvo::prelude::Redirect::temporary",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect target"
+  },
+  {
+    "path": "http::HeaderValue::from_str",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static HTTP header"
+  },
+  {
+    "path": "http::HeaderValue::from_bytes",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static HTTP header"
+  },
+  {
+    "path": "axum::http::HeaderValue::from_str",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static HTTP header"
+  },
+  {
+    "path": "actix_web::http::header::HeaderValue::from_str",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static HTTP header"
+  },
+  {
+    "path": "lettre::message::Mailbox::from_str",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static mailbox"
+  },
+  {
+    "path": "ldap3::Ldap::search",
+    "rule": "LDAP_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP filter"
+  },
+  {
+    "path": "ldap3::LdapConn::search",
+    "rule": "LDAP_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP filter"
+  },
+  {
+    "path": "ldap3::Ldap::streaming_search",
+    "rule": "LDAP_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP filter"
+  },
+  {
+    "path": "cel_interpreter::Context::execute",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static CEL expression"
+  },
+  {
+    "path": "jsonpath_rust::JsonPath::from_str",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static JSONPath expression"
+  },
+  {
+    "path": "serde_json_path::JsonPath::parse",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static JSONPath expression"
+  },
+  {
+    "path": "jaq_parse::parse",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static jq filter"
+  },
+  {
+    "path": "BinaryHeap::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::collections::BinaryHeap::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::collections::VecDeque::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "HashMap::with_capacity_and_hasher",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "HashSet::with_capacity_and_hasher",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ahash::AHashMap::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ahash::AHashSet::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "dashmap::DashMap::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "dashmap::DashSet::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "indexmap::IndexMap::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "indexmap::IndexSet::with_capacity",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "rustc_hash::FxHashMap::with_capacity_and_hasher",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
   }
 ]

@@ -380,7 +380,7 @@ fn proves_tls_jwt_xss_hash_prng_zip_cookie_regex_log_and_header_rules() {
     assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("vuln_header_injection")));
     assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("safe_header_injection")));
 
-    assert_eq!(RuleId::ALL.len(), 70);
+    assert_eq!(RuleId::ALL.len(), 102);
 }
 
 #[test]
@@ -389,13 +389,13 @@ fn proves_smart_registry_custom_rulepacks_ward_toml_suppressions_and_phase2_rule
     use cargo_ward::config::WardConfig;
     use cargo_ward::registry::{shannon_entropy, RuleRegistry};
 
-    // 1. Verify built-in JSON registry loads cleanly with 900+ matchers
+    // 1. Verify built-in JSON registry loads cleanly with 1,500+ matchers
     let builtin = RuleRegistry::builtin();
     let st = builtin.stats();
-    assert_eq!(st.cwe_rules, 70);
+    assert_eq!(st.cwe_rules, 102);
     assert!(
-        st.total_concrete_rules() >= 900,
-        "expected >= 900 concrete matchers, got {}",
+        st.total_concrete_rules() >= 1500,
+        "expected >= 1500 concrete matchers, got {}",
         st.total_concrete_rules()
     );
     assert!(shannon_entropy("aaaaaaaaaaaaaaaaaaaaaaaa") < 1.0);
@@ -687,6 +687,309 @@ fn proves_phase1_expansion_rules_unsafe_ffi_async_crypto_ai_mcp_and_build_rs() {
             .iter()
             .any(|f| f.rule == RuleId::BuildScriptSupplyChain),
         "build.rs curl download must trigger WARD-BUILDRS-055: {:?}",
+        build_rep.findings
+    );
+}
+
+#[test]
+fn proves_v050_ai_and_mcp_security_pack() {
+    let code = r#"
+        async fn mcp_open_handler(Json(req): Json<RpcReq>) -> &'static str {
+            let _ = req;
+            "ok"
+        }
+
+        async fn mcp_authed_handler(headers: HeaderMap, Json(req): Json<RpcReq>) -> Result<&'static str, ()> {
+            let Some(_tok) = authenticate_mcp(&headers).await else { return Err(()); };
+            let _ = req;
+            Ok("ok")
+        }
+
+        fn mcp_router() -> Router {
+            Router::new()
+                .route("/mcp", post(mcp_open_handler))
+                .route("/v1/mcp", post(mcp_authed_handler))
+        }
+
+        async fn vuln_llm_code_and_html(prompt: String, engine: &Engine) -> Html<String> {
+            let llm_output = call_llm(&prompt).await;
+            let _ = Command::new("sh").arg("-c").arg(&llm_output);
+            let _ = engine.eval(&llm_output);
+            Html(llm_output)
+        }
+
+        async fn safe_llm_html(prompt: String) -> Html<String> {
+            let llm_output = call_llm(&prompt).await;
+            let clean = ammonia::clean(&llm_output);
+            Html(clean)
+        }
+
+        async fn vuln_agent_loop() {
+            loop {
+                let _ = call_llm("next step").await;
+            }
+        }
+
+        async fn safe_bounded_agent_loop() {
+            let max_steps = 8usize;
+            let mut step = 0usize;
+            loop {
+                if step >= max_steps { break; }
+                step += 1;
+                let _ = call_llm("next step").await;
+            }
+        }
+
+        #[tool]
+        async fn mcp_tool_leak_and_escape(target_path: String, url: String) {
+            let _vars = std::env::vars();
+            let _ = std::fs::read_to_string(&target_path);
+            let _ = reqwest::get(&url).await;
+        }
+
+        #[tool]
+        async fn mcp_tool_safe_workspace(target_path: String, url: String) -> Result<(), ()> {
+            let safe_p = ensure_workspace_path(&target_path);
+            let _ = std::fs::read_to_string(&safe_p);
+            let safe_u = validate_ssrf_url(&url);
+            let _ = reqwest::get(&safe_u).await;
+            Ok(())
+        }
+
+        async fn vuln_model_load(Query(q): Query<ModelReq>) {
+            let _ = ort::SessionBuilder::commit_from_file(&q.weights_path);
+        }
+
+        async fn safe_model_load(Query(q): Query<ModelReq>) {
+            let verified = verify_model_digest(&q.weights_path);
+            let _ = ort::SessionBuilder::commit_from_file(&verified);
+        }
+    "#;
+    let (_, rep) = analyze_snippet(code);
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnauthenticatedMcpEndpoint && f.function.contains("mcp_open_handler")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UnauthenticatedMcpEndpoint && f.function.contains("mcp_authed_handler")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsandboxedLlmCodeExec && f.function.contains("vuln_llm_code_and_html")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsanitizedLlmHtmlRender && f.function.contains("vuln_llm_code_and_html")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UnsanitizedLlmHtmlRender && f.function.contains("safe_llm_html")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnboundedAgentLoop && f.function.contains("vuln_agent_loop")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UnboundedAgentLoop && f.function.contains("safe_bounded_agent_loop")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::LlmToolSecretLeak && f.function.contains("mcp_tool_leak_and_escape")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::McpWorkspaceEscape && f.function.contains("mcp_tool_leak_and_escape")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::McpWorkspaceEscape && f.function.contains("mcp_tool_safe_workspace")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::AgentFetcherSsrf && f.function.contains("mcp_tool_leak_and_escape")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::AgentFetcherSsrf && f.function.contains("mcp_tool_safe_workspace")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UntrustedModelArtifactLoad && f.function.contains("vuln_model_load")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UntrustedModelArtifactLoad && f.function.contains("safe_model_load")));
+}
+
+#[test]
+fn proves_v050_deep_unsafe_memory_and_ffi_pack() {
+    let code = r#"
+        fn vuln_double_free(raw_ptr: *mut u8) {
+            unsafe {
+                let _a = Box::from_raw(raw_ptr);
+                let _b = Box::from_raw(raw_ptr);
+            }
+        }
+
+        fn vuln_transmute_aliasing(x: &u64) -> &mut u64 {
+            unsafe { std::mem::transmute::<&u64, &mut u64>(x) }
+        }
+
+        fn vuln_nul_term(user_name: &str) {
+            let _p = user_name.as_ptr() as *const c_char;
+        }
+
+        fn safe_nul_term(user_name: &str) {
+            let c_str = CString::new(user_name).unwrap();
+            let _p = c_str.as_ptr() as *const c_char;
+        }
+
+        fn vuln_sizeof_ref() -> usize {
+            std::mem::size_of::<&MyHeader>()
+        }
+
+        fn safe_sizeof_val() -> usize {
+            std::mem::size_of::<MyHeader>()
+        }
+
+        async fn vuln_oob_overflow_trunc_utf8(Query(q): Query<MemReq>, ptr: *mut u8, bytes: Bytes) {
+            let narrow = q.count as u16;
+            let _v: Vec<u8> = Vec::with_capacity(q.count * q.stride);
+            let _v2: Vec<u8> = Vec::with_capacity(narrow);
+            unsafe {
+                let _w = std::slice::from_raw_parts_mut(ptr, q.len);
+                let _r = std::slice::from_raw_parts(ptr, q.len);
+                let _s = std::str::from_utf8_unchecked(&bytes);
+            }
+        }
+
+        fn vuln_maybe_uninit() -> u64 {
+            let slot = std::mem::MaybeUninit::<u64>::uninit();
+            unsafe { slot.assume_init() }
+        }
+
+        fn safe_maybe_uninit() -> u64 {
+            let mut slot = std::mem::MaybeUninit::<u64>::uninit();
+            slot.write(42);
+            unsafe { slot.assume_init() }
+        }
+    "#;
+    let (_, rep) = analyze_snippet(code);
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsafeDoubleFree && f.function.contains("vuln_double_free")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsafeTransmuteUb && f.function.contains("vuln_transmute_aliasing")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::FfiMissingNullTerminator && f.function.contains("vuln_nul_term")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::FfiMissingNullTerminator && f.function.contains("safe_nul_term")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::IncorrectSizeOfReference && f.function.contains("vuln_sizeof_ref")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::IncorrectSizeOfReference && f.function.contains("safe_sizeof_val")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsafeOutOfBoundsWrite && f.function.contains("vuln_oob_overflow_trunc_utf8")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsafeOutOfBoundsRead && f.function.contains("vuln_oob_overflow_trunc_utf8")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UntrustedIntegerOverflowAlloc && f.function.contains("vuln_oob_overflow_trunc_utf8")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsafeNumericTruncation && f.function.contains("vuln_oob_overflow_trunc_utf8")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UncheckedUtf8FromUntrusted && f.function.contains("vuln_oob_overflow_trunc_utf8")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::MaybeUninitWithoutWrite && f.function.contains("vuln_maybe_uninit")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::MaybeUninitWithoutWrite && f.function.contains("safe_maybe_uninit")));
+}
+
+#[test]
+fn proves_v050_auth_crypto_web_and_supply_chain_pack() {
+    let code = r#"
+        struct UnzeroizedMasterKey {
+            master_key: [u8; 32],
+        }
+
+        #[derive(Zeroize, ZeroizeOnDrop)]
+        struct SafeZeroizedMasterKey {
+            master_key: [u8; 32],
+        }
+
+        async fn webhook_unverified(Json(ev): Json<Value>) -> &'static str {
+            let _ = ev;
+            "ok"
+        }
+
+        async fn webhook_verified(headers: HeaderMap, body: Bytes) -> Result<&'static str, ()> {
+            let sig = headers.get("stripe-signature").unwrap();
+            if let Err(_) = verify_stripe_signature(sig, &body) {
+                return Err(());
+            }
+            Ok("ok")
+        }
+
+        async fn cookie_mut_no_csrf(jar: CookieJar, Json(req): Json<UpdateReq>) -> Result<&'static str, ()> {
+            let Some(_s) = resolve_session(&jar).await else { return Err(()); };
+            let _ = req;
+            Ok("ok")
+        }
+
+        async fn cookie_mut_with_csrf(jar: CookieJar, headers: HeaderMap, Json(req): Json<UpdateReq>) -> Result<&'static str, ()> {
+            let Some(_s) = resolve_session(&jar).await else { return Err(()); };
+            verify_csrf(&headers)?;
+            let _ = req;
+            Ok("ok")
+        }
+
+        fn auth_router() -> Router {
+            Router::new()
+                .route("/api/webhooks/payments", post(webhook_unverified))
+                .route("/api/webhooks/stripe", post(webhook_verified))
+                .route("/api/profile/update", post(cookie_mut_no_csrf))
+                .route("/api/profile/safe", post(cookie_mut_with_csrf))
+        }
+
+        async fn vuln_xff_spoof(headers: HeaderMap) -> bool {
+            let client_ip = headers.get("x-forwarded-for").unwrap();
+            if client_ip == "127.0.0.1" {
+                return true;
+            }
+            false
+        }
+
+        async fn vuln_mass_assign_and_idor(
+            Path(id): Path<String>,
+            Json(payload): Json<UserPatch>,
+        ) {
+            let _ = sqlx::query("UPDATE users SET role = $1 WHERE id = $2")
+                .bind(payload.role)
+                .bind(id);
+        }
+
+        async fn safe_scoped_delete(Path(id): Path<String>, auth: AuthSession) {
+            let _ = sqlx::query("DELETE FROM invoices WHERE id = $1 AND org_id = $2")
+                .bind(id)
+                .bind(auth.org_id);
+        }
+
+        fn vuln_ignored_hmac(mac: HmacSha256, tag: &[u8]) {
+            let _ = mac.verify_slice(tag);
+        }
+
+        fn safe_checked_hmac(mac: HmacSha256, tag: &[u8]) -> Result<(), ()> {
+            mac.verify_slice(tag)?;
+            Ok(())
+        }
+
+        fn vuln_nonce_reuse(cipher: &Aes256Gcm, nonce: &Nonce) {
+            let _c1 = cipher.encrypt(nonce, b"msg1".as_ref());
+            let _c2 = cipher.encrypt(nonce, b"msg2".as_ref());
+        }
+
+        async fn vuln_xml_xpath_symlink_bt_chan(Query(q): Query<Req>, xpath_ctx: &Context) {
+            let _xml = format!("<?xml version=\"1.0\"?><user>{}</user>", q.name);
+            let _res = sxd_xpath::evaluate_xpath(xpath_ctx, &q.expr);
+            let _ = std::fs::write(&q.path, b"data");
+            let _bt = std::backtrace::Backtrace::force_capture();
+            let (_tx, _rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        }
+
+        async fn safe_xml_xpath(Query(q): Query<Req>, xpath_ctx: &Context) {
+            let esc = quick_xml::escape::escape(&q.name);
+            let _xml = format!("<?xml version=\"1.0\"?><user>{}</user>", esc);
+            let safe_xp = sanitize_xpath(&q.expr);
+            let _res = sxd_xpath::evaluate_xpath(xpath_ctx, &safe_xp);
+        }
+    "#;
+    let (_, rep) = analyze_snippet(code);
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnzeroizedKeyMaterial && f.function.contains("UnzeroizedMasterKey")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UnzeroizedKeyMaterial && f.function.contains("SafeZeroizedMasterKey")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnverifiedWebhookHandler && f.function.contains("webhook_unverified")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UnverifiedWebhookHandler && f.function.contains("webhook_verified")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::MissingCsrfOnCookieMutation && f.function.contains("cookie_mut_no_csrf")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::MissingCsrfOnCookieMutation && f.function.contains("cookie_mut_with_csrf")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::HeaderIpAuthSpoofing && f.function.contains("vuln_xff_spoof")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::MassAssignmentOverposting && f.function.contains("vuln_mass_assign_and_idor")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::PotentialIdorDirectLookup && f.function.contains("vuln_mass_assign_and_idor")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::PotentialIdorDirectLookup && f.function.contains("safe_scoped_delete")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::IgnoredSignatureVerifyResult && f.function.contains("vuln_ignored_hmac")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::IgnoredSignatureVerifyResult && f.function.contains("safe_checked_hmac")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::AeadNonceReuse && f.function.contains("vuln_nonce_reuse")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::XmlTagInjection && f.function.contains("vuln_xml_xpath_symlink_bt_chan")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::XmlTagInjection && f.function.contains("safe_xml_xpath")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::XPathInjection && f.function.contains("vuln_xml_xpath_symlink_bt_chan")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::XPathInjection && f.function.contains("safe_xml_xpath")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::SymlinkFollowBeforeMutation && f.function.contains("vuln_xml_xpath_symlink_bt_chan")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::BacktraceExposureInResponse && f.function.contains("vuln_xml_xpath_symlink_bt_chan")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnboundedChannelInHandler && f.function.contains("vuln_xml_xpath_symlink_bt_chan")));
+
+    // Verify `build.rs` secret exfiltration detector (`WARD-BUILDRSSECRET-102`)
+    let dir = TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("build.rs"),
+        r#"fn main() {
+            let _ok = std::env::var("CARGO_PKG_VERSION");
+            let _bad = std::env::var("AWS_SECRET_ACCESS_KEY");
+        }"#,
+    )
+    .unwrap();
+    let (_, build_rep) = analyze_path(dir.path(), false);
+    assert_eq!(
+        build_rep
+            .findings
+            .iter()
+            .filter(|f| f.rule == RuleId::BuildScriptSecretExfil)
+            .count(),
+        1,
+        "expected exactly 1 WARD-BUILDRSSECRET-102 finding: {:?}",
         build_rep.findings
     );
 }

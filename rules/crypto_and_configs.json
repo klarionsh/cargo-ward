@@ -25,7 +25,26 @@
     "Whirlpool::digest",
     "openssl::hash::MessageDigest::md5",
     "openssl::hash::MessageDigest::sha1",
-    "ring::digest::SHA1_FOR_LEGACY_USE_ONLY"
+    "ring::digest::SHA1_FOR_LEGACY_USE_ONLY",
+    "md5::Context::new",
+    "md5::Context::compute",
+    "crypto::md5::Md5::new",
+    "crypto::sha1::Sha1::new",
+    "openssl::sha::sha1",
+    "openssl::md5::md5",
+    "openssl::hash::MessageDigest::md4",
+    "openssl::hash::MessageDigest::ripemd160",
+    "ripemd::Ripemd128::new",
+    "ripemd::Ripemd128::digest",
+    "Ripemd128::new",
+    "Ripemd128::digest",
+    "tiger::Tiger::new",
+    "tiger::Tiger::digest",
+    "gost94::Gost94Test::new",
+    "md2::Md2::digest",
+    "sha1_checked::Sha1::new",
+    "ring::digest::SHA1",
+    "aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY"
   ],
   "weak_ciphers": [
     "Des::new",
@@ -53,7 +72,26 @@
     "openssl::symm::Cipher::aes_128_ecb",
     "openssl::symm::Cipher::aes_256_ecb",
     "openssl::symm::Cipher::rc4",
-    "openssl::symm::Cipher::bf_ecb"
+    "openssl::symm::Cipher::bf_ecb",
+    "openssl::symm::Cipher::aes_192_ecb",
+    "openssl::symm::Cipher::des_ede",
+    "openssl::symm::Cipher::des_ede3_ecb",
+    "openssl::symm::Cipher::rc2_ecb",
+    "openssl::symm::Cipher::rc2_cbc",
+    "openssl::symm::Cipher::bf_cbc",
+    "openssl::symm::Cipher::cast5_ecb",
+    "des::TdesEde3::new",
+    "des::Des::new_from_slice",
+    "rc4::Rc4::new_from_slice",
+    "blowfish::Blowfish::new_from_slice",
+    "idea::Idea::new_from_slice",
+    "cast5::Cast5::new_from_slice",
+    "ecb::Encryptor::new_from_slice",
+    "ecb::Decryptor::new_from_slice",
+    "rsa::Pkcs1v15Encrypt",
+    "aes_gcm::Aes128Ecb",
+    "crypto::rc4::Rc4::new",
+    "crypto::blowfish::Blowfish::new"
   ],
   "db_uri_schemes": [
     [
@@ -143,6 +181,78 @@
     [
       "smtps://",
       "SMTPS URI with embedded password"
+    ],
+    [
+      "oracle://",
+      "Oracle Database URI with embedded password"
+    ],
+    [
+      "cassandra://",
+      "Cassandra URI with embedded password"
+    ],
+    [
+      "scylladb://",
+      "ScyllaDB URI with embedded password"
+    ],
+    [
+      "couchdb://",
+      "CouchDB URI with embedded password"
+    ],
+    [
+      "couchbase://",
+      "Couchbase URI with embedded password"
+    ],
+    [
+      "elasticsearch://",
+      "Elasticsearch URI with embedded password"
+    ],
+    [
+      "opensearch://",
+      "OpenSearch URI with embedded password"
+    ],
+    [
+      "influxdb://",
+      "InfluxDB URI with embedded password"
+    ],
+    [
+      "valkey://",
+      "Valkey URI with embedded password"
+    ],
+    [
+      "valkeys://",
+      "Valkey TLS URI with embedded password"
+    ],
+    [
+      "memcached://",
+      "Memcached URI with embedded password"
+    ],
+    [
+      "ldap://",
+      "LDAP bind URI with embedded password"
+    ],
+    [
+      "ldaps://",
+      "LDAPS bind URI with embedded password"
+    ],
+    [
+      "imap://",
+      "IMAP URI with embedded password"
+    ],
+    [
+      "imaps://",
+      "IMAPS URI with embedded password"
+    ],
+    [
+      "socks5://",
+      "SOCKS5 proxy URI with embedded password"
+    ],
+    [
+      "surreal://",
+      "SurrealDB URI with embedded password"
+    ],
+    [
+      "libsql://",
+      "LibSQL / Turso URI with embedded password"
     ]
   ]
 }
