@@ -1708,20 +1708,6 @@
     "safe_reason": ""
   },
   {
-    "path": "hyper::Uri::from_str",
-    "rule": "SSRF",
-    "arg_idx": 0,
-    "literal_proves_safe": false,
-    "safe_reason": ""
-  },
-  {
-    "path": "http::Uri::try_from",
-    "rule": "SSRF",
-    "arg_idx": 0,
-    "literal_proves_safe": false,
-    "safe_reason": ""
-  },
-  {
     "path": "bincode::deserialize",
     "rule": "UNBOUNDED_DESERIALIZATION",
     "arg_idx": 0,

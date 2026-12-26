@@ -1,3 +1,7 @@
+use cargo_ward::baseline::{
+    apply_baseline, build_baseline, filter_report_to_files, git_changed_files,
+    render_github_annotations, render_markdown_report, BaselineFile,
+};
 use cargo_ward::cert::{issue_certificate, verify_certificate, SignedProofCertificate};
 use cargo_ward::config::WardConfig;
 use cargo_ward::ir::{RuleId, Severity};
@@ -6,6 +10,7 @@ use cargo_ward::prover::{concrete_witness, remediation_for, VerificationReport};
 use cargo_ward::registry::RuleRegistry;
 use cargo_ward::sarif::to_sarif;
 use clap::{Parser, ValueEnum};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -15,6 +20,14 @@ enum FailOn {
     Critical,
     High,
     Medium,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum OutputFormat {
+    Terminal,
+    Json,
+    Markdown,
+    Github,
 }
 
 #[derive(Debug, Parser)]
@@ -28,9 +41,29 @@ struct Cli {
     #[arg(default_value = ".")]
     path: PathBuf,
 
-    /// Emit full JSON report to stdout
+    /// Emit full JSON report to stdout (shorthand for --format json)
     #[arg(long)]
     json: bool,
+
+    /// Output format for stdout diagnostics
+    #[arg(long, value_enum, default_value = "terminal")]
+    format: OutputFormat,
+
+    /// Only report findings in files changed since <GIT_REF> (e.g. origin/main or HEAD) while keeping full workspace call-graph analysis
+    #[arg(long, value_name = "GIT_REF")]
+    diff: Option<String>,
+
+    /// Suppress findings present in a previously generated baseline file
+    #[arg(long, value_name = "FILE")]
+    baseline: Option<PathBuf>,
+
+    /// Write current findings as a line-shift-resilient baseline snapshot file
+    #[arg(long, value_name = "FILE")]
+    write_baseline: Option<PathBuf>,
+
+    /// Print per-domain rule and matcher coverage statistics and exit
+    #[arg(long)]
+    stats: bool,
 
     /// Write GitHub-compatible SARIF 2.1.0 report to file
     #[arg(long, value_name = "FILE")]
@@ -100,6 +133,38 @@ fn main() -> ExitCode {
         raw_args.remove(1);
     }
     let cli = Cli::parse_from(raw_args);
+
+    if cli.stats {
+        let reg = RuleRegistry::builtin();
+        let st = reg.stats();
+        let mut by_domain: BTreeMap<&'static str, (usize, usize, usize, usize)> = BTreeMap::new();
+        for r in RuleId::ALL {
+            let e = by_domain.entry(r.domain()).or_insert((0, 0, 0, 0));
+            e.0 += 1;
+            match r.severity() {
+                Severity::Critical => e.1 += 1,
+                Severity::High => e.2 += 1,
+                Severity::Medium => e.3 += 1,
+            }
+        }
+        println!("cargo-ward v{} Coverage Summary", env!("CARGO_PKG_VERSION"));
+        println!("{:<18} {:>6} {:>9} {:>6} {:>7}", "DOMAIN", "RULES", "CRITICAL", "HIGH", "MEDIUM");
+        println!("{}", "-".repeat(52));
+        for (dom, (tot, c, h, m)) in &by_domain {
+            println!("{:<18} {:>6} {:>9} {:>6} {:>7}", dom, tot, c, h, m);
+        }
+        println!("{}", "-".repeat(52));
+        println!(
+            "Total CWE rules: {} | Concrete matchers: {} ({} crate sinks, {} secret patterns, {} sanitizers/auth, {} structural)",
+            st.cwe_rules,
+            st.total_concrete_rules(),
+            st.call_sinks + st.method_sinks + st.weak_crypto_primitives,
+            st.secret_patterns,
+            st.sanitizers_and_auth,
+            st.structural_matchers
+        );
+        return ExitCode::SUCCESS;
+    }
 
     if cli.list_rules {
         let reg = RuleRegistry::builtin();
@@ -229,7 +294,53 @@ fn main() -> ExitCode {
         }
     };
 
-    let (program, report) = cargo_ward::analyze_path_with(&root, cli.include_tests, &config, &registry);
+    let (program, mut report) =
+        cargo_ward::analyze_path_with(&root, cli.include_tests, &config, &registry);
+
+    if let Some(ref git_ref) = cli.diff {
+        match git_changed_files(&root, git_ref) {
+            Ok(changed) => {
+                let _ = filter_report_to_files(&mut report, &changed);
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    if let Some(ref write_bl_path) = cli.write_baseline {
+        let bl = build_baseline(&report, &root);
+        if let Err(e) = std::fs::write(
+            write_bl_path,
+            serde_json::to_string_pretty(&bl).unwrap_or_default(),
+        ) {
+            eprintln!(
+                "error: failed writing baseline `{}`: {e}",
+                write_bl_path.display()
+            );
+            return ExitCode::from(2);
+        }
+        if !cli.json && cli.format == OutputFormat::Terminal {
+            println!(
+                "Wrote baseline snapshot ({} fingerprints) -> {}",
+                bl.fingerprints.len(),
+                write_bl_path.display()
+            );
+        }
+    }
+
+    if let Some(ref bl_path) = cli.baseline {
+        let Ok(raw) = std::fs::read_to_string(bl_path) else {
+            eprintln!("error: could not read baseline `{}`", bl_path.display());
+            return ExitCode::from(2);
+        };
+        let Ok(bl) = serde_json::from_str::<BaselineFile>(&raw) else {
+            eprintln!("error: invalid baseline JSON `{}`", bl_path.display());
+            return ExitCode::from(2);
+        };
+        let _ = apply_baseline(&mut report, &bl, &root);
+    }
 
     if let Some(ref sarif_path) = cli.sarif {
         let sarif = to_sarif(&report, &root);
@@ -281,16 +392,31 @@ fn main() -> ExitCode {
         }
     }
 
-    if cli.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
-        );
+    let effective_format = if cli.json {
+        OutputFormat::Json
     } else {
-        let suppress_hint = cli.quiet
-            || cli.emit_klarion_policy.is_some()
-            || std::env::var("WARD_NO_HINT").as_deref() == Ok("1");
-        print_compiler_report(&report, &root, cli.show_proofs, suppress_hint);
+        cli.format
+    };
+
+    match effective_format {
+        OutputFormat::Json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+            );
+        }
+        OutputFormat::Github => {
+            print!("{}", render_github_annotations(&report, &root));
+        }
+        OutputFormat::Markdown => {
+            print!("{}", render_markdown_report(&report, &root));
+        }
+        OutputFormat::Terminal => {
+            let suppress_hint = cli.quiet
+                || cli.emit_klarion_policy.is_some()
+                || std::env::var("WARD_NO_HINT").as_deref() == Ok("1");
+            print_compiler_report(&report, &root, cli.show_proofs, suppress_hint);
+        }
     }
 
     let should_fail = report.findings.iter().any(|f| match cli.fail_on {
@@ -342,6 +468,12 @@ fn print_compiler_report(
             f.span.display_rel(root),
             f.function
         );
+        if let Some(src_line) = read_source_line(&f.span.file, f.span.line) {
+            let trimmed = src_line.trim_end();
+            println!("  {dim}{:>4} |{reset} {trimmed}", f.span.line);
+            let col_pad = f.span.col.saturating_sub(1).min(trimmed.len());
+            println!("  {dim}     |{reset} {}{sev_color}^{reset}", " ".repeat(col_pad));
+        }
         for (i, step) in f.trace.iter().enumerate() {
             println!(
                 "  {dim}{:>2} |{reset} {:<7} {} {dim}({}){reset}",
@@ -430,4 +562,12 @@ fn print_compiler_report(
             );
         }
     }
+}
+
+fn read_source_line(path: &Path, line: usize) -> Option<String> {
+    if line == 0 {
+        return None;
+    }
+    let content = std::fs::read_to_string(path).ok()?;
+    content.lines().nth(line - 1).map(String::from)
 }

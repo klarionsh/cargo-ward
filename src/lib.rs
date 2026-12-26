@@ -1,3 +1,4 @@
+pub mod baseline;
 pub mod cert;
 pub mod cfg;
 pub mod config;
@@ -31,8 +32,8 @@ pub fn analyze_path_with(
     registry: &RuleRegistry,
 ) -> (ir::ProgramIr, prover::VerificationReport) {
     let start = Instant::now();
-    let program = rust_frontend::parse_workspace_with(root, config, registry);
-    let elapsed_ms = start.elapsed().as_millis();
-    let report = prover::verify_program_with(&program, elapsed_ms, include_tests, config, registry);
+    let program = rust_frontend::parse_workspace_with_opts(root, config, registry, include_tests);
+    let mut report = prover::verify_program_with(&program, 0, include_tests, config, registry);
+    report.elapsed_ms = start.elapsed().as_millis();
     (program, report)
 }

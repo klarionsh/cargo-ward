@@ -47,12 +47,147 @@ impl Default for FunctionSummary {
 
 #[derive(Debug, Default)]
 pub struct WorkspaceSummaries {
+    pub by_qualified_name: HashMap<String, FunctionSummary>,
     pub by_short_name: HashMap<String, FunctionSummary>,
+    pub short_name_counts: HashMap<String, usize>,
+    pub builtins: HashMap<String, FunctionSummary>,
+}
+
+/// Ubiquitous Rust stdlib/trait/container method names that must NEVER match an unrelated
+/// workspace function via unqualified short-name fallback (prevents cross-crate FP cascades
+/// such as `ServiceResponse::new` matching an unrelated `RegexHelper::new`).
+fn is_ambiguous_short_name(short: &str) -> bool {
+    matches!(
+        short,
+        "new"
+            | "try_new"
+            | "from"
+            | "into"
+            | "try_from"
+            | "try_into"
+            | "default"
+            | "clone"
+            | "call"
+            | "decode"
+            | "decode_body"
+            | "decode_eof"
+            | "encode"
+            | "encode_body"
+            | "update"
+            | "get"
+            | "get_mut"
+            | "set"
+            | "read"
+            | "write"
+            | "next"
+            | "poll"
+            | "drop"
+            | "fmt"
+            | "hash"
+            | "eq"
+            | "cmp"
+            | "push"
+            | "pop"
+            | "insert"
+            | "remove"
+            | "len"
+            | "is_empty"
+            | "parse"
+            | "build"
+            | "run"
+            | "handle"
+            | "execute"
+            | "send"
+            | "recv"
+            | "with_capacity"
+            | "as_ref"
+            | "as_mut"
+            | "deref"
+            | "index"
+            | "map"
+            | "and_then"
+            | "ok_or"
+            | "unwrap"
+            | "expect"
+            | "open"
+            | "create"
+            | "close"
+            | "finish"
+            | "flush"
+            | "start"
+            | "stop"
+            | "init"
+            | "reset"
+            | "clear"
+            | "extend"
+            | "split"
+            | "join"
+            | "append"
+            | "wrap"
+            | "to_string"
+            | "from_str"
+            | "from_bytes"
+            | "respond_to"
+            | "into_response"
+            | "to_sql"
+            | "from_sql"
+            | "serialize"
+            | "deserialize"
+            | "verify"
+            | "check"
+            | "validate"
+            | "process"
+            | "apply"
+            | "connect"
+            | "request"
+            | "response"
+            | "query"
+            | "fetch"
+            | "load"
+            | "save"
+    )
 }
 
 impl WorkspaceSummaries {
     pub fn lookup(&self, callee: &str) -> Option<&FunctionSummary> {
+        if let Some(s) = self.by_qualified_name.get(callee) {
+            return Some(s);
+        }
+        if let Some(s) = self.builtins.get(callee) {
+            return Some(s);
+        }
         let short = callee.rsplit("::").next().unwrap_or(callee);
+        if let Some(s) = self.builtins.get(short) {
+            return Some(s);
+        }
+        // Only fall back to unqualified short name when unambiguous and unique in the workspace
+        if is_ambiguous_short_name(short) {
+            return None;
+        }
+        let count = self.short_name_counts.get(short).copied().unwrap_or(0);
+        if count > 1 {
+            return None;
+        }
+        // Qualified external calls (e.g. `Vec::with_capacity`, `std::fs::read`) should not match
+        // an unrelated local function unless the local function shares the type prefix.
+        if callee.contains("::") {
+            let suffix = format!("::{callee}");
+            if let Some((_, s)) = self
+                .by_qualified_name
+                .iter()
+                .find(|(k, _)| k.ends_with(&suffix))
+            {
+                return Some(s);
+            }
+            // Allow `crate::foo::helper` -> unique local `helper` only if callee has no std/core/alloc prefix
+            let first = callee.split("::").next().unwrap_or("");
+            if matches!(
+                first,
+                "std" | "core" | "alloc" | "Vec" | "String" | "Bytes" | "BytesMut" | "Option" | "Result" | "Box" | "Arc" | "Rc"
+            ) {
+                return None;
+            }
+        }
         self.by_short_name.get(short)
     }
 
@@ -61,8 +196,19 @@ impl WorkspaceSummaries {
     }
 
     pub fn compute_with(program: &ProgramIr, registry: &RuleRegistry) -> Self {
-        let mut map: HashMap<String, FunctionSummary> = HashMap::new();
-        seed_builtin_summaries(&mut map);
+        let mut builtins: HashMap<String, FunctionSummary> = HashMap::new();
+        seed_builtin_summaries(&mut builtins);
+
+        let mut short_name_counts: HashMap<String, usize> = HashMap::new();
+        for f in &program.functions {
+            if f.is_test {
+                continue;
+            }
+            *short_name_counts.entry(f.name.clone()).or_insert(0) += 1;
+        }
+
+        let mut by_qualified: HashMap<String, FunctionSummary> = HashMap::new();
+        let mut by_short: HashMap<String, FunctionSummary> = HashMap::new();
 
         // Pass 1: Local structural summary + parameter-to-sink reachability per helper function
         for f in &program.functions {
@@ -70,7 +216,12 @@ impl WorkspaceSummaries {
                 continue;
             }
             let sum = summarize_single_function(f, registry);
-            map.insert(f.name.clone(), sum);
+            by_qualified.insert(f.qualified_name.clone(), sum.clone());
+            if short_name_counts.get(&f.name).copied().unwrap_or(0) == 1
+                && !is_ambiguous_short_name(&f.name)
+            {
+                by_short.insert(f.name.clone(), sum);
+            }
         }
 
         // Pass 2: Fixpoint propagation over workspace call graph (up to 6 rounds)
@@ -80,7 +231,10 @@ impl WorkspaceSummaries {
                 if f.is_test {
                     continue;
                 }
-                let mut cur = map.get(&f.name).cloned().unwrap_or_default();
+                let mut cur = by_qualified
+                    .get(&f.qualified_name)
+                    .cloned()
+                    .unwrap_or_default();
                 let before = cur.clone();
                 let param_index_by_name: HashMap<&str, usize> = f
                     .params
@@ -102,8 +256,18 @@ impl WorkspaceSummaries {
                         };
                         if let Some(c) = callee_opt {
                             let short = c.rsplit("::").next().unwrap_or(c);
-                            if short != f.name {
-                                if let Some(csum) = map.get(short).cloned() {
+                            if short != f.name && !is_ambiguous_short_name(short) {
+                                let csum_opt = by_qualified
+                                    .get(c)
+                                    .or_else(|| {
+                                        if short_name_counts.get(short).copied().unwrap_or(0) == 1 {
+                                            by_short.get(short)
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .cloned();
+                                if let Some(csum) = csum_opt {
                                     if csum.establishes_auth {
                                         cur.establishes_auth = true;
                                     }
@@ -147,7 +311,12 @@ impl WorkspaceSummaries {
                     }
                 }
                 if cur != before {
-                    map.insert(f.name.clone(), cur);
+                    by_qualified.insert(f.qualified_name.clone(), cur.clone());
+                    if short_name_counts.get(&f.name).copied().unwrap_or(0) == 1
+                        && !is_ambiguous_short_name(&f.name)
+                    {
+                        by_short.insert(f.name.clone(), cur);
+                    }
                     changed = true;
                 }
             }
@@ -156,7 +325,12 @@ impl WorkspaceSummaries {
             }
         }
 
-        Self { by_short_name: map }
+        Self {
+            by_qualified_name: by_qualified,
+            by_short_name: by_short,
+            short_name_counts,
+            builtins,
+        }
     }
 }
 

@@ -98,20 +98,81 @@ pub fn verify_program_with(
     let mut findings = Vec::new();
     let mut proofs = Vec::new();
     let mut sinks_checked = 0usize;
-    let mut functions_analyzed = 0usize;
 
     // Map handler short names -> whether EVERY non-error return path is auth-dominated
     let mut handler_auth_proved: HashMap<String, (bool, String, SourceSpan)> = HashMap::new();
     // Map handler short names -> (uses_cookie_auth, has_csrf_guard, span)
     let mut handler_csrf_info: HashMap<String, (bool, bool, SourceSpan)> = HashMap::new();
 
-    for func in &program.functions {
-        if func.is_test && !include_tests {
-            continue;
-        }
-        functions_analyzed += 1;
+    let target_funcs: Vec<&crate::ir::FunctionIr> = program
+        .functions
+        .iter()
+        .filter(|f| include_tests || !f.is_test)
+        .collect();
+    let functions_analyzed = target_funcs.len();
+
+    let n_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(target_funcs.len().max(1));
+
+    let verdicts: Vec<FuncVerdict> = if n_threads <= 1 || target_funcs.len() < 32 {
+        target_funcs
+            .iter()
+            .map(|f| verify_single_function(f, &summaries))
+            .collect()
+    } else {
+        let chunk_size = target_funcs.len().div_ceil(n_threads);
+        let mut parts: Vec<Vec<FuncVerdict>> = Vec::with_capacity(n_threads);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in target_funcs.chunks(chunk_size) {
+                let summaries_ref = &summaries;
+                handles.push(scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|f| verify_single_function(f, summaries_ref))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            for h in handles {
+                if let Ok(v) = h.join() {
+                    parts.push(v);
+                }
+            }
+        });
+        parts.into_iter().flatten().collect()
+    };
+
+    for v in verdicts {
+        sinks_checked += v.sinks_checked;
+        findings.extend(v.findings);
+        proofs.extend(v.proofs);
+        handler_auth_proved.insert(v.fn_name.clone(), (v.body_has_auth, v.auth_reason, v.fn_span.clone()));
+        handler_csrf_info.insert(v.fn_name, (v.uses_cookie_auth, v.has_csrf, v.fn_span));
+    }
+
+    struct FuncVerdict {
+        fn_name: String,
+        fn_span: SourceSpan,
+        sinks_checked: usize,
+        findings: Vec<Finding>,
+        proofs: Vec<SafetyProof>,
+        body_has_auth: bool,
+        auth_reason: String,
+        uses_cookie_auth: bool,
+        has_csrf: bool,
+    }
+
+    fn verify_single_function(
+        func: &crate::ir::FunctionIr,
+        summaries: &WorkspaceSummaries,
+    ) -> FuncVerdict {
+        let mut findings = Vec::new();
+        let mut proofs = Vec::new();
+        let mut sinks_checked = 0usize;
         let cfg = FunctionCfg::build(func);
-        let solution = solve_function_lattice(func, &cfg, &summaries);
+        let solution = solve_function_lattice(func, &cfg, summaries);
 
         // Track auth dominance across all return blocks / terminal blocks of this function
         let mut auth_on_all_exits = false;
@@ -426,12 +487,18 @@ pub fn verify_program_with(
         } else {
             "no auth/session guard detected in handler CFG".into()
         };
-        handler_auth_proved.insert(func.name.clone(), (body_has_auth, reason_str, func.span.clone()));
         let has_csrf = func.has_csrf_guard || !csrf_guard_blocks.is_empty();
-        handler_csrf_info.insert(
-            func.name.clone(),
-            (func.uses_cookie_auth, has_csrf, func.span.clone()),
-        );
+        FuncVerdict {
+            fn_name: func.name.clone(),
+            fn_span: func.span.clone(),
+            sinks_checked,
+            findings,
+            proofs,
+            body_has_auth,
+            auth_reason: reason_str,
+            uses_cookie_auth: func.uses_cookie_auth,
+            has_csrf,
+        }
     }
 
     // Hardcoded secrets found outside #[cfg(test)]

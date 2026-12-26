@@ -15,12 +15,12 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::{
     Attribute, BinOp, Block, Expr, ExprCall, ExprIf, ExprLit, ExprMatch, ExprMethodCall, FnArg,
-    Item, ItemFn, ItemImpl, ItemMod, Lit, Pat, Stmt, Type,
+    Item, ItemFn, ItemImpl, Lit, Pat, Stmt, Type,
 };
 use walkdir::WalkDir;
 
 pub fn parse_workspace(root: &Path) -> ProgramIr {
-    parse_workspace_with(root, &WardConfig::default(), RuleRegistry::builtin())
+    parse_workspace_with_opts(root, &WardConfig::default(), RuleRegistry::builtin(), false)
 }
 
 pub fn parse_workspace_with(
@@ -28,9 +28,21 @@ pub fn parse_workspace_with(
     config: &WardConfig,
     registry: &RuleRegistry,
 ) -> ProgramIr {
+    parse_workspace_with_opts(root, config, registry, false)
+}
+
+const MAX_SOURCE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+pub fn parse_workspace_with_opts(
+    root: &Path,
+    config: &WardConfig,
+    registry: &RuleRegistry,
+    include_tests: bool,
+) -> ProgramIr {
     let mut program = ProgramIr::default();
     let mut const_paths: HashMap<String, String> = HashMap::new();
-    let mut parsed_files: Vec<(PathBuf, syn::File)> = Vec::new();
+    let mut candidate_rs_files: Vec<PathBuf> = Vec::new();
+    let mut cargo_tomls: Vec<PathBuf> = Vec::new();
 
     for entry in WalkDir::new(root)
         .follow_links(false)
@@ -38,6 +50,9 @@ pub fn parse_workspace_with(
         .filter_entry(|e| {
             let name = e.file_name().to_str().unwrap_or("");
             if is_ignored_dir(name) {
+                return false;
+            }
+            if !include_tests && e.file_type().is_dir() && is_non_prod_dir(name) {
                 return false;
             }
             if !config.exclude_paths.is_empty() {
@@ -64,58 +79,218 @@ pub fn parse_workspace_with(
         }
         let path = entry.path();
         if path.file_name().and_then(|s| s.to_str()) == Some("Cargo.toml") {
-            audit_cargo_toml(path, &mut program);
+            cargo_tomls.push(path.to_path_buf());
             continue;
         }
         if path.extension().and_then(|s| s.to_str()) != Some("rs") {
             continue;
         }
-        let Ok(src) = std::fs::read_to_string(path) else {
+        if !include_tests && is_non_prod_rs_file(path) {
             continue;
-        };
-        let sup = parse_inline_suppressions(&src);
-        if !sup.is_empty() {
-            program.inline_suppressions.insert(path.to_path_buf(), sup);
         }
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .display()
-            .to_string();
-        let hash = hex::encode(Sha256::digest(src.as_bytes()));
-        program.file_hashes.insert((rel, hash));
+        if let Ok(meta) = entry.metadata() {
+            if meta.len() > MAX_SOURCE_FILE_BYTES {
+                continue;
+            }
+        }
+        candidate_rs_files.push(path.to_path_buf());
+    }
 
-        match syn::parse_file(&src) {
-            Ok(ast) => {
-                program.files_parsed += 1;
-                collect_const_strings(&ast.items, "", &mut const_paths);
-                parsed_files.push((path.to_path_buf(), ast));
+    candidate_rs_files.sort();
+    cargo_tomls.sort();
+    for toml_path in &cargo_tomls {
+        audit_cargo_toml(toml_path, &mut program);
+    }
+
+    // Pass 1: Parallel file read + SHA-256 + suppression extraction + fast const-path collection
+    struct LoadedFile {
+        path: PathBuf,
+        rel: String,
+        src: String,
+        hash: String,
+        sup: HashMap<usize, HashSet<String>>,
+        consts: Vec<(String, String)>,
+    }
+
+    let n_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(candidate_rs_files.len().max(1));
+
+    let load_one = |path: &PathBuf| -> Option<LoadedFile> {
+        let src = std::fs::read_to_string(path).ok()?;
+        let sup = parse_inline_suppressions(&src);
+        let rel = path.strip_prefix(root).unwrap_or(path).display().to_string();
+        let hash = hex::encode(Sha256::digest(src.as_bytes()));
+        let consts = fast_extract_const_str_defs(&src);
+        Some(LoadedFile {
+            path: path.clone(),
+            rel,
+            src,
+            hash,
+            sup,
+            consts,
+        })
+    };
+
+    let loaded_files: Vec<LoadedFile> = if n_threads <= 1 || candidate_rs_files.len() < 8 {
+        candidate_rs_files.iter().filter_map(load_one).collect()
+    } else {
+        let chunk_size = candidate_rs_files.len().div_ceil(n_threads);
+        let mut results: Vec<Vec<LoadedFile>> = Vec::with_capacity(n_threads);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in candidate_rs_files.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    chunk.iter().filter_map(load_one).collect::<Vec<_>>()
+                }));
             }
-            Err(err) => {
-                program
-                    .parse_errors
-                    .push(format!("{}: {}", path.display(), err));
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    results.push(part);
+                }
             }
+        });
+        results.into_iter().flatten().collect()
+    };
+
+    for lf in &loaded_files {
+        if !lf.sup.is_empty() {
+            program.inline_suppressions.insert(lf.path.clone(), lf.sup.clone());
+        }
+        program.file_hashes.insert((lf.rel.clone(), lf.hash.clone()));
+        for (k, v) in &lf.consts {
+            const_paths.insert(k.clone(), v.clone());
         }
     }
 
-    for (file_path, ast) in parsed_files {
-        let is_build_script = file_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(|n| n == "build.rs")
-            .unwrap_or(false);
-        let mut ctx = FileLoweringCtx {
-            file: file_path,
-            const_paths: &const_paths,
-            registry,
-            program: &mut program,
-            is_build_script,
-        };
-        ctx.visit_items(&ast.items, "", false);
+    // Pass 2: Parallel `syn::parse_file` + AST-to-IR lowering across CPU cores (`ProgramIr` is `Send`!)
+    let lower_chunk = |chunk: &[LoadedFile], const_ref: &HashMap<String, String>| -> ProgramIr {
+        let mut local_prog = ProgramIr::default();
+        for lf in chunk {
+            match syn::parse_file(&lf.src) {
+                Ok(ast) => {
+                    local_prog.files_parsed += 1;
+                    let is_build_script = lf
+                        .path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|n| n == "build.rs")
+                        .unwrap_or(false);
+                    let mut ctx = FileLoweringCtx {
+                        file: lf.path.clone(),
+                        const_paths: const_ref,
+                        registry,
+                        program: &mut local_prog,
+                        is_build_script,
+                    };
+                    ctx.visit_items(&ast.items, "", false);
+                }
+                Err(err) => {
+                    local_prog
+                        .parse_errors
+                        .push(format!("{}: {}", lf.path.display(), err));
+                }
+            }
+        }
+        local_prog
+    };
+
+    let lowered_parts: Vec<ProgramIr> = if n_threads <= 1 || loaded_files.len() < 8 {
+        vec![lower_chunk(&loaded_files, &const_paths)]
+    } else {
+        let chunk_size = loaded_files.len().div_ceil(n_threads);
+        let mut parts = Vec::with_capacity(n_threads);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            let const_ref = &const_paths;
+            for chunk in loaded_files.chunks(chunk_size) {
+                handles.push(scope.spawn(move || lower_chunk(chunk, const_ref)));
+            }
+            for h in handles {
+                if let Ok(p) = h.join() {
+                    parts.push(p);
+                }
+            }
+        });
+        parts
+    };
+
+    for part in lowered_parts {
+        program.files_parsed += part.files_parsed;
+        program.functions.extend(part.functions);
+        program.routes.extend(part.routes);
+        program.hardcoded_secrets.extend(part.hardcoded_secrets);
+        program.module_findings.extend(part.module_findings);
+        program.parse_errors.extend(part.parse_errors);
     }
 
     program
+}
+
+/// Fast linear pass extracting `const NAME: &str = "/path";` definitions before parallel lowering
+/// so cross-file Axum route constants resolve accurately without waiting on sequential `syn` parses.
+fn fast_extract_const_str_defs(src: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        let rest = if let Some(r) = trimmed.strip_prefix("pub const ") {
+            r
+        } else if let Some(r) = trimmed.strip_prefix("pub(crate) const ") {
+            r
+        } else if let Some(r) = trimmed.strip_prefix("const ") {
+            r
+        } else {
+            continue;
+        };
+        let Some((name_part, rhs)) = rest.split_once(':') else {
+            continue;
+        };
+        let name = name_part.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        if !rhs.contains("&str") && !rhs.contains("&'static str") {
+            continue;
+        }
+        if let Some((_, val_part)) = rhs.split_once('=') {
+            let v = val_part.trim().trim_end_matches(';').trim();
+            if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+                out.push((name.to_string(), v[1..v.len() - 1].to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn is_non_prod_dir(name: &str) -> bool {
+    matches!(
+        name,
+        "tests"
+            | "test"
+            | "benches"
+            | "bench"
+            | "examples"
+            | "example"
+            | "fuzz"
+            | "test-utils"
+            | "test_utils"
+            | "testing"
+            | "fixtures"
+            | "testdata"
+            | "conformance"
+    )
+}
+
+fn is_non_prod_rs_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    name.ends_with("_test.rs")
+        || name.ends_with("_tests.rs")
+        || name == "tests.rs"
+        || name == "test_helpers.rs"
+        || name == "test_utils.rs"
 }
 
 /// Audits `Cargo.toml` for unpinned git dependencies (missing `rev`) and wildcard `*` versions (`WARD-CARGOTOML-070` / CWE-829).
@@ -197,39 +372,6 @@ fn is_ignored_dir(name: &str) -> bool {
     )
 }
 
-fn collect_const_strings(items: &[Item], prefix: &str, out: &mut HashMap<String, String>) {
-    for item in items {
-        match item {
-            Item::Const(c) => {
-                if let Expr::Lit(ExprLit {
-                    lit: Lit::Str(s), ..
-                }) = &*c.expr
-                {
-                    let val = s.value();
-                    let name = c.ident.to_string();
-                    out.insert(name.clone(), val.clone());
-                    if !prefix.is_empty() {
-                        out.insert(format!("{prefix}::{name}"), val);
-                    }
-                }
-            }
-            Item::Mod(ItemMod {
-                ident,
-                content: Some((_, sub_items)),
-                ..
-            }) => {
-                let next = if prefix.is_empty() {
-                    ident.to_string()
-                } else {
-                    format!("{prefix}::{ident}")
-                };
-                collect_const_strings(sub_items, &next, out);
-            }
-            _ => {}
-        }
-    }
-}
-
 struct FileLoweringCtx<'a> {
     file: PathBuf,
     const_paths: &'a HashMap<String, String>,
@@ -249,6 +391,7 @@ impl<'a> FileLoweringCtx<'a> {
     }
 
     fn visit_items(&mut self, items: &[Item], mod_prefix: &str, in_test_mod: bool) {
+        let phantom_only_structs = collect_phantom_only_generic_structs(items);
         for item in items {
             match item {
                 Item::Mod(m) => {
@@ -268,6 +411,7 @@ impl<'a> FileLoweringCtx<'a> {
                 }
                 Item::Impl(ItemImpl {
                     unsafety,
+                    generics,
                     trait_,
                     self_ty,
                     items,
@@ -276,25 +420,30 @@ impl<'a> FileLoweringCtx<'a> {
                 }) => {
                     let is_test = in_test_mod || has_test_attr(attrs);
                     let ty_name = type_short_name(self_ty);
-                    // Detect `unsafe impl Send` / `unsafe impl Sync` outside tests (`WARD-UNSAFESEND-066` / CWE-362)
+                    let trait_short_opt = trait_.as_ref().and_then(|(_, path, _)| {
+                        path.segments.last().map(|s| s.ident.to_string())
+                    });
+                    // Detect unconstrained generic `unsafe impl<T> Send/Sync` missing `T: Send`/`T: Sync` bounds (`WARD-UNSAFESEND-066` / CWE-362)
                     if !is_test && unsafety.is_some() {
-                        if let Some((_, ref path, _)) = trait_ {
-                            let trait_short = path
-                                .segments
-                                .last()
-                                .map(|s| s.ident.to_string())
-                                .unwrap_or_default();
-                            if matches!(trait_short.as_str(), "Send" | "Sync") {
+                        if let Some(ref trait_short) = trait_short_opt {
+                            if matches!(trait_short.as_str(), "Send" | "Sync")
+                                && has_unconstrained_send_sync_generic(generics)
+                                && !phantom_only_structs.contains(&ty_name)
+                            {
                                 self.program.module_findings.push(ModuleFindingIr {
                                     rule: RuleId::UnsafeSendSyncImpl,
                                     subject: format!("unsafe impl {trait_short} for {ty_name}"),
-                                    detail: format!("Manual `unsafe impl {trait_short} for {ty_name}` bypasses compiler thread-safety proofs."),
-                                    witness: format!("If `{ty_name}` holds unsynchronized interior mutability or raw pointers, sharing across threads causes data-race UB."),
+                                    detail: format!("Generic `unsafe impl {trait_short} for {ty_name}` lacks `Send`/`Sync` bounds on its type parameter(s)."),
+                                    witness: format!("Unconstrained generic `{trait_short}` allows sending non-thread-safe types (e.g. `Rc<T>` / `Cell<T>`) across threads (data-race UB)."),
                                     span: self.span_of(self_ty),
                                 });
                             }
                         }
                     }
+                    let is_framework_plumbing = matches!(
+                        trait_short_opt.as_deref(),
+                        Some("Decoder" | "Encoder" | "Service" | "Future" | "Stream" | "AsyncRead" | "AsyncWrite" | "Body" | "HttpBody")
+                    );
                     let next = if mod_prefix.is_empty() {
                         ty_name
                     } else {
@@ -303,13 +452,14 @@ impl<'a> FileLoweringCtx<'a> {
                     for ii in items {
                         if let syn::ImplItem::Fn(m) = ii {
                             let m_test = is_test || has_test_attr(&m.attrs);
-                            self.lower_fn_parts(
+                            self.lower_fn_parts_ex(
                                 &m.sig.ident.to_string(),
                                 &next,
                                 &m.attrs,
                                 &m.sig,
                                 &m.block,
                                 m_test,
+                                is_framework_plumbing,
                                 self.span_of(&m.sig.ident),
                             );
                         }
@@ -490,6 +640,21 @@ impl<'a> FileLoweringCtx<'a> {
         is_test: bool,
         span: SourceSpan,
     ) {
+        self.lower_fn_parts_ex(name, mod_prefix, attrs, sig, block, is_test, false, span);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_fn_parts_ex(
+        &mut self,
+        name: &str,
+        mod_prefix: &str,
+        attrs: &[Attribute],
+        sig: &syn::Signature,
+        block: &Block,
+        is_test: bool,
+        is_framework_plumbing: bool,
+        span: SourceSpan,
+    ) {
         let qualified_name = if mod_prefix.is_empty() {
             name.to_string()
         } else {
@@ -555,7 +720,7 @@ impl<'a> FileLoweringCtx<'a> {
                     has_auth_extractor = true;
                     is_handler_like = true;
                 }
-                if is_web_source_type(&ty_str) {
+                if !is_framework_plumbing && is_web_source_type(&ty_str, is_async) {
                     is_handler_like = true;
                     for v in &bound_vars {
                         builder.push_stmt(
@@ -882,16 +1047,34 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // Track `std::sync::Mutex::lock()` guard acquisition inside `async fn`
-        if self.is_async && !self.is_test && lhs_vars.len() == 1 {
-            let rhs_txt = compact_expr_snippet(rhs).to_ascii_lowercase();
-            let is_sync_lock = (rhs_txt.contains(".lock().unwrap")
-                || rhs_txt.contains(".lock().expect")
-                || rhs_txt.contains(".lock()?"))
-                && !rhs_txt.contains(".await");
-            if is_sync_lock {
-                self.active_std_mutex_guard = Some(lhs_vars[0].clone());
+        // Detect `let ptr = CString::new(...).unwrap().as_ptr();` immediate use-after-free (`WARD-CSTRUAF-038` / CWE-416)
+        // Note: Passing `CString::new(s)?.as_ptr()` directly as an FFI call argument is sound because Rust keeps
+        // the temporary alive until the end of the enclosing statement; UAF occurs when bound to a variable!
+        if !self.is_test && lhs_vars.len() == 1 {
+            let rhs_txt = compact_expr_snippet(rhs);
+            if rhs_txt.contains("CString::new(") && rhs_txt.ends_with(".as_ptr()") {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::CStringUseAfterFree,
+                        detail: format!(
+                            "Temporary `CString::new(...)` dropped at end of `let {} = ...;` statement, yielding a dangling FFI pointer.",
+                            lhs_vars[0]
+                        ),
+                        witness: format!(
+                            "Using `{}` after `let {} = CString::new(...).as_ptr();` causes immediate use-after-free UB.",
+                            lhs_vars[0], lhs_vars[0]
+                        ),
+                        span: span.clone(),
+                    },
+                );
             }
+        }
+
+        // Track `std::sync::Mutex::lock()` guard acquisition inside `async fn`
+        // Only track when the RHS *ends* at `.lock().unwrap()`/`.expect()`/`?`/`.lock()` (NOT chained `.lock().unwrap().field.clone()` which drops the temporary guard immediately!).
+        if self.is_async && !self.is_test && lhs_vars.len() == 1 && expr_returns_live_sync_mutex_guard(rhs) {
+            self.active_std_mutex_guard = Some(lhs_vars[0].clone());
         }
 
         // Track system prompt interpolation (`let system_prompt = format!("... {}", tainted)`)
@@ -956,7 +1139,7 @@ impl<'a> CfgBuilder<'a> {
         let (sanitizes, guard_note) = infer_expr_sanitization(rhs, self.registry);
 
         for lhs in lhs_vars {
-            if is_secret_var_name(lhs) {
+            if is_secret_var_name(lhs) && !expr_is_binary_magic_header(rhs) {
                 self.push_stmt(
                     cur,
                     IrStmt::SecretSource {
@@ -1108,6 +1291,10 @@ impl<'a> CfgBuilder<'a> {
                 let then_bid = self.new_block();
                 let merge_bid = self.new_block();
 
+                let saved_reclaimed = self.reclaimed_ptrs.clone();
+                let saved_nonces = self.used_aead_nonces.clone();
+                let saved_uninit = self.uninit_vars.clone();
+
                 self.add_edge(cur, then_bid, EdgeKind::RefineTrue(true_facts));
                 let then_end = self.lower_block(then_bid, then_branch);
                 if !self.blocks[then_end].terminates {
@@ -1115,6 +1302,12 @@ impl<'a> CfgBuilder<'a> {
                 }
 
                 if let Some((_, else_expr)) = else_branch {
+                    let then_reclaimed = self.reclaimed_ptrs.clone();
+                    let then_nonces = self.used_aead_nonces.clone();
+                    self.reclaimed_ptrs = saved_reclaimed;
+                    self.used_aead_nonces = saved_nonces;
+                    self.uninit_vars = saved_uninit;
+
                     let else_bid = self.new_block();
                     self.add_edge(cur, else_bid, EdgeKind::RefineFalse(false_facts));
                     let else_end = self.lower_expr(else_bid, else_expr);
@@ -1124,7 +1317,25 @@ impl<'a> CfgBuilder<'a> {
                     if self.blocks[then_end].terminates && self.blocks[else_end].terminates {
                         self.blocks[merge_bid].terminates = true;
                     }
+                    // Retain only pointers/nonces consumed on BOTH non-terminating branches
+                    if !self.blocks[then_end].terminates && !self.blocks[else_end].terminates {
+                        self.reclaimed_ptrs = self
+                            .reclaimed_ptrs
+                            .intersection(&then_reclaimed)
+                            .cloned()
+                            .collect();
+                        self.used_aead_nonces = self
+                            .used_aead_nonces
+                            .intersection(&then_nonces)
+                            .cloned()
+                            .collect();
+                    } else if self.blocks[else_end].terminates {
+                        self.reclaimed_ptrs = then_reclaimed;
+                        self.used_aead_nonces = then_nonces;
+                    }
                 } else {
+                    self.reclaimed_ptrs = saved_reclaimed;
+                    self.used_aead_nonces = saved_nonces;
                     self.add_edge(cur, merge_bid, EdgeKind::RefineFalse(false_facts));
                 }
                 merge_bid
@@ -1133,7 +1344,13 @@ impl<'a> CfgBuilder<'a> {
                 cur = self.lower_expr(cur, scrut);
                 let merge_bid = self.new_block();
                 let mut all_term = !arms.is_empty();
+                let saved_reclaimed = self.reclaimed_ptrs.clone();
+                let saved_nonces = self.used_aead_nonces.clone();
+                let saved_uninit = self.uninit_vars.clone();
                 for arm in arms {
+                    self.reclaimed_ptrs = saved_reclaimed.clone();
+                    self.used_aead_nonces = saved_nonces.clone();
+                    self.uninit_vars = saved_uninit.clone();
                     let arm_bid = self.new_block();
                     let arm_facts = extract_match_arm_facts(scrut, &arm.pat);
                     self.add_edge(cur, arm_bid, EdgeKind::RefineTrue(arm_facts));
@@ -1143,6 +1360,9 @@ impl<'a> CfgBuilder<'a> {
                         self.add_edge(arm_end, merge_bid, EdgeKind::Unconditional);
                     }
                 }
+                self.reclaimed_ptrs = saved_reclaimed;
+                self.used_aead_nonces = saved_nonces;
+                self.uninit_vars = saved_uninit;
                 if all_term {
                     self.blocks[merge_bid].terminates = true;
                 }
@@ -1419,11 +1639,12 @@ impl<'a> CfgBuilder<'a> {
             Expr::Index(ei) => {
                 cur = self.lower_expr(cur, &ei.expr);
                 cur = self.lower_expr(cur, &ei.index);
-                // String-literal indexing (`serde_json::Value["key"]`) and chained Value array lookups
-                // (`val["items"]["data"][0]`) return `&Value::Null` and never panic in Rust.
+                // String-literal indexing (`serde_json::Value["key"]`), full-range slices (`data[..]`)
+                // and chained Value array lookups (`val["items"]["data"][0]`) never panic in Rust.
                 if self.is_handler_like
                     && !self.is_test
                     && !expr_is_string_literal(&ei.index)
+                    && !expr_is_full_range(&ei.index)
                     && !expr_is_json_index_chain(&ei.expr)
                 {
                     let mut vars = collect_expr_idents(&ei.expr);
@@ -1496,7 +1717,16 @@ impl<'a> CfgBuilder<'a> {
                 }
                 cur
             }
-            Expr::Closure(ec) => self.lower_expr(cur, &ec.body),
+            Expr::Closure(ec) => {
+                let saved_reclaimed = self.reclaimed_ptrs.clone();
+                let saved_nonces = self.used_aead_nonces.clone();
+                let saved_uninit = self.uninit_vars.clone();
+                let out = self.lower_expr(cur, &ec.body);
+                self.reclaimed_ptrs = saved_reclaimed;
+                self.used_aead_nonces = saved_nonces;
+                self.uninit_vars = saved_uninit;
+                out
+            }
             _ => cur,
         }
     }
@@ -2170,13 +2400,15 @@ impl<'a> CfgBuilder<'a> {
         }
 
         // Permissive CORS (`CorsLayer::permissive()`, `Cors::permissive()`)
-        if matches!(
-            callee.as_str(),
-            "CorsLayer::permissive"
-                | "tower_http::cors::CorsLayer::permissive"
-                | "Cors::permissive"
-                | "actix_cors::Cors::permissive"
-        ) {
+        if !matches!(self.fn_name.as_str(), "permissive" | "very_permissive")
+            && matches!(
+                callee.as_str(),
+                "CorsLayer::permissive"
+                    | "tower_http::cors::CorsLayer::permissive"
+                    | "Cors::permissive"
+                    | "actix_cors::Cors::permissive"
+            )
+        {
             self.push_stmt(
                 cur,
                 IrStmt::ConfigFinding {
@@ -2218,11 +2450,12 @@ impl<'a> CfgBuilder<'a> {
         }
 
         // Weak cryptographic hashes (`WARD-HASH-016` / CWE-328)
-        if !self.is_test
-            && !self.fn_name.to_ascii_lowercase().contains("websocket")
-            && !self.fn_name.to_ascii_lowercase().contains("ws_accept")
-            && self.registry.is_weak_hash_call(&callee)
-        {
+        let file_l = self.file.display().to_string().to_ascii_lowercase();
+        let is_rfc6455_ws = file_l.contains("/ws/")
+            || file_l.contains("websocket")
+            || self.fn_name.to_ascii_lowercase().contains("websocket")
+            || self.fn_name.to_ascii_lowercase().contains("ws_accept");
+        if !self.is_test && !is_rfc6455_ws && self.registry.is_weak_hash_call(&callee) {
             self.push_stmt(
                 cur,
                 IrStmt::ConfigFinding {
@@ -2646,21 +2879,7 @@ impl<'a> CfgBuilder<'a> {
                     },
                 );
             }
-            // Detect `CString::new(...).unwrap().as_ptr()` immediate use-after-free (`WARD-CSTRUAF-038` / CWE-416)
-            if method == "as_ptr" {
-                let recv_txt = compact_expr_snippet(&emc.receiver);
-                if recv_txt.contains("CString::new(") {
-                    self.push_stmt(
-                        cur,
-                        IrStmt::ConfigFinding {
-                            rule: RuleId::CStringUseAfterFree,
-                            detail: "Temporary `CString::new(...)` dropped immediately after `.as_ptr()`, yielding a dangling FFI pointer.".into(),
-                            witness: "Passing the dangling `*const c_char` into C FFI causes immediate use-after-free UB.".into(),
-                            span: self.span_of(emc),
-                        },
-                    );
-                }
-            }
+            // Detect `CString::new(...).as_ptr()` only when bound in `lower_assignment` (handled there to avoid FPs on valid inline FFI arguments)
             // Detect unbounded decompression bomb (`GzDecoder::new(...).read_to_end(...)` without `.take(...)`)
             if matches!(method.as_str(), "read_to_end" | "read_to_string") {
                 let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
@@ -2762,8 +2981,10 @@ impl<'a> CfgBuilder<'a> {
             if method == "assume_init" {
                 let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
                 let recv_ids = collect_expr_idents(&emc.receiver);
-                if recv_txt.contains("maybeuninit::uninit(")
-                    || recv_ids.iter().any(|v| self.uninit_vars.contains(v))
+                let is_array_of_maybe_uninit = expr_is_array_of_maybe_uninit(&emc.receiver);
+                if !is_array_of_maybe_uninit
+                    && (recv_txt.contains("maybeuninit::uninit(")
+                        || recv_ids.iter().any(|v| self.uninit_vars.contains(v)))
                 {
                     self.push_stmt(
                         cur,
@@ -3492,7 +3713,8 @@ fn has_test_attr(attrs: &[Attribute]) -> bool {
     false
 }
 
-fn is_web_source_type(ty: &str) -> bool {
+fn is_web_source_type(ty: &str, is_async: bool) -> bool {
+    let exact_bytes = (ty == "Bytes" || ty.ends_with("::Bytes")) && is_async;
     ty.contains("Query<")
         || ty.contains("Path<")
         || ty.contains("Json<")
@@ -3500,10 +3722,10 @@ fn is_web_source_type(ty: &str) -> bool {
         || ty.contains("RawQuery")
         || ty.contains("HeaderMap")
         || ty.contains("Multipart")
-        || ty.contains("Bytes")
+        || exact_bytes
         || ty.contains("HttpRequest")
-        || ty.starts_with("Request")
-        || ty.contains("::Request")
+        || ty.starts_with("Request<")
+        || ty.contains("::Request<")
 }
 
 fn block_calls_fs_mutation(block: &Block) -> bool {
@@ -3884,6 +4106,19 @@ fn extract_let_else_facts(pat: &Pat, expr: &Expr) -> Vec<GuardFact> {
 
 fn extract_match_arm_facts(scrut: &Expr, pat: &Pat) -> Vec<GuardFact> {
     let ptxt = compact_pat_snippet(pat);
+    if ptxt.starts_with("Normal(") || ptxt.contains("::Normal(") {
+        let mut facts = Vec::new();
+        for v in collect_pat_idents(pat) {
+            facts.push(GuardFact {
+                target_var: Some(v),
+                sanitizes: TaintMask::PATH.union(TaintMask::ZIP),
+                establishes_auth: false,
+                establishes_csrf: false,
+                reason: "Path::components() Component::Normal proves single relative path segment".into(),
+            });
+        }
+        return facts;
+    }
     if ptxt.starts_with("Ok(") || ptxt.starts_with("Some(") {
         return extract_let_else_facts(pat, scrut);
     }
@@ -4275,16 +4510,175 @@ fn call_has_ref_or_ptr_turbofish(ec: &ExprCall) -> bool {
         if let Some(last) = ep.path.segments.last() {
             if let syn::PathArguments::AngleBracketed(ab) = &last.arguments {
                 for arg in &ab.args {
-                    if let syn::GenericArgument::Type(t) = arg {
-                        if matches!(t, Type::Reference(_) | Type::Ptr(_)) {
-                            return true;
-                        }
+                    if let syn::GenericArgument::Type(Type::Reference(_)) = arg {
+                        return true;
                     }
                 }
             }
         }
     }
     false
+}
+
+/// Collects generic structs in the current module whose type parameter `T` only appears
+/// inside `PhantomData<...>` (or never in `*mut T`/`*const T`/`NonNull<T>`/`UnsafeCell<T>`),
+/// where an unconstrained `unsafe impl<T> Send/Sync` is sound (e.g. Tokio's `Shared<T>`).
+fn collect_phantom_only_generic_structs(items: &[Item]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for item in items {
+        if let Item::Struct(st) = item {
+            let tparams: Vec<String> = st
+                .generics
+                .params
+                .iter()
+                .filter_map(|p| match p {
+                    syn::GenericParam::Type(tp) => Some(tp.ident.to_string()),
+                    _ => None,
+                })
+                .collect();
+            if tparams.is_empty() {
+                continue;
+            }
+            let mut has_raw_or_value_t = false;
+            for f in st.fields.iter() {
+                let ty_s = type_to_compact_string(&f.ty);
+                if ty_s.contains("PhantomData") {
+                    continue;
+                }
+                if matches!(f.ty, Type::Ptr(_))
+                    || ty_s.contains("UnsafeCell")
+                    || ty_s.contains("NonNull")
+                    || ty_s.contains("MaybeUninit")
+                    || tparams.iter().any(|tp| ty_s == *tp || ty_s.contains(&format!("<{tp}>")) || ty_s.contains(&format!("<{tp},")))
+                {
+                    has_raw_or_value_t = true;
+                    break;
+                }
+            }
+            if !has_raw_or_value_t {
+                out.insert(st.ident.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Returns true when a generic `unsafe impl<T> Send/Sync` declares at least one type parameter
+/// without ANY `Send` or `Sync` trait bound (classic RustSec soundness bug allowing `Rc`/`Cell` transfer).
+fn has_unconstrained_send_sync_generic(generics: &syn::Generics) -> bool {
+    let type_params: Vec<&syn::TypeParam> = generics
+        .params
+        .iter()
+        .filter_map(|p| match p {
+            syn::GenericParam::Type(tp) => Some(tp),
+            _ => None,
+        })
+        .collect();
+    if type_params.is_empty() {
+        return false;
+    }
+    let where_str = generics
+        .where_clause
+        .as_ref()
+        .map(|w| {
+            w.predicates
+                .iter()
+                .map(|p| match p {
+                    syn::WherePredicate::Type(pt) => {
+                        let ty = type_to_compact_string(&pt.bounded_ty);
+                        let bounds: Vec<String> = pt
+                            .bounds
+                            .iter()
+                            .filter_map(|b| match b {
+                                syn::TypeParamBound::Trait(tb) => tb
+                                    .path
+                                    .segments
+                                    .last()
+                                    .map(|s| s.ident.to_string()),
+                                _ => None,
+                            })
+                            .collect();
+                        format!("{ty}:{}", bounds.join("+"))
+                    }
+                    _ => String::new(),
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+
+    for tp in type_params {
+        let name = tp.ident.to_string();
+        let has_inline_bound = tp.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(_)));
+        let has_where_bound = where_str.split(',').any(|clause| {
+            clause.starts_with(&format!("{name}:")) && clause.len() > name.len() + 1
+        });
+        if !has_inline_bound && !has_where_bound {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns true ONLY when the outer RHS expression evaluates to a live synchronous `MutexGuard`
+/// (e.g. `mu.lock().unwrap()`, `mu.lock().expect(...)`, `mu.lock()?`), NOT a chained field access
+/// like `mu.lock().unwrap().clone()` whose temporary guard is immediately dropped at `;`.
+fn expr_returns_live_sync_mutex_guard(expr: &Expr) -> bool {
+    match expr {
+        Expr::Paren(ep) => expr_returns_live_sync_mutex_guard(&ep.expr),
+        Expr::Try(et) => expr_is_direct_sync_lock_call(&et.expr),
+        Expr::MethodCall(emc) => {
+            let m = emc.method.to_string();
+            if matches!(m.as_str(), "unwrap" | "expect") {
+                expr_is_direct_sync_lock_call(&emc.receiver)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+fn expr_is_direct_sync_lock_call(expr: &Expr) -> bool {
+    match expr {
+        Expr::Paren(ep) => expr_is_direct_sync_lock_call(&ep.expr),
+        Expr::MethodCall(emc) => emc.method == "lock" && emc.args.is_empty(),
+        _ => false,
+    }
+}
+
+/// Returns true for Rust's documented sound idiom `MaybeUninit::<[MaybeUninit<T>; N]>::uninit()`.
+fn expr_is_array_of_maybe_uninit(expr: &Expr) -> bool {
+    match expr {
+        Expr::Paren(ep) => expr_is_array_of_maybe_uninit(&ep.expr),
+        Expr::Call(ec) => {
+            if let Expr::Path(ep) = &*ec.func {
+                for seg in &ep.path.segments {
+                    if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                        for a in &ab.args {
+                            if let syn::GenericArgument::Type(t) = a {
+                                if type_to_compact_string(t).contains("MaybeUninit") {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn expr_is_binary_magic_header(expr: &Expr) -> bool {
+    let txt = compact_expr_snippet(expr).to_ascii_lowercase();
+    txt.contains("read_u32")
+        || txt.contains("read_u16")
+        || txt.contains("read_u64")
+        || txt.contains("from_le_bytes")
+        || txt.contains("from_be_bytes")
+        || txt.contains("magic")
 }
 
 fn call_transmutes_ref_to_mut_ref(ec: &ExprCall) -> bool {
@@ -4544,9 +4938,31 @@ fn expr_is_json_index_chain(expr: &Expr) -> bool {
     }
 }
 
+fn expr_is_full_range(expr: &Expr) -> bool {
+    match expr {
+        Expr::Range(er) => er.start.is_none() && er.end.is_none(),
+        Expr::Paren(ep) => expr_is_full_range(&ep.expr),
+        _ => false,
+    }
+}
+
 fn expr_is_length_or_literal(expr: &Expr) -> bool {
     match expr {
         Expr::Lit(_) => true,
+        Expr::Call(ec) => {
+            let p = expr_path_string(&ec.func);
+            matches!(
+                p.as_str(),
+                "usize::from"
+                    | "u64::from"
+                    | "u32::from"
+                    | "u16::from"
+                    | "i64::from"
+                    | "i32::from"
+                    | "io::copy"
+                    | "std::io::copy"
+            )
+        }
         Expr::MethodCall(emc) => matches!(
             emc.method.to_string().as_str(),
             "len" | "is_empty" | "count" | "starts_with" | "ends_with" | "contains"
@@ -4567,6 +4983,11 @@ fn expr_is_non_secret_field(expr: &Expr) -> bool {
                     || s.ends_with("_id")
                     || s.ends_with("_at")
                     || s.ends_with("_ms")
+                    || s.ends_with("_len")
+                    || s.ends_with("_size")
+                    || s.ends_with("_count")
+                    || s.ends_with("_offset")
+                    || s.starts_with("number_of_")
                     || s == "role"
                     || s == "email"
                     || s == "name"

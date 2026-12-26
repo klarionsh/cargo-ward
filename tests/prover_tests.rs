@@ -423,8 +423,10 @@ pinned_dep = { git = "https://github.com/example/good", rev = "0123456789abcdef0
     std::fs::write(
         src.join("lib.rs"),
         r#"
-        struct MyPtr(*mut u8);
-        unsafe impl Send for MyPtr {}
+        struct RawWrapper<T>(*mut T);
+        unsafe impl<T> Send for RawWrapper<T> {}
+        struct SafeWrapper<T>(*mut T);
+        unsafe impl<T: Send> Send for SafeWrapper<T> {}
 
         async fn vuln_phase2(
             Query(q): Query<Params>,
@@ -502,7 +504,14 @@ reason = "company strict SQL sanitizer"
 
     let has = |r: RuleId| rep.findings.iter().any(|f| f.rule == r);
     assert!(has(RuleId::UnpinnedCargoDependency), "missing WARD-CARGOTOML-070");
-    assert!(has(RuleId::UnsafeSendSyncImpl), "missing WARD-UNSAFESEND-066");
+    assert!(
+        rep.findings.iter().any(|f| f.rule == RuleId::UnsafeSendSyncImpl && f.function.contains("RawWrapper")),
+        "missing WARD-UNSAFESEND-066 on unconstrained RawWrapper<T>"
+    );
+    assert!(
+        !rep.findings.iter().any(|f| f.rule == RuleId::UnsafeSendSyncImpl && f.function.contains("SafeWrapper")),
+        "constrained SafeWrapper<T: Send> must NOT trigger WARD-UNSAFESEND-066"
+    );
     assert!(has(RuleId::ExpressionInjection), "missing WARD-EXPR-056");
     assert!(has(RuleId::CsvFormulaInjection), "missing WARD-CSV-057");
     assert!(has(RuleId::XmlXxe), "missing WARD-XXE-058");
