@@ -380,7 +380,7 @@ fn proves_tls_jwt_xss_hash_prng_zip_cookie_regex_log_and_header_rules() {
     assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("vuln_header_injection")));
     assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("safe_header_injection")));
 
-    assert_eq!(RuleId::ALL.len(), 155);
+    assert_eq!(RuleId::ALL.len(), 200);
 }
 
 #[test]
@@ -389,13 +389,13 @@ fn proves_smart_registry_custom_rulepacks_ward_toml_suppressions_and_phase2_rule
     use cargo_ward::config::WardConfig;
     use cargo_ward::registry::{shannon_entropy, RuleRegistry};
 
-    // 1. Verify built-in JSON registry loads cleanly with 2,500+ matchers
+    // 1. Verify built-in JSON registry loads cleanly with 3,600+ matchers
     let builtin = RuleRegistry::builtin();
     let st = builtin.stats();
-    assert_eq!(st.cwe_rules, 155);
+    assert_eq!(st.cwe_rules, 200);
     assert!(
-        st.total_concrete_rules() >= 2500,
-        "expected >= 2500 concrete matchers, got {}",
+        st.total_concrete_rules() >= 3500,
+        "expected >= 3500 concrete matchers, got {}",
         st.total_concrete_rules()
     );
     assert!(shannon_entropy("aaaaaaaaaaaaaaaaaaaaaaaa") < 1.0);
@@ -1262,4 +1262,281 @@ escape_dep = { path = "../../../tmp_escape" }
             rep.findings.iter().map(|f| f.code.as_str()).collect::<Vec<_>>()
         );
     }
+}
+
+#[test]
+fn proves_v080_protocol_web_and_injection_pack() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        r#"
+        async fn vuln_web_protocol_pack(Query(q): Query<Req>, win: &Window) {
+            let _ = tokio_tungstenite::connect_async(&q.ws_url).await;
+            let _ = tokio::net::lookup_host(&q.host).await;
+            let _smuggle = "POST / HTTP/1.1\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n";
+            let _crlf = format!("HTTP/1.1 302 Found\r\nLocation: {}\r\n\r\n", q.next);
+            let _xfo = "X-Frame-Options: ALLOWALL";
+            let _ = win.post_message(&q.msg, "*");
+            let _gql = format!("query {{ user(id: \"{}\") {{ email }} }}", q.id);
+            let _svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text>{}</text></svg>", q.label);
+            let _md = comrak::markdown_to_html(&q.bio, &opts);
+            let _where_sql = format!("SELECT * FROM orders WHERE {}", q.filter);
+            let _like_pat = format!("%{}%", q.search);
+            let _json = format!("{{\"user\":\"{}\"}}", q.name);
+            let _cfg: serde_json::Value = serde_yaml::from_str(&q.yaml).unwrap_or_default();
+            let _re = fancy_regex::Regex::new("(a+)+$");
+            println!("user request: {}", q.name);
+        }
+
+        async fn audit_login_log(Query(q): Query<Req>) {
+            info!("audit login attempt for user {}", q.username);
+        }
+
+        fn validate_url_ipv4_only(url: &str) -> bool {
+            !url.contains("127.0.0.1") && !url.contains("169.254.169.254")
+        }
+
+        fn validate_url_ipv4_and_ipv6(url: &str) -> bool {
+            !url.contains("127.0.0.1") && !url.contains("::1") && !url.contains("::ffff:")
+        }
+
+        async fn safe_web_protocol_pack(Query(q): Query<Req>) {
+            let clean_ws = validate_ws_url(&q.ws_url);
+            let _ = tokio_tungstenite::connect_async(&clean_ws).await;
+            let clean_host = validate_dns_host(&q.host);
+            let _ = tokio::net::lookup_host(&clean_host).await;
+            let safe_like = escape_like(&q.search);
+            let _pat = format!("%{}%", safe_like);
+            let safe_line = strip_ansi(&q.name);
+            println!("safe: {}", safe_line);
+        }
+        "#,
+    )
+    .unwrap();
+
+    let (_, rep) = analyze_path(dir.path(), false);
+    for r in [
+        RuleId::UntrustedWebSocketConnect,
+        RuleId::UntrustedDnsLookup,
+        RuleId::HttpSmugglingRawHeaders,
+        RuleId::RawCrlfResponseSplit,
+        RuleId::DisabledFrameProtection,
+        RuleId::WildcardPostMessageOrigin,
+        RuleId::GraphqlDynamicQueryFormat,
+        RuleId::LogForgingUntrustedNewlines,
+        RuleId::TerminalEscapeInjection,
+        RuleId::UnsanitizedMarkdownHtml,
+        RuleId::UntrustedSvgHtmlRender,
+        RuleId::DynamicSqlWhereFormat,
+        RuleId::UnescapedSqlLikeWildcard,
+        RuleId::ManualJsonStringFormat,
+        RuleId::UntrustedYamlDeser,
+        RuleId::CatastrophicRegexLiteral,
+        RuleId::IncompleteIpv4OnlySsrfCheck,
+    ] {
+        assert!(
+            rep.findings.iter().any(|f| f.rule == r),
+            "missing {:?} ({}) in findings: {:?}",
+            r,
+            r.code(),
+            rep.findings.iter().map(|f| f.code.as_str()).collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        !rep.findings.iter().any(|f| f.function.contains("validate_url_ipv4_and_ipv6")),
+        "IPv6-aware SSRF validator must not flag"
+    );
+    assert!(
+        !rep.findings.iter().any(|f| f.function.contains("safe_web_protocol_pack")),
+        "sanitized protocol pack must have 0 findings, got: {:?}",
+        rep.findings.iter().filter(|f| f.function.contains("safe_web_protocol_pack")).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn proves_v080_deep_memory_unsafe_and_ffi_pack() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        r#"
+        async fn vuln_unsafe_tainted(Query(q): Query<Req>, raw_ptr: *mut u8) {
+            unsafe {
+                let _p = raw_ptr.offset(q.off);
+                let _v = Vec::from_raw_parts(raw_ptr, q.len, q.cap);
+            }
+            let _leaked = Box::into_raw(Box::new(q.len));
+        }
+
+        fn vuln_dangling_ptr() -> *const u32 {
+            let local_val = 42u32;
+            &local_val as *const u32
+        }
+
+        fn vuln_aliasing_enum_alloc_uninit_fnptr_atomic(
+            ptr: *mut u32,
+            raw_disc: u8,
+            addr: usize,
+            dst: *mut i8,
+            src_c: *const i8,
+            aptr: &AtomicPtr<u32>,
+        ) {
+            unsafe {
+                let _a = &mut *ptr;
+                let _b = &mut *ptr;
+                let _e = std::mem::transmute::<u8, MyRole>(raw_disc);
+                let _cb = std::mem::transmute::<usize, extern "C" fn()>(addr);
+                libc::strcpy(dst, src_c);
+                let _z = std::alloc::alloc(Layout::from_size_align(0, 8).unwrap());
+                let mut slot = MaybeUninit::<String>::uninit();
+                let _old = std::ptr::replace(slot.as_mut_ptr(), String::new());
+                let _val = *(aptr.load(Ordering::Relaxed));
+            }
+        }
+
+        fn vuln_pin_move(p: Pin<&mut MyPinned>, other: &mut MyPinned) {
+            unsafe {
+                let inner = p.get_unchecked_mut();
+                std::mem::swap(inner, other);
+            }
+        }
+        "#,
+    )
+    .unwrap();
+
+    let (_, rep) = analyze_path(dir.path(), false);
+    for r in [
+        RuleId::UnsafePtrOffsetTainted,
+        RuleId::DanglingLocalPtrReturn,
+        RuleId::UnsafeCellAliasingMut,
+        RuleId::UnsafeIntToEnumTransmute,
+        RuleId::UnsafeVecFromRawParts,
+        RuleId::BoxIntoRawWithoutReclaim,
+        RuleId::FfiUncheckedBufferCopy,
+        RuleId::ZeroSizeGlobalAllocUb,
+        RuleId::UnsafePtrReplaceUninit,
+        RuleId::UntrustedExternFunctionPointer,
+        RuleId::UnsafePinGetUncheckedMut,
+        RuleId::AtomicPtrDerefWithoutSync,
+    ] {
+        assert!(
+            rep.findings.iter().any(|f| f.rule == r),
+            "missing {:?} ({}) in findings: {:?}",
+            r,
+            r.code(),
+            rep.findings.iter().map(|f| f.code.as_str()).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn proves_v080_fs_crypto_authz_pii_and_profile_pack() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[package]
+name = "profile_demo"
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+debug-assertions = true
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        r#"
+        fn vuln_tar_links(archive: &mut tar::Archive<File>) {
+            for entry in archive.entries().unwrap() {
+                let mut e = entry.unwrap();
+                let _ = e.unpack_in("/var/unpack");
+            }
+        }
+
+        fn vuln_zip_bomb(archive: &mut zip::ZipArchive<File>, out: &mut File) {
+            let mut z = archive.by_index(0).unwrap();
+            let _ = std::io::copy(&mut z, out);
+        }
+
+        async fn vuln_fs_and_jwt_kid(Query(q): Query<Req>, body: Bytes) {
+            unsafe {
+                let _fd = libc::open(q.path, 0);
+            }
+            let f = std::fs::File::open(&q.file_path).unwrap();
+            unsafe {
+                let _mm = memmap2::Mmap::map(&f);
+            }
+            let _obj: serde_json::Value = serde_pickle::from_slice(&body, Default::default()).unwrap();
+            let hdr = jsonwebtoken::decode_header(&q.token).unwrap();
+            let _key = std::fs::read_to_string(&hdr.kid);
+        }
+
+        fn vuln_crypto_perms_listing_setuid_pii(
+            client: reqwest::ClientBuilder,
+            files: actix_files::Files,
+            key_bytes: &[u8],
+            ssn: &str,
+        ) {
+            let _ = std::fs::set_permissions("/etc/app/private_key.pem", Permissions::from_mode(0o644));
+            let _ = files.show_files_listing();
+            let _ = EncodingKey::from_secret(b"short123");
+            let _ = chacha20::ChaCha20::new(key_bytes.into(), &[0u8; 12].into());
+            let _ = p192::ecdsa::SigningKey::random(&mut rng);
+            let _ = client.danger_accept_invalid_hostnames(true);
+            unsafe {
+                libc::setuid(0);
+            }
+            info!("customer record ssn={}", ssn);
+        }
+
+        async fn handle_login_fixation(session: &mut Session, uid: u64) {
+            let _ = session.insert("user_id", uid);
+        }
+
+        async fn handle_login_safe(session: &mut Session, uid: u64) {
+            session.renew();
+            let _ = session.insert("user_id", uid);
+        }
+        "#,
+    )
+    .unwrap();
+
+    let (_, rep) = analyze_path(dir.path(), false);
+    for r in [
+        RuleId::TarUncheckedLinkEntry,
+        RuleId::ZipUncheckedDecompressedSize,
+        RuleId::PathNullByteInjection,
+        RuleId::PrivateKeyWorldReadablePerms,
+        RuleId::UnsafeMmapExternalFile,
+        RuleId::UntrustedPickleDeser,
+        RuleId::DirectoryListingEnabled,
+        RuleId::ShortCryptoKeyMaterial,
+        RuleId::StreamCipherNonceReuse,
+        RuleId::WeakEcdsaOrDhGroup,
+        RuleId::InsecureTlsSkipHostname,
+        RuleId::SessionNotRegeneratedOnLogin,
+        RuleId::JwtUnverifiedHeaderTrust,
+        RuleId::SetUidRootOrDropFail,
+        RuleId::SensitivePiiInLogs,
+        RuleId::InsecureReleaseProfileConfig,
+    ] {
+        assert!(
+            rep.findings.iter().any(|f| f.rule == r),
+            "missing {:?} ({}) in findings: {:?}",
+            r,
+            r.code(),
+            rep.findings.iter().map(|f| f.code.as_str()).collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        !rep.findings.iter().any(|f| f.function.contains("handle_login_safe")),
+        "session-renewed login must have 0 findings"
+    );
 }

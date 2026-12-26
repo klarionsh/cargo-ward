@@ -170,8 +170,8 @@ fn main() -> ExitCode {
         let reg = RuleRegistry::builtin();
         let st = reg.stats();
         println!(
-            "{:<20} {:<9} {:<9} {:<14} {}",
-            "RULE CODE", "CWE", "SEVERITY", "DOMAIN", "DESCRIPTION"
+            "{:<20} {:<9} {:<9} {:<14} DESCRIPTION",
+            "RULE CODE", "CWE", "SEVERITY", "DOMAIN"
         );
         println!("{}", "-".repeat(108));
         for rule in RuleId::ALL {

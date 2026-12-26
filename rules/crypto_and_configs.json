@@ -65,7 +65,39 @@
     "whirlpool::Whirlpool::new",
     "whirlpool::Whirlpool::digest",
     "ripemd::Ripemd160::digest",
-    "groestl::Groestl256::new"
+    "groestl::Groestl256::new",
+    "hmac::Hmac::<Sha1>::new_from_slice",
+    "hmac::Hmac::<Md5>::new_from_slice",
+    "hmac::Hmac::<sha1::Sha1>::new_from_slice",
+    "hmac::Hmac::<md5::Md5>::new_from_slice",
+    "pbkdf2::pbkdf2_hmac::<Sha1>",
+    "pbkdf2::pbkdf2_hmac_array::<Sha1>",
+    "pbkdf2::pbkdf2::<hmac::Hmac<Sha1>>",
+    "openssl::hash::MessageDigest::md2",
+    "openssl::hash::MessageDigest::mdc2",
+    "openssl::hash::MessageDigest::sha",
+    "openssl::sign::Signer::new_sha1",
+    "openssl::sign::Verifier::new_sha1",
+    "ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY",
+    "aws_lc_rs::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY",
+    "aws_lc_rs::digest::SHA1",
+    "sha1_collisiondetection::Sha1CD::new",
+    "md5_rs::Context::new",
+    "chksum_md5::hash",
+    "chksum_sha1::hash",
+    "digest_auth::Algorithm::MD5",
+    "rustls_webpki::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY",
+    "webpki::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY",
+    "pkcs1::RsaPrivateKey::sign_sha1",
+    "rsa::pkcs1v15::SigningKey::<Sha1>::new",
+    "rsa::pss::SigningKey::<Sha1>::new",
+    "ripemd::Ripemd256::new",
+    "ripemd::Ripemd320::new",
+    "whirlpool::Whirlpool::new_with_prefix",
+    "md4::Md4::new_with_prefix",
+    "md2::Md2::new_with_prefix",
+    "streebog::Streebog256::new",
+    "belt_hash::BeltHash::new"
   ],
   "weak_ciphers": [
     "Des::new",
@@ -135,7 +167,47 @@
     "crypto::rc4::Rc4::new_from_slice",
     "sm4::Sm4Ecb::new",
     "twofish::TwofishEcb::new",
-    "camellia::Camellia128Ecb::new"
+    "camellia::Camellia128Ecb::new",
+    "openssl::symm::Cipher::des_cfb1",
+    "openssl::symm::Cipher::des_cfb8",
+    "openssl::symm::Cipher::des_cfb64",
+    "openssl::symm::Cipher::des_ofb",
+    "openssl::symm::Cipher::des_ede_cbc",
+    "openssl::symm::Cipher::des_ede_cfb64",
+    "openssl::symm::Cipher::des_ede_ofb",
+    "openssl::symm::Cipher::des_ede3_cfb1",
+    "openssl::symm::Cipher::des_ede3_cfb8",
+    "openssl::symm::Cipher::des_ede3_cfb64",
+    "openssl::symm::Cipher::des_ede3_ofb",
+    "openssl::symm::Cipher::rc4_hmac_md5",
+    "openssl::symm::Cipher::seed_ecb",
+    "openssl::symm::Cipher::seed_cbc",
+    "openssl::symm::Cipher::camellia_128_ecb",
+    "openssl::symm::Cipher::camellia_192_ecb",
+    "openssl::symm::Cipher::camellia_256_ecb",
+    "openssl::symm::Cipher::aria_128_ecb",
+    "openssl::symm::Cipher::aria_256_ecb",
+    "openssl::symm::Cipher::sm4_ecb",
+    "aes::Aes128::encrypt_block_ecb",
+    "rc5::RC5::new",
+    "rc6::RC6::new",
+    "tea::Tea::new",
+    "xtea::XTea::new",
+    "skipjack::Skipjack::new",
+    "mars::Mars::new",
+    "safer::Safer::new",
+    "kasumi::Kasumi::new",
+    "magma::Magma::new",
+    "kuznyechik::KuznyechikEcb::new",
+    "rsa::Oaep::new::<Sha1>",
+    "rsa::Oaep::new::<sha1::Sha1>",
+    "rsa::Oaep::new::<Md5>",
+    "rsa::Oaep::new_with_mgf_hash::<Sha1, Sha1>",
+    "openssl::rsa::Padding::PKCS1_SSLV23",
+    "openssl::rsa::Padding::NO_PADDING",
+    "chacha20::XChaCha20::new_from_slices",
+    "cipher::BlockEncrypt::encrypt_block_ecb",
+    "botan::Cipher::new_ecb"
   ],
   "db_uri_schemes": [
     [
@@ -377,6 +449,78 @@
     [
       "smb://",
       "SMB share URI with embedded password"
+    ],
+    [
+      "clickhouses://",
+      "ClickHouse TLS URI with embedded password"
+    ],
+    [
+      "rediss+unix://",
+      "Redis TLS Unix socket URI with embedded password"
+    ],
+    [
+      "dragonfly://",
+      "DragonflyDB connection URI with embedded password"
+    ],
+    [
+      "amqp+ssl://",
+      "AMQP SSL URI with embedded password"
+    ],
+    [
+      "stomps://",
+      "STOMP TLS URI with embedded password"
+    ],
+    [
+      "pop3://",
+      "POP3 URI with embedded password"
+    ],
+    [
+      "pop3s://",
+      "POP3S URI with embedded password"
+    ],
+    [
+      "socks5h://",
+      "SOCKS5h proxy URI with embedded password"
+    ],
+    [
+      "socks4://",
+      "SOCKS4 proxy URI with embedded password"
+    ],
+    [
+      "timescaledb://",
+      "TimescaleDB URI with embedded password"
+    ],
+    [
+      "yugabytedb://",
+      "YugabyteDB URI with embedded password"
+    ],
+    [
+      "turso://",
+      "Turso URI with embedded password"
+    ],
+    [
+      "surreals://",
+      "SurrealDB TLS URI with embedded password"
+    ],
+    [
+      "arangodb://",
+      "ArangoDB URI with embedded password"
+    ],
+    [
+      "qdrant://",
+      "Qdrant URI with embedded password"
+    ],
+    [
+      "milvus://",
+      "Milvus URI with embedded password"
+    ],
+    [
+      "weaviate://",
+      "Weaviate URI with embedded password"
+    ],
+    [
+      "chroma://",
+      "ChromaDB URI with embedded password"
     ]
   ]
 }

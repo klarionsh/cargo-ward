@@ -50,7 +50,37 @@
     "grpcauth",
     "interceptorauth",
     "verifiedwebhook",
-    "hmacverified"
+    "hmacverified",
+    "verifiedprincipal",
+    "authenticatedprincipal",
+    "authguard",
+    "adminauth",
+    "superadminuser",
+    "staffsession",
+    "operatoruser",
+    "serviceprincipal",
+    "workloadidentity",
+    "oidcuser",
+    "oauthsession",
+    "jwtauth",
+    "jwkclaims",
+    "pasetoclaims",
+    "biscuitauth",
+    "macaroonauth",
+    "hankoauth",
+    "logtoauth",
+    "descopeclaims",
+    "fusionauthclaims",
+    "keycloakclaims",
+    "oktaclaims",
+    "entraidclaims",
+    "azureadclaims",
+    "googleiapclaims",
+    "tailscaleidentity",
+    "cloudflareaccessclaims",
+    "mtlsclientcert",
+    "signedcaller",
+    "verifiedcaller"
   ],
   "auth_functions": [
     "resolve_session",
@@ -117,7 +147,39 @@
     "require_tenant",
     "authorize_request",
     "authorize_rpc",
-    "check_grpc_auth"
+    "check_grpc_auth",
+    "verify_paseto",
+    "verify_biscuit",
+    "verify_macaroon",
+    "verify_jws",
+    "verify_okta_jwt",
+    "verify_auth0_jwt",
+    "verify_keycloak_jwt",
+    "verify_entra_jwt",
+    "verify_google_id_token",
+    "verify_apple_id_token",
+    "verify_github_webhook",
+    "verify_stripe_webhook",
+    "verify_slack_webhook",
+    "verify_twilio_webhook",
+    "verify_sendgrid_webhook",
+    "verify_postmark_webhook",
+    "verify_clerk_webhook",
+    "verify_workos_webhook",
+    "verify_spiffe_svid",
+    "require_admin_session",
+    "require_authenticated",
+    "require_verified_user",
+    "require_service_token",
+    "require_org_member",
+    "require_tenant_access",
+    "check_api_key",
+    "check_session_token",
+    "check_jwt_signature",
+    "check_hmac_signature",
+    "authenticate_grpc",
+    "authenticate_ws",
+    "authenticate_api_key"
   ],
   "csrf_functions": [
     "verify_csrf",
@@ -142,7 +204,19 @@
     "validate_sec_fetch_site",
     "require_origin_match",
     "verify_state_token",
-    "verify_oauth_state"
+    "verify_oauth_state",
+    "verify_origin_or_referer",
+    "check_csrf_header",
+    "require_custom_header",
+    "verify_x_requested_with",
+    "validate_same_site",
+    "verify_fetch_metadata",
+    "check_sec_fetch_mode",
+    "verify_anti_csrf",
+    "validate_xsrf_token",
+    "require_csrf_cookie_match",
+    "verify_signed_csrf",
+    "check_referer_origin"
   ],
   "sanitizers": [
     {
@@ -163,7 +237,12 @@
         "LDAP",
         "EMAIL",
         "ALLOC",
-        "PROMPT"
+        "PROMPT",
+        "WS_URL",
+        "DNS",
+        "JSON_STR",
+        "SVG",
+        "KID"
       ],
       "reason": "strict UUID parsing"
     },
@@ -183,7 +262,12 @@
         "SSTI",
         "SCRIPT",
         "LDAP",
-        "EMAIL"
+        "EMAIL",
+        "WS_URL",
+        "DNS",
+        "JSON_STR",
+        "SVG",
+        "KID"
       ],
       "reason": "strict unsigned integer parsing"
     },
@@ -203,7 +287,12 @@
         "SSTI",
         "SCRIPT",
         "LDAP",
-        "EMAIL"
+        "EMAIL",
+        "WS_URL",
+        "DNS",
+        "JSON_STR",
+        "SVG",
+        "KID"
       ],
       "reason": "strict signed integer parsing"
     },
@@ -223,7 +312,12 @@
         "SSTI",
         "SCRIPT",
         "LDAP",
-        "EMAIL"
+        "EMAIL",
+        "WS_URL",
+        "DNS",
+        "JSON_STR",
+        "SVG",
+        "KID"
       ],
       "reason": "strict boolean parsing"
     },
@@ -243,7 +337,12 @@
         "SSTI",
         "SCRIPT",
         "LDAP",
-        "EMAIL"
+        "EMAIL",
+        "WS_URL",
+        "DNS",
+        "JSON_STR",
+        "SVG",
+        "KID"
       ],
       "reason": "strict float parsing"
     },
@@ -369,14 +468,18 @@
     {
       "pattern": ".min(",
       "clears": [
-        "ALLOC"
+        "ALLOC",
+        "SLEEP",
+        "TOKENS"
       ],
       "reason": "capacity capped via .min()"
     },
     {
       "pattern": ".clamp(",
       "clears": [
-        "ALLOC"
+        "ALLOC",
+        "SLEEP",
+        "TOKENS"
       ],
       "reason": "capacity capped via .clamp()"
     },
@@ -864,6 +967,338 @@
         "ALLOC"
       ],
       "reason": "checked usize conversion"
+    },
+    {
+      "pattern": "sanitize_svg",
+      "clears": [
+        "SVG",
+        "XSS"
+      ],
+      "reason": "explicit SVG sanitization"
+    },
+    {
+      "pattern": "sanitize_html",
+      "clears": [
+        "XSS",
+        "SVG",
+        "LLM_OUT"
+      ],
+      "reason": "explicit HTML sanitization"
+    },
+    {
+      "pattern": "sanitize_like",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "SQL LIKE wildcard escaping"
+    },
+    {
+      "pattern": "escape_like",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "SQL LIKE wildcard escaping"
+    },
+    {
+      "pattern": "escape_sql_like",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "SQL LIKE wildcard escaping"
+    },
+    {
+      "pattern": "strip_newlines",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "CRLF/newline stripping"
+    },
+    {
+      "pattern": "sanitize_log",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "log forging & ANSI escape sanitization"
+    },
+    {
+      "pattern": "strip_ansi",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "ANSI terminal escape stripping"
+    },
+    {
+      "pattern": "escape_ansi",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "ANSI terminal escape escaping"
+    },
+    {
+      "pattern": "strip_control_chars",
+      "clears": [
+        "HEADER",
+        "PATH"
+      ],
+      "reason": "control character stripping"
+    },
+    {
+      "pattern": "validate_ws_url",
+      "clears": [
+        "WS_URL",
+        "SSRF"
+      ],
+      "reason": "WebSocket URL allowlist validation"
+    },
+    {
+      "pattern": "allowlist_ws_url",
+      "clears": [
+        "WS_URL",
+        "SSRF"
+      ],
+      "reason": "WebSocket URL allowlist validation"
+    },
+    {
+      "pattern": "validate_dns_host",
+      "clears": [
+        "DNS",
+        "SSRF"
+      ],
+      "reason": "DNS hostname allowlist validation"
+    },
+    {
+      "pattern": "allowlist_dns_host",
+      "clears": [
+        "DNS",
+        "SSRF"
+      ],
+      "reason": "DNS hostname allowlist validation"
+    },
+    {
+      "pattern": "validate_hostname",
+      "clears": [
+        "DNS",
+        "SSRF",
+        "HEADER"
+      ],
+      "reason": "hostname allowlist validation"
+    },
+    {
+      "pattern": "validate_kid",
+      "clears": [
+        "KID",
+        "PATH",
+        "SQLI",
+        "SSRF"
+      ],
+      "reason": "JWT kid allowlist validation"
+    },
+    {
+      "pattern": "allowlist_kid",
+      "clears": [
+        "KID",
+        "PATH",
+        "SQLI",
+        "SSRF"
+      ],
+      "reason": "JWT kid allowlist validation"
+    },
+    {
+      "pattern": "lookup_jwk_by_kid",
+      "clears": [
+        "KID"
+      ],
+      "reason": "JWKS map lookup by kid"
+    },
+    {
+      "pattern": "serde_json::to_string",
+      "clears": [
+        "JSON_STR",
+        "XSS"
+      ],
+      "reason": "structured JSON serialization"
+    },
+    {
+      "pattern": "serde_json::to_vec",
+      "clears": [
+        "JSON_STR"
+      ],
+      "reason": "structured JSON serialization"
+    },
+    {
+      "pattern": "serde_json::json!",
+      "clears": [
+        "JSON_STR"
+      ],
+      "reason": "structured JSON macro"
+    },
+    {
+      "pattern": "reject_null_bytes",
+      "clears": [
+        "PATH",
+        "CMD"
+      ],
+      "reason": "null-byte validation"
+    },
+    {
+      "pattern": "validate_no_nul",
+      "clears": [
+        "PATH",
+        "CMD"
+      ],
+      "reason": "null-byte validation"
+    },
+    {
+      "pattern": "CString::new",
+      "clears": [
+        "PATH"
+      ],
+      "reason": "Rust CString interior-NUL rejection"
+    },
+    {
+      "pattern": "check_ipv6_ssrf",
+      "clears": [
+        "SSRF",
+        "WS_URL",
+        "DNS"
+      ],
+      "reason": "IPv4+IPv6 SSRF address guard"
+    },
+    {
+      "pattern": "validate_public_ip",
+      "clears": [
+        "SSRF",
+        "WS_URL",
+        "DNS"
+      ],
+      "reason": "public IP verification"
+    },
+    {
+      "pattern": "is_public_ip",
+      "clears": [
+        "SSRF",
+        "WS_URL",
+        "DNS"
+      ],
+      "reason": "public IP verification"
+    },
+    {
+      "pattern": "validate_graphql_query",
+      "clears": [
+        "NOSQL"
+      ],
+      "reason": "GraphQL query allowlist validation"
+    },
+    {
+      "pattern": "persisted_query_lookup",
+      "clears": [
+        "NOSQL"
+      ],
+      "reason": "GraphQL persisted query allowlist"
+    },
+    {
+      "pattern": "sanitize_yaml",
+      "clears": [
+        "DESER"
+      ],
+      "reason": "bounded YAML pre-validation"
+    },
+    {
+      "pattern": "validate_yaml_size",
+      "clears": [
+        "DESER"
+      ],
+      "reason": "YAML size & alias depth cap"
+    },
+    {
+      "pattern": "checked_offset",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "bounds-checked pointer offset"
+    },
+    {
+      "pattern": "validate_slice_bounds",
+      "clears": [
+        "UNSAFE_MEM",
+        "ALLOC"
+      ],
+      "reason": "explicit slice bounds verification"
+    },
+    {
+      "pattern": "validate_sql_ident",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "strict SQL identifier allowlist"
+    },
+    {
+      "pattern": "escape_graphql",
+      "clears": [
+        "NOSQL"
+      ],
+      "reason": "GraphQL string escaping"
+    },
+    {
+      "pattern": "escape_xml",
+      "clears": [
+        "XSS",
+        "XML"
+      ],
+      "reason": "XML entity escaping"
+    },
+    {
+      "pattern": "html_escape::encode_safe",
+      "clears": [
+        "XSS",
+        "SVG"
+      ],
+      "reason": "html-escape safe encoding"
+    },
+    {
+      "pattern": "html_escape::encode_text",
+      "clears": [
+        "XSS",
+        "SVG"
+      ],
+      "reason": "html-escape text encoding"
+    },
+    {
+      "pattern": "percent_encoding::utf8_percent_encode",
+      "clears": [
+        "SSRF",
+        "REDIRECT",
+        "HEADER"
+      ],
+      "reason": "percent-encoding"
+    },
+    {
+      "pattern": "shell_escape::escape",
+      "clears": [
+        "CMD"
+      ],
+      "reason": "shell argument escaping"
+    },
+    {
+      "pattern": "shlex::try_quote",
+      "clears": [
+        "CMD"
+      ],
+      "reason": "POSIX shlex quoting"
+    },
+    {
+      "pattern": "ldap3::ldap_escape",
+      "clears": [
+        "LDAP"
+      ],
+      "reason": "LDAP filter escaping"
+    },
+    {
+      "pattern": "regex::escape",
+      "clears": [
+        "REGEX"
+      ],
+      "reason": "regex metacharacter escaping"
     }
   ]
 }

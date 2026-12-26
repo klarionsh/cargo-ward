@@ -451,7 +451,7 @@ pub fn verify_program_with(
                     }
                     _ => {}
                 }
-                st.apply_stmt(stmt, &summaries);
+                st.apply_stmt(stmt, summaries);
             }
             if b.terminates || cfg.graph.neighbors(cfg.block_to_node[&b.id]).next().is_none() {
                 if !saw_return {
@@ -579,8 +579,8 @@ pub fn verify_program_with(
             || lower_path.contains("/graphiql")
             || lower_path.contains("/admin/metrics");
         let is_auth_bruteforce_route = is_mutating
-            && (lower_path.ends_with("/login")
-                || lower_path.ends_with("/signin")
+            && (lower_path.contains("/login")
+                || lower_path.contains("/signin")
                 || lower_path.contains("/otp/verify")
                 || lower_path.contains("/mfa/verify"));
         let is_public_intentional = !is_mutating
@@ -1444,6 +1444,141 @@ pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         RuleId::DynamicSqlTableOrColumnFormat => {
             format!("{var} = \"users; DROP TABLE accounts --\" breaks out of SQL identifier position in `{sink}`")
         }
+        RuleId::UntrustedWebSocketConnect => {
+            format!("{var} = \"ws://127.0.0.1:9222/devtools\" reaches WebSocket dialer `{sink}` without SSRF guard")
+        }
+        RuleId::UntrustedDnsLookup => {
+            format!("{var} = \"attacker.oast.pro\" triggers attacker-controlled DNS lookup / exfiltration via `{sink}`")
+        }
+        RuleId::HttpSmugglingRawHeaders => {
+            "Conflicting `Content-Length` and `Transfer-Encoding` headers enable CL.TE/TE.CL HTTP request smuggling".into()
+        }
+        RuleId::RawCrlfResponseSplit => {
+            format!("{var} = \"x\\r\\nSet-Cookie: admin=1\" splits raw HTTP headers inside `{sink}`")
+        }
+        RuleId::DisabledFrameProtection => {
+            "Cross-origin page embeds authenticated app inside invisible `<iframe>` for clickjacking".into()
+        }
+        RuleId::WildcardPostMessageOrigin => {
+            "`post_message(..., \"*\")` leaks sensitive tokens to any cross-origin parent/child frame".into()
+        }
+        RuleId::GraphqlDynamicQueryFormat => {
+            format!("{var} = \"\\\") {{ secretField }} #\" injects arbitrary GraphQL fields inside `{sink}`")
+        }
+        RuleId::LogForgingUntrustedNewlines => {
+            format!("{var} = \"ok\\nINFO admin logged in\" forges audit log entries in `{sink}`")
+        }
+        RuleId::TerminalEscapeInjection => {
+            format!("{var} = \"\\x1b]52;c;;...\" injects terminal control sequences via `{sink}`")
+        }
+        RuleId::UnsanitizedMarkdownHtml => {
+            format!("{var} = \"<script>alert(1)</script>\" passes through raw Markdown renderer `{sink}` into HTML")
+        }
+        RuleId::UntrustedSvgHtmlRender => {
+            format!("{var} = \"<script>alert(1)</script>\" executes JavaScript inside rendered SVG `{sink}`")
+        }
+        RuleId::DynamicSqlWhereFormat => {
+            format!("{var} = \"1=1 OR role='admin'\" alters SQL WHERE predicate in `{sink}`")
+        }
+        RuleId::UnescapedSqlLikeWildcard => {
+            format!("{var} = \"%%%%%%%\" forces full-table wildcard backtracking scan in SQL `LIKE`")
+        }
+        RuleId::ManualJsonStringFormat => {
+            format!("{var} = \"\\\",\\\"role\\\":\\\"admin\" injects arbitrary JSON keys into `{sink}`")
+        }
+        RuleId::UntrustedYamlDeser => {
+            "Nested YAML anchors (`&a [*a,*a,...]`) expand exponentially in memory during deserialization".into()
+        }
+        RuleId::CatastrophicRegexLiteral => {
+            "Repeated nested quantifier in backtracking regex causes exponential CPU stall on crafted input".into()
+        }
+        RuleId::IncompleteIpv4OnlySsrfCheck => {
+            "IPv6-mapped address `http://[::ffff:169.254.169.254]/` or `http://[::1]/` bypasses IPv4-only string check".into()
+        }
+        RuleId::UnsafePtrOffsetTainted => {
+            format!("{var} = isize::MAX passed to `{sink}` computes out-of-bounds pointer (instant Rust UB)")
+        }
+        RuleId::DanglingLocalPtrReturn => {
+            "Returned pointer refers to deallocated stack frame; caller dereference causes stack UAF UB".into()
+        }
+        RuleId::UnsafeCellAliasingMut => {
+            "Simultaneous live `&mut` references to identical memory violate LLVM `noalias` (undefined behavior)".into()
+        }
+        RuleId::UnsafeIntToEnumTransmute => {
+            "Out-of-range integer bit pattern transmuted into enum discriminant causes immediate Rust UB".into()
+        }
+        RuleId::UnsafeVecFromRawParts => {
+            format!("{var} creates `Vec`/`String` from mismatched raw pointer/len/cap, causing heap corruption on drop")
+        }
+        RuleId::BoxIntoRawWithoutReclaim => {
+            "Per-request `Box::into_raw` permanently leaks heap allocation without matching `Box::from_raw`".into()
+        }
+        RuleId::FfiUncheckedBufferCopy => {
+            "Unbounded C FFI function (`strcpy`/`strcat`/`sprintf`/`gets`) overflows destination stack/heap buffer".into()
+        }
+        RuleId::ZeroSizeGlobalAllocUb => {
+            "Passing a zero-sized `Layout` to `std::alloc::alloc` triggers documented GlobalAlloc undefined behavior".into()
+        }
+        RuleId::UnsafePtrReplaceUninit => {
+            "Reading or replacing uninitialized bytes through `MaybeUninit::as_mut_ptr()` triggers immediate UB".into()
+        }
+        RuleId::UntrustedExternFunctionPointer => {
+            "Transmuting integer/bytes into executable function pointer transfers control flow to attacker address".into()
+        }
+        RuleId::UnsafePinGetUncheckedMut => {
+            "Moving out of `Pin::get_unchecked_mut` invalidates self-referential pointers and violates Pin drop guarantee".into()
+        }
+        RuleId::AtomicPtrDerefWithoutSync => {
+            "`Ordering::Relaxed` pointer load lacks happens-before edge, reading partially initialized pointee memory".into()
+        }
+        RuleId::TarUncheckedLinkEntry => {
+            "Malicious tar archive creates symlink/hardlink pointing to `/etc/cron.d/` and overwrites host files".into()
+        }
+        RuleId::ZipUncheckedDecompressedSize => {
+            "Unbounded `io::copy` from archive entry expands 42KB zip bomb into gigabytes on disk/RAM".into()
+        }
+        RuleId::PathNullByteInjection => {
+            format!("{var} = \"safe.txt\\0.png\" truncates path in C FFI layer after Rust extension check")
+        }
+        RuleId::PrivateKeyWorldReadablePerms => {
+            "World-readable `0o644`/`0o755` permissions allow any local user to read private key or `.env` secrets".into()
+        }
+        RuleId::UnsafeMmapExternalFile => {
+            "Concurrent external file truncation while memory-mapped triggers uncatchable `SIGBUS` crash / UB".into()
+        }
+        RuleId::UntrustedPickleDeser => {
+            "Untrusted Python pickle payload triggers unbounded graph allocation or arbitrary state deserialization".into()
+        }
+        RuleId::DirectoryListingEnabled => {
+            "Public directory listing exposes hidden backup files, config artifacts and internal directory tree".into()
+        }
+        RuleId::ShortCryptoKeyMaterial => {
+            "Cryptographic key under 128 bits (< 16 bytes) is vulnerable to offline brute-force key recovery".into()
+        }
+        RuleId::StreamCipherNonceReuse => {
+            "Reusing stream cipher keystream under identical key+nonce trivially recovers `P1 XOR P2`".into()
+        }
+        RuleId::WeakEcdsaOrDhGroup => {
+            "Deprecated weak curve or 1024-bit DH group falls below 112-bit security floor (Logjam/ECDLP)".into()
+        }
+        RuleId::InsecureTlsSkipHostname => {
+            "Skipping TLS hostname verification accepts any valid cert issued to an attacker-owned domain".into()
+        }
+        RuleId::SessionNotRegeneratedOnLogin => {
+            "Pre-login attacker-supplied session ID remains valid after authentication (session fixation)".into()
+        }
+        RuleId::JwtUnverifiedHeaderTrust => {
+            format!("{var} = \"../../etc/passwd\" from unverified JWT header `kid` reaches `{sink}` before signature check")
+        }
+        RuleId::SetUidRootOrDropFail => {
+            "Unchecked `setuid`/`setgid` failure leaves process running with elevated root privileges".into()
+        }
+        RuleId::SensitivePiiInLogs => {
+            "Cleartext regulated PII (`ssn`, `credit_card`, `cvv`, `iban`) written directly to persistent logs".into()
+        }
+        RuleId::InsecureReleaseProfileConfig => {
+            "`[profile.release]` ships debug assertions or unoptimized code to production binaries".into()
+        }
     }
 }
 
@@ -1913,6 +2048,141 @@ pub fn remediation_for(rule: RuleId) -> &'static str {
         }
         RuleId::DynamicSqlTableOrColumnFormat => {
             "Map untrusted table, column or `ORDER BY` names through a strict static `match` allowlist before interpolating into SQL."
+        }
+        RuleId::UntrustedWebSocketConnect => {
+            "Validate WebSocket target URL scheme (`wss://`) and resolved public IP against SSRF allowlist before dialing."
+        }
+        RuleId::UntrustedDnsLookup => {
+            "Validate hostnames against an explicit allowlist and filter resolved IPs to globally routable ranges."
+        }
+        RuleId::HttpSmugglingRawHeaders => {
+            "Use a compliant HTTP framing library (`hyper`/`axum`) and never emit both `Content-Length` and `Transfer-Encoding`."
+        }
+        RuleId::RawCrlfResponseSplit => {
+            "Construct HTTP headers with typed `http::HeaderValue::from_str` (which rejects `\\r`/`\\n`) instead of raw `format!()`."
+        }
+        RuleId::DisabledFrameProtection => {
+            "Set `X-Frame-Options: DENY` (or `SAMEORIGIN`) and CSP `frame-ancestors 'none'` on sensitive pages."
+        }
+        RuleId::WildcardPostMessageOrigin => {
+            "Pass an explicit trusted target origin (`https://app.example.com`) to `post_message` instead of `\"*\"`."
+        }
+        RuleId::GraphqlDynamicQueryFormat => {
+            "Pass untrusted values through GraphQL query variables (`$var`) rather than `format!()` string interpolation."
+        }
+        RuleId::LogForgingUntrustedNewlines => {
+            "Use structured key-value logging (`tracing::info!(user = %val)`) or strip `\\r`/`\\n` control chars before logging."
+        }
+        RuleId::TerminalEscapeInjection => {
+            "Use structured logging (`tracing`) and escape/strip ANSI control bytes (`\\x1b`) before printing external input."
+        }
+        RuleId::UnsanitizedMarkdownHtml => {
+            "Pass rendered Markdown HTML through `ammonia::clean(...)` before returning it to browsers."
+        }
+        RuleId::UntrustedSvgHtmlRender => {
+            "Sanitize SVG output with `ammonia` / SVG sanitizer or serve untrusted SVGs with `Content-Security-Policy: sandbox`."
+        }
+        RuleId::DynamicSqlWhereFormat => {
+            "Use parameterized queries (`sqlx::query(\"SELECT ... WHERE col = $1\").bind(val)`) instead of formatting `WHERE` clauses."
+        }
+        RuleId::UnescapedSqlLikeWildcard => {
+            "Escape `%`, `_` and `\\` characters in user input before binding into a SQL `LIKE` pattern."
+        }
+        RuleId::ManualJsonStringFormat => {
+            "Build JSON payloads with `serde_json::json!({ ... })` or `serde::Serialize` structs instead of `format!()`."
+        }
+        RuleId::UntrustedYamlDeser => {
+            "Enforce strict input byte limits and alias depth bounds, or prefer JSON/TOML for untrusted external APIs."
+        }
+        RuleId::CatastrophicRegexLiteral => {
+            "Rewrite nested quantifiers to unambiguous linear-time expressions or switch to the linear-time `regex` crate."
+        }
+        RuleId::IncompleteIpv4OnlySsrfCheck => {
+            "Parse resolved `IpAddr` and reject IPv4/IPv6 loopback, link-local, unique-local (`fc00::/7`) and IPv4-mapped IPv6 addresses."
+        }
+        RuleId::UnsafePtrOffsetTainted => {
+            "Verify bounds (`idx < slice.len()`) before pointer arithmetic, or use safe slice `.get(idx)` indexing."
+        }
+        RuleId::DanglingLocalPtrReturn => {
+            "Return an owned value (`Box<T>`, `Vec<T>`, `String`) instead of a raw pointer to a local stack variable."
+        }
+        RuleId::UnsafeCellAliasingMut => {
+            "Ensure mutable borrows from `UnsafeCell`/raw pointers are strictly disjoint in lifetime or use `RefCell`/`Mutex`."
+        }
+        RuleId::UnsafeIntToEnumTransmute => {
+            "Implement `TryFrom<u8>` / `num_enum::TryFromPrimitive` to validate enum discriminants instead of `mem::transmute`."
+        }
+        RuleId::UnsafeVecFromRawParts => {
+            "Validate `len <= cap`, alignment and allocator provenance before `Vec::from_raw_parts`, or copy from a safe slice."
+        }
+        RuleId::BoxIntoRawWithoutReclaim => {
+            "Keep ownership inside RAII types (`Box`/`Arc`) or ensure a matching `Box::from_raw` reclaim executes on all paths."
+        }
+        RuleId::FfiUncheckedBufferCopy => {
+            "Replace unbounded C string functions with Rust safe slice APIs or length-bounded `strncpy`/`snprintf` with NUL checks."
+        }
+        RuleId::ZeroSizeGlobalAllocUb => {
+            "Guard `if layout.size() == 0 { return NonNull::dangling().as_ptr(); }` before calling `std::alloc::alloc`."
+        }
+        RuleId::UnsafePtrReplaceUninit => {
+            "Initialize memory using `ptr::write` or `MaybeUninit::write` before reading or replacing values."
+        }
+        RuleId::UntrustedExternFunctionPointer => {
+            "Dispatch through a safe static `match` or trait-object table instead of transmuting integers into function pointers."
+        }
+        RuleId::UnsafePinGetUncheckedMut => {
+            "Never move out of a pinned struct with `mem::swap`/`mem::replace`; use `pin-project-lite` for safe projections."
+        }
+        RuleId::AtomicPtrDerefWithoutSync => {
+            "Use `Ordering::Acquire` on `AtomicPtr::load` (paired with `Ordering::Release` on store) before dereferencing."
+        }
+        RuleId::TarUncheckedLinkEntry => {
+            "Inspect `entry.header().entry_type()` and reject `Symlink`/`Link` entries or verify targets stay inside destination root."
+        }
+        RuleId::ZipUncheckedDecompressedSize => {
+            "Check `entry.size() <= MAX_ENTRY_BYTES` and wrap readers with `.take(MAX_ENTRY_BYTES)` before `io::copy`."
+        }
+        RuleId::PathNullByteInjection => {
+            "Reject strings containing `\\0` (`if s.contains('\\0') { return Err(...); }`) before passing to OS/FFI path APIs."
+        }
+        RuleId::PrivateKeyWorldReadablePerms => {
+            "Restrict private key and `.env` file permissions to owner-only (`Permissions::from_mode(0o600)`)."
+        }
+        RuleId::UnsafeMmapExternalFile => {
+            "Read untrusted or mutable files via standard `fs::read`/`BufReader` rather than `memmap2::Mmap::map`."
+        }
+        RuleId::UntrustedPickleDeser => {
+            "Replace Python pickle with `safetensors` or bounded JSON/CBOR for untrusted data and ML weight artifacts."
+        }
+        RuleId::DirectoryListingEnabled => {
+            "Remove `.show_files_listing()` so static file servers return `403`/`404` on directory paths."
+        }
+        RuleId::ShortCryptoKeyMaterial => {
+            "Use at least 256-bit (32-byte) high-entropy keys loaded from environment variables or a KMS."
+        }
+        RuleId::StreamCipherNonceReuse => {
+            "Generate a fresh random nonce from `OsRng` per message and prefer authenticated AEAD (`ChaCha20Poly1305`/`Aes256Gcm`)."
+        }
+        RuleId::WeakEcdsaOrDhGroup => {
+            "Use modern curves (Ed25519, X25519, P-256, P-384) or >= 2048-bit DH parameters."
+        }
+        RuleId::InsecureTlsSkipHostname => {
+            "Keep TLS hostname verification enabled (`set_verify_hostname(true)`) on all production TLS clients."
+        }
+        RuleId::SessionNotRegeneratedOnLogin => {
+            "Call `session.renew()` / `session.cycle_id()` immediately upon successful authentication to prevent session fixation."
+        }
+        RuleId::JwtUnverifiedHeaderTrust => {
+            "Validate `header.kid` against a strict static allowlist or in-memory JWKS map; never pass `kid` to SQL, FS or HTTP sinks."
+        }
+        RuleId::SetUidRootOrDropFail => {
+            "Check the return value of `setuid`/`setgid` (`if unsafe { libc::setuid(uid) } != 0 { abort(); }`) and avoid escalating to UID 0."
+        }
+        RuleId::SensitivePiiInLogs => {
+            "Mask or omit regulated PII fields (`ssn`, `credit_card`, `cvv`, `iban`) before writing log records."
+        }
+        RuleId::InsecureReleaseProfileConfig => {
+            "Keep `[profile.release]` optimized (`opt-level = 3` or `\"s\"`/`\"z\"`) with `debug-assertions = false`."
         }
     }
 }

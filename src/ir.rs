@@ -46,6 +46,11 @@ impl TaintMask {
     pub const WASM: Self = Self(1 << 29);
     pub const TOKENS: Self = Self(1 << 30);
     pub const SLEEP: Self = Self(1 << 31);
+    pub const WS_URL: Self = Self(1 << 32);
+    pub const DNS: Self = Self(1 << 33);
+    pub const JSON_STR: Self = Self(1 << 34);
+    pub const SVG: Self = Self(1 << 35);
+    pub const KID: Self = Self(1 << 36);
 
     pub const ALL_INPUT: Self = Self(
         Self::SQLI.0
@@ -75,7 +80,11 @@ impl TaintMask {
             | Self::PROXY.0
             | Self::WASM.0
             | Self::TOKENS.0
-            | Self::SLEEP.0,
+            | Self::SLEEP.0
+            | Self::WS_URL.0
+            | Self::DNS.0
+            | Self::JSON_STR.0
+            | Self::SVG.0,
     );
 
     #[inline]
@@ -275,6 +284,52 @@ pub enum RuleId {
     InsecureHttpCargoDependency,
     SuspiciousCargoPathTraversal,
     DynamicSqlTableOrColumnFormat,
+    // Phase 5 Expansion (WARD-156 through WARD-200): 200-Rule Enterprise Completeness
+    UntrustedWebSocketConnect,
+    UntrustedDnsLookup,
+    HttpSmugglingRawHeaders,
+    RawCrlfResponseSplit,
+    DisabledFrameProtection,
+    WildcardPostMessageOrigin,
+    GraphqlDynamicQueryFormat,
+    LogForgingUntrustedNewlines,
+    TerminalEscapeInjection,
+    UnsanitizedMarkdownHtml,
+    UntrustedSvgHtmlRender,
+    DynamicSqlWhereFormat,
+    UnescapedSqlLikeWildcard,
+    ManualJsonStringFormat,
+    UntrustedYamlDeser,
+    CatastrophicRegexLiteral,
+    IncompleteIpv4OnlySsrfCheck,
+    UnsafePtrOffsetTainted,
+    DanglingLocalPtrReturn,
+    UnsafeCellAliasingMut,
+    UnsafeIntToEnumTransmute,
+    UnsafeVecFromRawParts,
+    BoxIntoRawWithoutReclaim,
+    FfiUncheckedBufferCopy,
+    ZeroSizeGlobalAllocUb,
+    UnsafePtrReplaceUninit,
+    UntrustedExternFunctionPointer,
+    UnsafePinGetUncheckedMut,
+    AtomicPtrDerefWithoutSync,
+    TarUncheckedLinkEntry,
+    ZipUncheckedDecompressedSize,
+    PathNullByteInjection,
+    PrivateKeyWorldReadablePerms,
+    UnsafeMmapExternalFile,
+    UntrustedPickleDeser,
+    DirectoryListingEnabled,
+    ShortCryptoKeyMaterial,
+    StreamCipherNonceReuse,
+    WeakEcdsaOrDhGroup,
+    InsecureTlsSkipHostname,
+    SessionNotRegeneratedOnLogin,
+    JwtUnverifiedHeaderTrust,
+    SetUidRootOrDropFail,
+    SensitivePiiInLogs,
+    InsecureReleaseProfileConfig,
 }
 
 impl RuleId {
@@ -434,6 +489,51 @@ impl RuleId {
         Self::InsecureHttpCargoDependency,
         Self::SuspiciousCargoPathTraversal,
         Self::DynamicSqlTableOrColumnFormat,
+        Self::UntrustedWebSocketConnect,
+        Self::UntrustedDnsLookup,
+        Self::HttpSmugglingRawHeaders,
+        Self::RawCrlfResponseSplit,
+        Self::DisabledFrameProtection,
+        Self::WildcardPostMessageOrigin,
+        Self::GraphqlDynamicQueryFormat,
+        Self::LogForgingUntrustedNewlines,
+        Self::TerminalEscapeInjection,
+        Self::UnsanitizedMarkdownHtml,
+        Self::UntrustedSvgHtmlRender,
+        Self::DynamicSqlWhereFormat,
+        Self::UnescapedSqlLikeWildcard,
+        Self::ManualJsonStringFormat,
+        Self::UntrustedYamlDeser,
+        Self::CatastrophicRegexLiteral,
+        Self::IncompleteIpv4OnlySsrfCheck,
+        Self::UnsafePtrOffsetTainted,
+        Self::DanglingLocalPtrReturn,
+        Self::UnsafeCellAliasingMut,
+        Self::UnsafeIntToEnumTransmute,
+        Self::UnsafeVecFromRawParts,
+        Self::BoxIntoRawWithoutReclaim,
+        Self::FfiUncheckedBufferCopy,
+        Self::ZeroSizeGlobalAllocUb,
+        Self::UnsafePtrReplaceUninit,
+        Self::UntrustedExternFunctionPointer,
+        Self::UnsafePinGetUncheckedMut,
+        Self::AtomicPtrDerefWithoutSync,
+        Self::TarUncheckedLinkEntry,
+        Self::ZipUncheckedDecompressedSize,
+        Self::PathNullByteInjection,
+        Self::PrivateKeyWorldReadablePerms,
+        Self::UnsafeMmapExternalFile,
+        Self::UntrustedPickleDeser,
+        Self::DirectoryListingEnabled,
+        Self::ShortCryptoKeyMaterial,
+        Self::StreamCipherNonceReuse,
+        Self::WeakEcdsaOrDhGroup,
+        Self::InsecureTlsSkipHostname,
+        Self::SessionNotRegeneratedOnLogin,
+        Self::JwtUnverifiedHeaderTrust,
+        Self::SetUidRootOrDropFail,
+        Self::SensitivePiiInLogs,
+        Self::InsecureReleaseProfileConfig,
     ];
 
     pub fn from_code(input: &str) -> Option<Self> {
@@ -601,6 +701,51 @@ impl RuleId {
             Self::InsecureHttpCargoDependency => "WARD-CARGOHTTP-153",
             Self::SuspiciousCargoPathTraversal => "WARD-CARGOPATHTRAV-154",
             Self::DynamicSqlTableOrColumnFormat => "WARD-SQLIDENT-155",
+            Self::UntrustedWebSocketConnect => "WARD-WSCONNECT-156",
+            Self::UntrustedDnsLookup => "WARD-DNSLOOKUP-157",
+            Self::HttpSmugglingRawHeaders => "WARD-SMUGGLE-158",
+            Self::RawCrlfResponseSplit => "WARD-CRLF-159",
+            Self::DisabledFrameProtection => "WARD-CLICKJACK-160",
+            Self::WildcardPostMessageOrigin => "WARD-POSTMSG-161",
+            Self::GraphqlDynamicQueryFormat => "WARD-GQLINJ-162",
+            Self::LogForgingUntrustedNewlines => "WARD-LOGFORGE-163",
+            Self::TerminalEscapeInjection => "WARD-ANSIINJ-164",
+            Self::UnsanitizedMarkdownHtml => "WARD-MDXSS-165",
+            Self::UntrustedSvgHtmlRender => "WARD-SVGXSS-166",
+            Self::DynamicSqlWhereFormat => "WARD-SQLWHERE-167",
+            Self::UnescapedSqlLikeWildcard => "WARD-SQLLIKE-168",
+            Self::ManualJsonStringFormat => "WARD-JSONINJ-169",
+            Self::UntrustedYamlDeser => "WARD-YAMLBOMB-170",
+            Self::CatastrophicRegexLiteral => "WARD-REDOSLIT-171",
+            Self::IncompleteIpv4OnlySsrfCheck => "WARD-SSRFIPV6-172",
+            Self::UnsafePtrOffsetTainted => "WARD-PTROFFSET-173",
+            Self::DanglingLocalPtrReturn => "WARD-DANGLINGPTR-174",
+            Self::UnsafeCellAliasingMut => "WARD-MUTALIAS-175",
+            Self::UnsafeIntToEnumTransmute => "WARD-ENUMCAST-176",
+            Self::UnsafeVecFromRawParts => "WARD-VECFROMRAW-177",
+            Self::BoxIntoRawWithoutReclaim => "WARD-BOXLEAK-178",
+            Self::FfiUncheckedBufferCopy => "WARD-FFICOPY-179",
+            Self::ZeroSizeGlobalAllocUb => "WARD-ALLOCZERO-180",
+            Self::UnsafePtrReplaceUninit => "WARD-UNINITPTR-181",
+            Self::UntrustedExternFunctionPointer => "WARD-FNPTRCAST-182",
+            Self::UnsafePinGetUncheckedMut => "WARD-PINMOVE-183",
+            Self::AtomicPtrDerefWithoutSync => "WARD-ATOMICPTR-184",
+            Self::TarUncheckedLinkEntry => "WARD-TARLINK-185",
+            Self::ZipUncheckedDecompressedSize => "WARD-ZIPRATIO-186",
+            Self::PathNullByteInjection => "WARD-PATHNUL-187",
+            Self::PrivateKeyWorldReadablePerms => "WARD-KEYPERMS-188",
+            Self::UnsafeMmapExternalFile => "WARD-MMAPUB-189",
+            Self::UntrustedPickleDeser => "WARD-PICKLE-190",
+            Self::DirectoryListingEnabled => "WARD-DIRLIST-191",
+            Self::ShortCryptoKeyMaterial => "WARD-SHORTKEY-192",
+            Self::StreamCipherNonceReuse => "WARD-STREAMIV-193",
+            Self::WeakEcdsaOrDhGroup => "WARD-WEAKCURVE-194",
+            Self::InsecureTlsSkipHostname => "WARD-TLSHOST-195",
+            Self::SessionNotRegeneratedOnLogin => "WARD-SESSFIX-196",
+            Self::JwtUnverifiedHeaderTrust => "WARD-JWTKID-197",
+            Self::SetUidRootOrDropFail => "WARD-SETUID-198",
+            Self::SensitivePiiInLogs => "WARD-PIILOG-199",
+            Self::InsecureReleaseProfileConfig => "WARD-RELPROFILE-200",
         }
     }
 
@@ -761,6 +906,51 @@ impl RuleId {
             Self::InsecureHttpCargoDependency => "CWE-494",
             Self::SuspiciousCargoPathTraversal => "CWE-829",
             Self::DynamicSqlTableOrColumnFormat => "CWE-89",
+            Self::UntrustedWebSocketConnect => "CWE-918",
+            Self::UntrustedDnsLookup => "CWE-350",
+            Self::HttpSmugglingRawHeaders => "CWE-444",
+            Self::RawCrlfResponseSplit => "CWE-93",
+            Self::DisabledFrameProtection => "CWE-1021",
+            Self::WildcardPostMessageOrigin => "CWE-345",
+            Self::GraphqlDynamicQueryFormat => "CWE-943",
+            Self::LogForgingUntrustedNewlines => "CWE-117",
+            Self::TerminalEscapeInjection => "CWE-150",
+            Self::UnsanitizedMarkdownHtml => "CWE-79",
+            Self::UntrustedSvgHtmlRender => "CWE-79",
+            Self::DynamicSqlWhereFormat => "CWE-89",
+            Self::UnescapedSqlLikeWildcard => "CWE-89",
+            Self::ManualJsonStringFormat => "CWE-74",
+            Self::UntrustedYamlDeser => "CWE-502",
+            Self::CatastrophicRegexLiteral => "CWE-1333",
+            Self::IncompleteIpv4OnlySsrfCheck => "CWE-918",
+            Self::UnsafePtrOffsetTainted => "CWE-787",
+            Self::DanglingLocalPtrReturn => "CWE-416",
+            Self::UnsafeCellAliasingMut => "CWE-758",
+            Self::UnsafeIntToEnumTransmute => "CWE-704",
+            Self::UnsafeVecFromRawParts => "CWE-787",
+            Self::BoxIntoRawWithoutReclaim => "CWE-401",
+            Self::FfiUncheckedBufferCopy => "CWE-120",
+            Self::ZeroSizeGlobalAllocUb => "CWE-131",
+            Self::UnsafePtrReplaceUninit => "CWE-908",
+            Self::UntrustedExternFunctionPointer => "CWE-822",
+            Self::UnsafePinGetUncheckedMut => "CWE-758",
+            Self::AtomicPtrDerefWithoutSync => "CWE-362",
+            Self::TarUncheckedLinkEntry => "CWE-59",
+            Self::ZipUncheckedDecompressedSize => "CWE-409",
+            Self::PathNullByteInjection => "CWE-158",
+            Self::PrivateKeyWorldReadablePerms => "CWE-732",
+            Self::UnsafeMmapExternalFile => "CWE-362",
+            Self::UntrustedPickleDeser => "CWE-502",
+            Self::DirectoryListingEnabled => "CWE-548",
+            Self::ShortCryptoKeyMaterial => "CWE-326",
+            Self::StreamCipherNonceReuse => "CWE-323",
+            Self::WeakEcdsaOrDhGroup => "CWE-326",
+            Self::InsecureTlsSkipHostname => "CWE-297",
+            Self::SessionNotRegeneratedOnLogin => "CWE-384",
+            Self::JwtUnverifiedHeaderTrust => "CWE-347",
+            Self::SetUidRootOrDropFail => "CWE-269",
+            Self::SensitivePiiInLogs => "CWE-359",
+            Self::InsecureReleaseProfileConfig => "CWE-489",
         }
     }
 
@@ -780,7 +970,16 @@ impl RuleId {
             | Self::CommandArgumentInjection
             | Self::XmlTagInjection
             | Self::XPathInjection
-            | Self::DynamicSqlTableOrColumnFormat => "Injection",
+            | Self::DynamicSqlTableOrColumnFormat
+            | Self::RawCrlfResponseSplit
+            | Self::GraphqlDynamicQueryFormat
+            | Self::LogForgingUntrustedNewlines
+            | Self::TerminalEscapeInjection
+            | Self::UnsanitizedMarkdownHtml
+            | Self::UntrustedSvgHtmlRender
+            | Self::DynamicSqlWhereFormat
+            | Self::UnescapedSqlLikeWildcard
+            | Self::ManualJsonStringFormat => "Injection",
             Self::MissingRouteAuth
             | Self::JwtSignatureBypass
             | Self::JwtExpirationDisabled
@@ -798,7 +997,9 @@ impl RuleId {
             | Self::UnauthenticatedDebugEndpoint
             | Self::MissingAuthRateLimit
             | Self::SwallowedSecurityVerifyErr
-            | Self::JwtMultiAlgorithmConfusion => "Auth & Session",
+            | Self::JwtMultiAlgorithmConfusion
+            | Self::SessionNotRegeneratedOnLogin
+            | Self::JwtUnverifiedHeaderTrust => "Auth & Session",
             Self::TimingSideChannel
             | Self::DisabledTlsVerification
             | Self::WeakCryptoHash
@@ -818,7 +1019,11 @@ impl RuleId {
             | Self::WeakRsaOaepSha1
             | Self::WeakPbkdf2OrArgon2Params
             | Self::HardcodedKdfSalt
-            | Self::X509SkipValidityCheck => "Crypto & TLS",
+            | Self::X509SkipValidityCheck
+            | Self::ShortCryptoKeyMaterial
+            | Self::StreamCipherNonceReuse
+            | Self::WeakEcdsaOrDhGroup
+            | Self::InsecureTlsSkipHostname => "Crypto & TLS",
             Self::UnsafeTaintedReach
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
@@ -840,7 +1045,21 @@ impl RuleId {
             | Self::PanicInsideDropImpl
             | Self::InvalidMemZeroedUb
             | Self::UnalignedPointerCastDeref
-            | Self::UnsafeSliceFromRawAlign => "Unsafe & FFI",
+            | Self::UnsafeSliceFromRawAlign
+            | Self::UnsafePtrOffsetTainted
+            | Self::DanglingLocalPtrReturn
+            | Self::UnsafeCellAliasingMut
+            | Self::UnsafeIntToEnumTransmute
+            | Self::UnsafeVecFromRawParts
+            | Self::BoxIntoRawWithoutReclaim
+            | Self::FfiUncheckedBufferCopy
+            | Self::ZeroSizeGlobalAllocUb
+            | Self::UnsafePtrReplaceUninit
+            | Self::UntrustedExternFunctionPointer
+            | Self::UnsafePinGetUncheckedMut
+            | Self::AtomicPtrDerefWithoutSync
+            | Self::UnsafeMmapExternalFile
+            | Self::SetUidRootOrDropFail => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
@@ -852,7 +1071,13 @@ impl RuleId {
             | Self::UnrestrictedFileUpload
             | Self::FilesystemToctou
             | Self::SymlinkFollowBeforeMutation
-            | Self::WasiHostRootMount => "FS & Deser",
+            | Self::WasiHostRootMount
+            | Self::UntrustedYamlDeser
+            | Self::TarUncheckedLinkEntry
+            | Self::ZipUncheckedDecompressedSize
+            | Self::PathNullByteInjection
+            | Self::PrivateKeyWorldReadablePerms
+            | Self::UntrustedPickleDeser => "FS & Deser",
             Self::Ssrf
             | Self::OpenRedirect
             | Self::PermissiveCors
@@ -865,7 +1090,14 @@ impl RuleId {
             | Self::HttpClientUncheckedRedirect
             | Self::UntrustedHttpProxy
             | Self::DisabledHstsHeader
-            | Self::UnsafeContentSecurityPolicy => "Web & Network",
+            | Self::UnsafeContentSecurityPolicy
+            | Self::UntrustedWebSocketConnect
+            | Self::UntrustedDnsLookup
+            | Self::HttpSmugglingRawHeaders
+            | Self::DisabledFrameProtection
+            | Self::WildcardPostMessageOrigin
+            | Self::IncompleteIpv4OnlySsrfCheck
+            | Self::DirectoryListingEnabled => "Web & Network",
             Self::KubernetesPrivilegedContainer
             | Self::DockerPrivilegedOrSockMount
             | Self::S3PublicBucketAcl
@@ -892,14 +1124,16 @@ impl RuleId {
             | Self::UntrustedSplitAtPanic
             | Self::UntrustedUnsignedUnderflow
             | Self::ProcessExitInHandler
-            | Self::WasmUnboundedExecution => "Async & DoS",
+            | Self::WasmUnboundedExecution
+            | Self::CatastrophicRegexLiteral => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
             | Self::HardcodedDbUriPassword
             | Self::ErrorDebugLeakInResponse
             | Self::SecretInQueryParam
-            | Self::BacktraceExposureInResponse => "Secrets & PII",
+            | Self::BacktraceExposureInResponse
+            | Self::SensitivePiiInLogs => "Secrets & PII",
             Self::McpToolCommandInjection
             | Self::SystemPromptInjection
             | Self::UnauthenticatedMcpEndpoint
@@ -920,7 +1154,8 @@ impl RuleId {
             | Self::BuildScriptSecretExfil
             | Self::ProcMacroSupplyChainExec
             | Self::InsecureHttpCargoDependency
-            | Self::SuspiciousCargoPathTraversal => "Supply Chain",
+            | Self::SuspiciousCargoPathTraversal
+            | Self::InsecureReleaseProfileConfig => "Supply Chain",
         }
     }
 
@@ -1081,6 +1316,51 @@ impl RuleId {
             Self::InsecureHttpCargoDependency => "`Cargo.toml` pulls git or registry dependency over cleartext `http://`",
             Self::SuspiciousCargoPathTraversal => "`Cargo.toml` dependency `path` escapes workspace root (`../../../` or `/tmp/`)",
             Self::DynamicSqlTableOrColumnFormat => "Untrusted table, column or `ORDER BY` identifier interpolated via `format!()` into SQL",
+            Self::UntrustedWebSocketConnect => "Outbound WebSocket client connects to untrusted URL without SSRF validation",
+            Self::UntrustedDnsLookup => "Outbound DNS lookup (`lookup_host` / `to_socket_addrs`) driven by untrusted hostname",
+            Self::HttpSmugglingRawHeaders => "Raw HTTP response/request combines both `Content-Length` and `Transfer-Encoding` headers",
+            Self::RawCrlfResponseSplit => "Untrusted value interpolated into raw `\\r\\n` HTTP header response (response splitting)",
+            Self::DisabledFrameProtection => "Clickjacking protection disabled (`X-Frame-Options: ALLOWALL` or `frame-ancestors *`)",
+            Self::WildcardPostMessageOrigin => "`post_message` sends data to wildcard target origin `\"*\"`",
+            Self::GraphqlDynamicQueryFormat => "Untrusted input interpolated into GraphQL `query`/`mutation` string via `format!()`",
+            Self::LogForgingUntrustedNewlines => "Untrusted request input logged directly to audit log without newline sanitization",
+            Self::TerminalEscapeInjection => "Untrusted HTTP input printed to server stdout/stderr via `println!`/`eprintln!`",
+            Self::UnsanitizedMarkdownHtml => "Untrusted Markdown rendered to raw HTML without `ammonia::clean` sanitization",
+            Self::UntrustedSvgHtmlRender => "Untrusted input interpolated into `<svg>` markup (embedded script/event XSS)",
+            Self::DynamicSqlWhereFormat => "Dynamic SQL `WHERE` clause constructed via `format!()` with untrusted input",
+            Self::UnescapedSqlLikeWildcard => "Untrusted input interpolated into SQL `LIKE '%...%'` without escaping `%` and `_`",
+            Self::ManualJsonStringFormat => "Untrusted value formatted into raw JSON string via `format!()` instead of `serde_json`",
+            Self::UntrustedYamlDeser => "Untrusted YAML deserialized via `serde_yaml`/`serde_yml` risks alias-expansion bomb",
+            Self::CatastrophicRegexLiteral => "Backtracking regex literal (`fancy_regex`/`pcre2`) contains nested quantifiers (ReDoS)",
+            Self::IncompleteIpv4OnlySsrfCheck => "SSRF blocklist checks only IPv4 loopback/metadata strings without IPv6 coverage",
+            Self::UnsafePtrOffsetTainted => "Untrusted index reaches raw pointer arithmetic (`ptr.offset`/`ptr.add`/`ptr.sub`) in `unsafe`",
+            Self::DanglingLocalPtrReturn => "Function returns raw pointer (`as_ptr`/`&local as *const`) to local stack variable (UAF)",
+            Self::UnsafeCellAliasingMut => "Aliased mutable references (`&mut *ptr` / `UnsafeCell::get`) created in same scope (UB)",
+            Self::UnsafeIntToEnumTransmute => "`mem::transmute` casts raw integer directly to enum/bool without discriminant check",
+            Self::UnsafeVecFromRawParts => "`Vec::from_raw_parts` or `String::from_raw_parts` called with untrusted length/capacity",
+            Self::BoxIntoRawWithoutReclaim => "`Box::into_raw` inside HTTP handler leaks heap allocation without matching `from_raw`",
+            Self::FfiUncheckedBufferCopy => "Unbounded C FFI buffer function (`libc::strcpy`/`strcat`/`sprintf`/`gets`/`scanf`) called",
+            Self::ZeroSizeGlobalAllocUb => "`std::alloc::alloc` called with zero-sized layout (documented GlobalAlloc UB)",
+            Self::UnsafePtrReplaceUninit => "`ptr::read`/`ptr::replace` invoked on uninitialized `MaybeUninit::as_mut_ptr()`",
+            Self::UntrustedExternFunctionPointer => "`mem::transmute` casts integer or untrusted address into executable function pointer",
+            Self::UnsafePinGetUncheckedMut => "`Pin::get_unchecked_mut` combined with `mem::swap`/`mem::replace` violates Pin invariants",
+            Self::AtomicPtrDerefWithoutSync => "`AtomicPtr::load(Ordering::Relaxed)` dereferenced without `Acquire` synchronization",
+            Self::TarUncheckedLinkEntry => "Tar archive extraction writes entries without rejecting `EntryType::Symlink`/`Link`",
+            Self::ZipUncheckedDecompressedSize => "`io::copy` extracts archive entry directly without `.take(MAX)` size cap",
+            Self::PathNullByteInjection => "Untrusted string passed into FFI path without NUL-byte validation",
+            Self::PrivateKeyWorldReadablePerms => "Private key or `.env` file given world-readable (`0o644`/`0o755`) permissions",
+            Self::UnsafeMmapExternalFile => "`memmap2::Mmap::map` maps external mutable file risking SIGBUS undefined behavior",
+            Self::UntrustedPickleDeser => "Untrusted Python pickle deserialized (`serde_pickle` / `candle_core::pickle`)",
+            Self::DirectoryListingEnabled => "`show_files_listing()` enables public HTTP directory listing",
+            Self::ShortCryptoKeyMaterial => "Cryptographic key literal shorter than 16 bytes (128 bits) passed to cipher/HMAC/JWT",
+            Self::StreamCipherNonceReuse => "Stream cipher (`ChaCha20`/`Salsa20`/`AES-CTR`) initialized with static or zeroed IV/nonce",
+            Self::WeakEcdsaOrDhGroup => "Deprecated elliptic curve or 1024-bit DH group (`P192`/`Modp1024`/`Dh::get_1024_160`)",
+            Self::InsecureTlsSkipHostname => "TLS hostname verification explicitly disabled (`set_verify_hostname(false)`)",
+            Self::SessionNotRegeneratedOnLogin => "Login handler binds authenticated user to existing session without regenerating session ID",
+            Self::JwtUnverifiedHeaderTrust => "Unverified JWT header `kid` from `decode_header` flows into filesystem, SQL or HTTP sink",
+            Self::SetUidRootOrDropFail => "Privileged `setuid(0)` escalation or ignored return value of `libc::setuid`/`setgid`",
+            Self::SensitivePiiInLogs => "Sensitive PII (`ssn`, `credit_card`, `cvv`, `iban`) logged directly in cleartext",
+            Self::InsecureReleaseProfileConfig => "`Cargo.toml` `[profile.release]` enables `debug-assertions = true` or `opt-level = 0`",
         }
     }
 
@@ -1130,7 +1410,20 @@ impl RuleId {
             | Self::WasiHostRootMount
             | Self::ProcMacroSupplyChainExec
             | Self::InsecureHttpCargoDependency
-            | Self::DynamicSqlTableOrColumnFormat => Severity::Critical,
+            | Self::DynamicSqlTableOrColumnFormat
+            | Self::HttpSmugglingRawHeaders
+            | Self::DynamicSqlWhereFormat
+            | Self::UnsafePtrOffsetTainted
+            | Self::DanglingLocalPtrReturn
+            | Self::UnsafeCellAliasingMut
+            | Self::UnsafeIntToEnumTransmute
+            | Self::UnsafeVecFromRawParts
+            | Self::FfiUncheckedBufferCopy
+            | Self::UntrustedExternFunctionPointer
+            | Self::UntrustedPickleDeser
+            | Self::StreamCipherNonceReuse
+            | Self::InsecureTlsSkipHostname
+            | Self::SetUidRootOrDropFail => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -1214,7 +1507,28 @@ impl RuleId {
             | Self::McpUnvalidatedToolDispatch
             | Self::RagUntrustedContextInSystemPrompt
             | Self::AutonomousDestructiveAgentTool
-            | Self::SuspiciousCargoPathTraversal => Severity::High,
+            | Self::SuspiciousCargoPathTraversal
+            | Self::UntrustedWebSocketConnect
+            | Self::RawCrlfResponseSplit
+            | Self::GraphqlDynamicQueryFormat
+            | Self::UnsanitizedMarkdownHtml
+            | Self::UntrustedSvgHtmlRender
+            | Self::ManualJsonStringFormat
+            | Self::UntrustedYamlDeser
+            | Self::IncompleteIpv4OnlySsrfCheck
+            | Self::ZeroSizeGlobalAllocUb
+            | Self::UnsafePtrReplaceUninit
+            | Self::UnsafePinGetUncheckedMut
+            | Self::AtomicPtrDerefWithoutSync
+            | Self::TarUncheckedLinkEntry
+            | Self::ZipUncheckedDecompressedSize
+            | Self::PathNullByteInjection
+            | Self::PrivateKeyWorldReadablePerms
+            | Self::UnsafeMmapExternalFile
+            | Self::ShortCryptoKeyMaterial
+            | Self::WeakEcdsaOrDhGroup
+            | Self::SessionNotRegeneratedOnLogin
+            | Self::JwtUnverifiedHeaderTrust => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
@@ -1240,7 +1554,18 @@ impl RuleId {
             | Self::HashDosWeakHasherInHandler
             | Self::UntrustedSplitAtPanic
             | Self::UntrustedUnsignedUnderflow
-            | Self::UnboundedLlmMaxTokens => Severity::Medium,
+            | Self::UnboundedLlmMaxTokens
+            | Self::UntrustedDnsLookup
+            | Self::DisabledFrameProtection
+            | Self::WildcardPostMessageOrigin
+            | Self::LogForgingUntrustedNewlines
+            | Self::TerminalEscapeInjection
+            | Self::UnescapedSqlLikeWildcard
+            | Self::CatastrophicRegexLiteral
+            | Self::BoxIntoRawWithoutReclaim
+            | Self::DirectoryListingEnabled
+            | Self::SensitivePiiInLogs
+            | Self::InsecureReleaseProfileConfig => Severity::Medium,
         }
     }
 
@@ -1274,8 +1599,8 @@ impl RuleId {
             Self::UntrustedModelArtifactLoad => TaintMask::MODEL,
             Self::UnsanitizedLlmHtmlRender => TaintMask::LLM_OUT,
             Self::UnsandboxedLlmCodeExec => TaintMask::LLM_OUT,
-            Self::McpWorkspaceEscape => TaintMask::MCP_TOOL.union(TaintMask::PATH),
-            Self::AgentFetcherSsrf => TaintMask::MCP_TOOL.union(TaintMask::SSRF),
+            Self::McpWorkspaceEscape => TaintMask::PATH,
+            Self::AgentFetcherSsrf => TaintMask::SSRF,
             Self::UnsafeOutOfBoundsWrite
             | Self::UnsafeOutOfBoundsRead
             | Self::UnsafeTransmuteUb
@@ -1292,7 +1617,21 @@ impl RuleId {
             Self::RagUntrustedContextInSystemPrompt => TaintMask::RAG.union(TaintMask::PROMPT),
             Self::McpDynamicToolDescription => TaintMask::PROMPT.union(TaintMask::MCP_TOOL),
             Self::UnboundedLlmMaxTokens => TaintMask::TOKENS,
-            Self::DynamicSqlTableOrColumnFormat => TaintMask::SQLI,
+            Self::DynamicSqlTableOrColumnFormat
+            | Self::DynamicSqlWhereFormat
+            | Self::UnescapedSqlLikeWildcard => TaintMask::SQLI,
+            Self::UntrustedWebSocketConnect => TaintMask::WS_URL,
+            Self::UntrustedDnsLookup => TaintMask::DNS,
+            Self::RawCrlfResponseSplit | Self::LogForgingUntrustedNewlines => TaintMask::HEADER,
+            Self::GraphqlDynamicQueryFormat => TaintMask::NOSQL,
+            Self::TerminalEscapeInjection => TaintMask::HEADER,
+            Self::UnsanitizedMarkdownHtml => TaintMask::XSS,
+            Self::UntrustedSvgHtmlRender => TaintMask::SVG,
+            Self::ManualJsonStringFormat => TaintMask::JSON_STR,
+            Self::UntrustedYamlDeser | Self::UntrustedPickleDeser => TaintMask::DESER,
+            Self::UnsafePtrOffsetTainted | Self::UnsafeVecFromRawParts => TaintMask::UNSAFE_MEM,
+            Self::PathNullByteInjection | Self::UnsafeMmapExternalFile => TaintMask::PATH,
+            Self::JwtUnverifiedHeaderTrust => TaintMask::KID,
             _ => TaintMask::EMPTY,
         }
     }

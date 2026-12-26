@@ -1518,5 +1518,789 @@
     "arg_idx": 0,
     "literal_proves_safe": true,
     "safe_reason": "static literal CSV"
+  },
+  {
+    "method": "connect_async",
+    "receiver_hint": "ws",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static WS URL"
+  },
+  {
+    "method": "connect_async",
+    "receiver_hint": "websocket",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static WS URL"
+  },
+  {
+    "method": "ws",
+    "receiver_hint": "client",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static WS URL"
+  },
+  {
+    "method": "ws",
+    "receiver_hint": "awc",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static WS URL"
+  },
+  {
+    "method": "lookup_ip",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "lookup_ip",
+    "receiver_hint": "dns",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "ipv4_lookup",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "ipv6_lookup",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "txt_lookup",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "srv_lookup",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "mx_lookup",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "ns_lookup",
+    "receiver_hint": "resolver",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static hostname"
+  },
+  {
+    "method": "to_socket_addrs",
+    "receiver_hint": "addr",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static socket addr"
+  },
+  {
+    "method": "to_socket_addrs",
+    "receiver_hint": "host",
+    "rule": "UNTRUSTED_DNS_LOOKUP",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static socket addr"
+  },
+  {
+    "method": "markdown_to_html",
+    "receiver_hint": "",
+    "rule": "UNSANITIZED_MARKDOWN_HTML",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Markdown"
+  },
+  {
+    "method": "render_markdown",
+    "receiver_hint": "",
+    "rule": "UNSANITIZED_MARKDOWN_HTML",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Markdown"
+  },
+  {
+    "method": "push_html",
+    "receiver_hint": "html",
+    "rule": "UNSANITIZED_MARKDOWN_HTML",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static Markdown"
+  },
+  {
+    "method": "query_unpaged",
+    "receiver_hint": "session",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CQL"
+  },
+  {
+    "method": "query_unpaged",
+    "receiver_hint": "scylla",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CQL"
+  },
+  {
+    "method": "query_iter",
+    "receiver_hint": "session",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CQL"
+  },
+  {
+    "method": "exec_drop",
+    "receiver_hint": "conn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static MySQL"
+  },
+  {
+    "method": "exec_first",
+    "receiver_hint": "conn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static MySQL"
+  },
+  {
+    "method": "query_row",
+    "receiver_hint": "conn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQLite"
+  },
+  {
+    "method": "query_row",
+    "receiver_hint": "tx",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQLite"
+  },
+  {
+    "method": "query_row",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQLite"
+  },
+  {
+    "method": "query_one",
+    "receiver_hint": "client",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Postgres"
+  },
+  {
+    "method": "query_one",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Postgres"
+  },
+  {
+    "method": "query_one",
+    "receiver_hint": "tx",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Postgres"
+  },
+  {
+    "method": "query_opt",
+    "receiver_hint": "client",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Postgres"
+  },
+  {
+    "method": "query_opt",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Postgres"
+  },
+  {
+    "method": "query_opt",
+    "receiver_hint": "tx",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Postgres"
+  },
+  {
+    "method": "query_one_raw",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static raw SQL"
+  },
+  {
+    "method": "query_all_raw",
+    "receiver_hint": "",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static raw SQL"
+  },
+  {
+    "method": "execute_statement",
+    "receiver_hint": "rds",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RDS SQL"
+  },
+  {
+    "method": "sql",
+    "receiver_hint": "session_ctx",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static DataFusion SQL"
+  },
+  {
+    "method": "execute_batch",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQL"
+  },
+  {
+    "method": "prepare_cached",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "ureq",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "ureq",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "put",
+    "receiver_hint": "ureq",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "delete",
+    "receiver_hint": "ureq",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "put",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "delete",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "patch",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "head",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "reqwest_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "reqwest_client",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "agent",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "agent",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "awc",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "awc",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "surf",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "surf",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "isahc",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "isahc",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "get",
+    "receiver_hint": "cyper",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "post",
+    "receiver_hint": "cyper",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "request",
+    "receiver_hint": "http_client",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "request",
+    "receiver_hint": "reqwest",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "request",
+    "receiver_hint": "awc",
+    "rule": "SSRF",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "url",
+    "receiver_hint": "curl",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "method": "exec",
+    "receiver_hint": "ssh",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SSH command"
+  },
+  {
+    "method": "raw_command",
+    "receiver_hint": "session",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SSH command"
+  },
+  {
+    "method": "cmd",
+    "receiver_hint": "sh",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static xshell command"
+  },
+  {
+    "method": "cmd",
+    "receiver_hint": "shell",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static xshell command"
+  },
+  {
+    "method": "execute_script",
+    "receiver_hint": "js_runtime",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS script"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "js_ctx",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS script"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "boa",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS script"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "quickjs",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS script"
+  },
+  {
+    "method": "render_str",
+    "receiver_hint": "minijinja",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static MiniJinja template"
+  },
+  {
+    "method": "compile",
+    "receiver_hint": "upon",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Upon template"
+  },
+  {
+    "method": "parse_query",
+    "receiver_hint": "tantivy",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Tantivy query"
+  },
+  {
+    "method": "search",
+    "receiver_hint": "es_client",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static ES query"
+  },
+  {
+    "method": "search",
+    "receiver_hint": "elastic",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static ES query"
+  },
+  {
+    "method": "search",
+    "receiver_hint": "opensearch",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static OpenSearch query"
+  },
+  {
+    "method": "find",
+    "receiver_hint": "collection",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Mongo filter"
+  },
+  {
+    "method": "find_one",
+    "receiver_hint": "collection",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Mongo filter"
+  },
+  {
+    "method": "map",
+    "receiver_hint": "mmap_opts",
+    "rule": "UNSAFE_MMAP_EXTERNAL_FILE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "map_mut",
+    "receiver_hint": "mmap_opts",
+    "rule": "UNSAFE_MMAP_EXTERNAL_FILE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "map_copy",
+    "receiver_hint": "mmap_opts",
+    "rule": "UNSAFE_MMAP_EXTERNAL_FILE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "commit_from_file",
+    "receiver_hint": "session_builder",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static model path"
+  },
+  {
+    "method": "commit_from_memory",
+    "receiver_hint": "session_builder",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "read",
+    "receiver_hint": "operator",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static OpenDAL path"
+  },
+  {
+    "method": "write",
+    "receiver_hint": "operator",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static OpenDAL path"
+  },
+  {
+    "method": "delete",
+    "receiver_hint": "operator",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static OpenDAL path"
+  },
+  {
+    "method": "open",
+    "receiver_hint": "vfs",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static VFS path"
+  },
+  {
+    "method": "create",
+    "receiver_hint": "vfs",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static VFS path"
+  },
+  {
+    "method": "remove_file",
+    "receiver_hint": "vfs",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static VFS path"
+  },
+  {
+    "method": "load_from_str",
+    "receiver_hint": "yaml",
+    "rule": "UNTRUSTED_YAML_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static YAML"
+  },
+  {
+    "method": "from_str",
+    "receiver_hint": "serde_yaml",
+    "rule": "UNTRUSTED_YAML_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static YAML"
+  },
+  {
+    "method": "from_slice",
+    "receiver_hint": "serde_yaml",
+    "rule": "UNTRUSTED_YAML_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static YAML"
+  },
+  {
+    "method": "from_slice",
+    "receiver_hint": "serde_pickle",
+    "rule": "UNTRUSTED_PICKLE_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "redirect",
+    "receiver_hint": "response",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static redirect URI"
+  },
+  {
+    "method": "redirect",
+    "receiver_hint": "res",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static redirect URI"
+  },
+  {
+    "method": "html",
+    "receiver_hint": "response",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HTML"
+  },
+  {
+    "method": "html",
+    "receiver_hint": "res",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HTML"
   }
 ]

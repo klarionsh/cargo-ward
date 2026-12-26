@@ -20,6 +20,18 @@ inputs:
     description: 'Optional comma-separated list of rule codes to suppress (e.g. WARD-PANIC-007)'
     required: false
     default: ''
+  diff:
+    description: 'Optional git ref to restrict findings to modified files (e.g. origin/main)'
+    required: false
+    default: ''
+  baseline:
+    description: 'Optional path to a cargo-ward baseline JSON file'
+    required: false
+    default: ''
+  format:
+    description: 'Output format (terminal, json, markdown, github)'
+    required: false
+    default: 'github'
 runs:
   using: 'composite'
   steps:
@@ -29,7 +41,16 @@ runs:
     - name: Run cargo ward
       shell: bash
       run: |
-        ARGS=("${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --sarif "${{ inputs.sarif }}" --quiet)
+        ARGS=("${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --format "${{ inputs.format }}" --quiet)
+        if [ -n "${{ inputs.sarif }}" ]; then
+          ARGS+=(--sarif "${{ inputs.sarif }}")
+        fi
+        if [ -n "${{ inputs.diff }}" ]; then
+          ARGS+=(--diff "${{ inputs.diff }}")
+        fi
+        if [ -n "${{ inputs.baseline }}" ]; then
+          ARGS+=(--baseline "${{ inputs.baseline }}")
+        fi
         if [ -n "${{ inputs.ignore-rules }}" ]; then
           IFS=',' read -ra RULES <<< "${{ inputs.ignore-rules }}"
           for r in "${RULES[@]}"; do
