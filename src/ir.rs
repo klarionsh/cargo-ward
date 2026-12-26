@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// Bitmask of security taint classes tracked through the dataflow lattice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct TaintMask(pub u32);
+pub struct TaintMask(pub u64);
 
 impl TaintMask {
     pub const EMPTY: Self = Self(0);
@@ -41,6 +41,11 @@ impl TaintMask {
     pub const XPATH: Self = Self(1 << 24);
     pub const MODEL: Self = Self(1 << 25);
     pub const LLM_OUT: Self = Self(1 << 26);
+    pub const PROXY: Self = Self(1 << 27);
+    pub const RAG: Self = Self(1 << 28);
+    pub const WASM: Self = Self(1 << 29);
+    pub const TOKENS: Self = Self(1 << 30);
+    pub const SLEEP: Self = Self(1 << 31);
 
     pub const ALL_INPUT: Self = Self(
         Self::SQLI.0
@@ -66,7 +71,11 @@ impl TaintMask {
             | Self::XML.0
             | Self::UPLOAD.0
             | Self::XPATH.0
-            | Self::MODEL.0,
+            | Self::MODEL.0
+            | Self::PROXY.0
+            | Self::WASM.0
+            | Self::TOKENS.0
+            | Self::SLEEP.0,
     );
 
     #[inline]
@@ -212,6 +221,60 @@ pub enum RuleId {
     BacktraceExposureInResponse,
     UnboundedChannelInHandler,
     BuildScriptSecretExfil,
+    // Phase 4 Expansion (WARD-103 through WARD-155): Cloud/K8s/gRPC/GraphQL, Tokio/Async DoS, Deep Crypto/WASM/Agentic/Supply Chain
+    UnauthenticatedGrpcHandler,
+    GraphqlNoDepthLimit,
+    GraphqlIntrospectionEnabled,
+    CloudMetadataAccess,
+    KubernetesPrivilegedContainer,
+    DockerPrivilegedOrSockMount,
+    S3PublicBucketAcl,
+    HardcodedCloudCredentials,
+    OAuthMissingStateOrPkce,
+    OidcNonceBypass,
+    HttpClientUncheckedRedirect,
+    UntrustedHttpProxy,
+    OpenSslVerifyNone,
+    CookieSameSiteNoneInsecure,
+    DisabledHstsHeader,
+    UnsafeContentSecurityPolicy,
+    UnauthenticatedDebugEndpoint,
+    MissingAuthRateLimit,
+    BlockingFsInAsyncHandler,
+    UnboundedTokioSpawnLoop,
+    TokioSelectNonCancelSafe,
+    RwLockSelfDeadlock,
+    StdRwLockAcrossAwait,
+    WeakAtomicLockOrdering,
+    UntrustedAsyncSleepDos,
+    RegexCompiledInLoop,
+    UntrustedRepeatOrVecDos,
+    HashDosWeakHasherInHandler,
+    UntrustedSplitAtPanic,
+    UntrustedUnsignedUnderflow,
+    SwallowedSecurityVerifyErr,
+    PanicInsideDropImpl,
+    ProcessExitInHandler,
+    InvalidMemZeroedUb,
+    UnalignedPointerCastDeref,
+    UnsafeSliceFromRawAlign,
+    WeakRngInCryptoSigning,
+    WeakRsaOaepSha1,
+    WeakPbkdf2OrArgon2Params,
+    HardcodedKdfSalt,
+    JwtMultiAlgorithmConfusion,
+    X509SkipValidityCheck,
+    WasmUnboundedExecution,
+    WasiHostRootMount,
+    McpDynamicToolDescription,
+    McpUnvalidatedToolDispatch,
+    RagUntrustedContextInSystemPrompt,
+    UnboundedLlmMaxTokens,
+    AutonomousDestructiveAgentTool,
+    ProcMacroSupplyChainExec,
+    InsecureHttpCargoDependency,
+    SuspiciousCargoPathTraversal,
+    DynamicSqlTableOrColumnFormat,
 }
 
 impl RuleId {
@@ -318,6 +381,59 @@ impl RuleId {
         Self::BacktraceExposureInResponse,
         Self::UnboundedChannelInHandler,
         Self::BuildScriptSecretExfil,
+        Self::UnauthenticatedGrpcHandler,
+        Self::GraphqlNoDepthLimit,
+        Self::GraphqlIntrospectionEnabled,
+        Self::CloudMetadataAccess,
+        Self::KubernetesPrivilegedContainer,
+        Self::DockerPrivilegedOrSockMount,
+        Self::S3PublicBucketAcl,
+        Self::HardcodedCloudCredentials,
+        Self::OAuthMissingStateOrPkce,
+        Self::OidcNonceBypass,
+        Self::HttpClientUncheckedRedirect,
+        Self::UntrustedHttpProxy,
+        Self::OpenSslVerifyNone,
+        Self::CookieSameSiteNoneInsecure,
+        Self::DisabledHstsHeader,
+        Self::UnsafeContentSecurityPolicy,
+        Self::UnauthenticatedDebugEndpoint,
+        Self::MissingAuthRateLimit,
+        Self::BlockingFsInAsyncHandler,
+        Self::UnboundedTokioSpawnLoop,
+        Self::TokioSelectNonCancelSafe,
+        Self::RwLockSelfDeadlock,
+        Self::StdRwLockAcrossAwait,
+        Self::WeakAtomicLockOrdering,
+        Self::UntrustedAsyncSleepDos,
+        Self::RegexCompiledInLoop,
+        Self::UntrustedRepeatOrVecDos,
+        Self::HashDosWeakHasherInHandler,
+        Self::UntrustedSplitAtPanic,
+        Self::UntrustedUnsignedUnderflow,
+        Self::SwallowedSecurityVerifyErr,
+        Self::PanicInsideDropImpl,
+        Self::ProcessExitInHandler,
+        Self::InvalidMemZeroedUb,
+        Self::UnalignedPointerCastDeref,
+        Self::UnsafeSliceFromRawAlign,
+        Self::WeakRngInCryptoSigning,
+        Self::WeakRsaOaepSha1,
+        Self::WeakPbkdf2OrArgon2Params,
+        Self::HardcodedKdfSalt,
+        Self::JwtMultiAlgorithmConfusion,
+        Self::X509SkipValidityCheck,
+        Self::WasmUnboundedExecution,
+        Self::WasiHostRootMount,
+        Self::McpDynamicToolDescription,
+        Self::McpUnvalidatedToolDispatch,
+        Self::RagUntrustedContextInSystemPrompt,
+        Self::UnboundedLlmMaxTokens,
+        Self::AutonomousDestructiveAgentTool,
+        Self::ProcMacroSupplyChainExec,
+        Self::InsecureHttpCargoDependency,
+        Self::SuspiciousCargoPathTraversal,
+        Self::DynamicSqlTableOrColumnFormat,
     ];
 
     pub fn from_code(input: &str) -> Option<Self> {
@@ -432,6 +548,59 @@ impl RuleId {
             Self::BacktraceExposureInResponse => "WARD-BACKTRACE-100",
             Self::UnboundedChannelInHandler => "WARD-UNBOUNDEDCHAN-101",
             Self::BuildScriptSecretExfil => "WARD-BUILDRSSECRET-102",
+            Self::UnauthenticatedGrpcHandler => "WARD-GRPCAUTH-103",
+            Self::GraphqlNoDepthLimit => "WARD-GQLDEPTH-104",
+            Self::GraphqlIntrospectionEnabled => "WARD-GQLINTROSPECT-105",
+            Self::CloudMetadataAccess => "WARD-IMDS-106",
+            Self::KubernetesPrivilegedContainer => "WARD-K8SPRIV-107",
+            Self::DockerPrivilegedOrSockMount => "WARD-DOCKERPRIV-108",
+            Self::S3PublicBucketAcl => "WARD-S3ACL-109",
+            Self::HardcodedCloudCredentials => "WARD-AWSCREDS-110",
+            Self::OAuthMissingStateOrPkce => "WARD-OAUTHSTATE-111",
+            Self::OidcNonceBypass => "WARD-OIDCNONCE-112",
+            Self::HttpClientUncheckedRedirect => "WARD-SSRFREDIRECT-113",
+            Self::UntrustedHttpProxy => "WARD-PROXYBYPASS-114",
+            Self::OpenSslVerifyNone => "WARD-CERTPIN-115",
+            Self::CookieSameSiteNoneInsecure => "WARD-COOKIESAMESITE-116",
+            Self::DisabledHstsHeader => "WARD-HSTS-117",
+            Self::UnsafeContentSecurityPolicy => "WARD-CSP-118",
+            Self::UnauthenticatedDebugEndpoint => "WARD-OPENMETRICS-119",
+            Self::MissingAuthRateLimit => "WARD-RATELIMIT-120",
+            Self::BlockingFsInAsyncHandler => "WARD-TOKIOBLOCKFS-121",
+            Self::UnboundedTokioSpawnLoop => "WARD-TOKIOSPAWNLEAK-122",
+            Self::TokioSelectNonCancelSafe => "WARD-SELECTCANCEL-123",
+            Self::RwLockSelfDeadlock => "WARD-RWLKDEADLOCK-124",
+            Self::StdRwLockAcrossAwait => "WARD-STDRWLKAWAIT-125",
+            Self::WeakAtomicLockOrdering => "WARD-ATOMICORDER-126",
+            Self::UntrustedAsyncSleepDos => "WARD-TIMERSLEEP-127",
+            Self::RegexCompiledInLoop => "WARD-REGEXLOOP-128",
+            Self::UntrustedRepeatOrVecDos => "WARD-UNBOUNDEDREPEAT-129",
+            Self::HashDosWeakHasherInHandler => "WARD-HASHFLOOD-130",
+            Self::UntrustedSplitAtPanic => "WARD-SPLITATPANIC-131",
+            Self::UntrustedUnsignedUnderflow => "WARD-ARITHUNDERFLOW-132",
+            Self::SwallowedSecurityVerifyErr => "WARD-SILENTAUTHERR-133",
+            Self::PanicInsideDropImpl => "WARD-DROPABORT-134",
+            Self::ProcessExitInHandler => "WARD-PROCEXIT-135",
+            Self::InvalidMemZeroedUb => "WARD-MEMZEROED-136",
+            Self::UnalignedPointerCastDeref => "WARD-UNALIGNEDPTR-137",
+            Self::UnsafeSliceFromRawAlign => "WARD-RAWALIGN-138",
+            Self::WeakRngInCryptoSigning => "WARD-WEAKSIGNRNG-139",
+            Self::WeakRsaOaepSha1 => "WARD-RSAOAEP-140",
+            Self::WeakPbkdf2OrArgon2Params => "WARD-PBKDFITER-141",
+            Self::HardcodedKdfSalt => "WARD-STATICSALT-142",
+            Self::JwtMultiAlgorithmConfusion => "WARD-JWTALGCONFUSE-143",
+            Self::X509SkipValidityCheck => "WARD-X509NOEXPIRY-144",
+            Self::WasmUnboundedExecution => "WARD-WASMNOFUEL-145",
+            Self::WasiHostRootMount => "WARD-WASMHOSTROOT-146",
+            Self::McpDynamicToolDescription => "WARD-MCPTOOLPOISON-147",
+            Self::McpUnvalidatedToolDispatch => "WARD-MCPDISPATCH-148",
+            Self::RagUntrustedContextInSystemPrompt => "WARD-RAGPROMPT-149",
+            Self::UnboundedLlmMaxTokens => "WARD-LLMMAXTOKENS-150",
+            Self::AutonomousDestructiveAgentTool => "WARD-AGENTDESTRUCT-151",
+            Self::ProcMacroSupplyChainExec => "WARD-PROCMACRONET-152",
+            Self::InsecureHttpCargoDependency => "WARD-CARGOHTTP-153",
+            Self::SuspiciousCargoPathTraversal => "WARD-CARGOPATHTRAV-154",
+            Self::DynamicSqlTableOrColumnFormat => "WARD-SQLIDENT-155",
         }
     }
 
@@ -539,6 +708,59 @@ impl RuleId {
             Self::BacktraceExposureInResponse => "CWE-215",
             Self::UnboundedChannelInHandler => "CWE-400",
             Self::BuildScriptSecretExfil => "CWE-200",
+            Self::UnauthenticatedGrpcHandler => "CWE-862",
+            Self::GraphqlNoDepthLimit => "CWE-400",
+            Self::GraphqlIntrospectionEnabled => "CWE-200",
+            Self::CloudMetadataAccess => "CWE-918",
+            Self::KubernetesPrivilegedContainer => "CWE-250",
+            Self::DockerPrivilegedOrSockMount => "CWE-250",
+            Self::S3PublicBucketAcl => "CWE-732",
+            Self::HardcodedCloudCredentials => "CWE-798",
+            Self::OAuthMissingStateOrPkce => "CWE-352",
+            Self::OidcNonceBypass => "CWE-345",
+            Self::HttpClientUncheckedRedirect => "CWE-918",
+            Self::UntrustedHttpProxy => "CWE-441",
+            Self::OpenSslVerifyNone => "CWE-295",
+            Self::CookieSameSiteNoneInsecure => "CWE-614",
+            Self::DisabledHstsHeader => "CWE-319",
+            Self::UnsafeContentSecurityPolicy => "CWE-693",
+            Self::UnauthenticatedDebugEndpoint => "CWE-200",
+            Self::MissingAuthRateLimit => "CWE-307",
+            Self::BlockingFsInAsyncHandler => "CWE-400",
+            Self::UnboundedTokioSpawnLoop => "CWE-400",
+            Self::TokioSelectNonCancelSafe => "CWE-662",
+            Self::RwLockSelfDeadlock => "CWE-833",
+            Self::StdRwLockAcrossAwait => "CWE-833",
+            Self::WeakAtomicLockOrdering => "CWE-362",
+            Self::UntrustedAsyncSleepDos => "CWE-400",
+            Self::RegexCompiledInLoop => "CWE-400",
+            Self::UntrustedRepeatOrVecDos => "CWE-400",
+            Self::HashDosWeakHasherInHandler => "CWE-407",
+            Self::UntrustedSplitAtPanic => "CWE-248",
+            Self::UntrustedUnsignedUnderflow => "CWE-190",
+            Self::SwallowedSecurityVerifyErr => "CWE-755",
+            Self::PanicInsideDropImpl => "CWE-248",
+            Self::ProcessExitInHandler => "CWE-382",
+            Self::InvalidMemZeroedUb => "CWE-908",
+            Self::UnalignedPointerCastDeref => "CWE-704",
+            Self::UnsafeSliceFromRawAlign => "CWE-704",
+            Self::WeakRngInCryptoSigning => "CWE-330",
+            Self::WeakRsaOaepSha1 => "CWE-327",
+            Self::WeakPbkdf2OrArgon2Params => "CWE-916",
+            Self::HardcodedKdfSalt => "CWE-759",
+            Self::JwtMultiAlgorithmConfusion => "CWE-347",
+            Self::X509SkipValidityCheck => "CWE-298",
+            Self::WasmUnboundedExecution => "CWE-400",
+            Self::WasiHostRootMount => "CWE-22",
+            Self::McpDynamicToolDescription => "CWE-74",
+            Self::McpUnvalidatedToolDispatch => "CWE-20",
+            Self::RagUntrustedContextInSystemPrompt => "CWE-74",
+            Self::UnboundedLlmMaxTokens => "CWE-400",
+            Self::AutonomousDestructiveAgentTool => "CWE-269",
+            Self::ProcMacroSupplyChainExec => "CWE-506",
+            Self::InsecureHttpCargoDependency => "CWE-494",
+            Self::SuspiciousCargoPathTraversal => "CWE-829",
+            Self::DynamicSqlTableOrColumnFormat => "CWE-89",
         }
     }
 
@@ -557,7 +779,8 @@ impl RuleId {
             | Self::CsvFormulaInjection
             | Self::CommandArgumentInjection
             | Self::XmlTagInjection
-            | Self::XPathInjection => "Injection",
+            | Self::XPathInjection
+            | Self::DynamicSqlTableOrColumnFormat => "Injection",
             Self::MissingRouteAuth
             | Self::JwtSignatureBypass
             | Self::JwtExpirationDisabled
@@ -567,7 +790,15 @@ impl RuleId {
             | Self::HeaderIpAuthSpoofing
             | Self::MissingCsrfOnCookieMutation
             | Self::MassAssignmentOverposting
-            | Self::PotentialIdorDirectLookup => "Auth & Session",
+            | Self::PotentialIdorDirectLookup
+            | Self::UnauthenticatedGrpcHandler
+            | Self::OAuthMissingStateOrPkce
+            | Self::OidcNonceBypass
+            | Self::CookieSameSiteNoneInsecure
+            | Self::UnauthenticatedDebugEndpoint
+            | Self::MissingAuthRateLimit
+            | Self::SwallowedSecurityVerifyErr
+            | Self::JwtMultiAlgorithmConfusion => "Auth & Session",
             Self::TimingSideChannel
             | Self::DisabledTlsVerification
             | Self::WeakCryptoHash
@@ -581,7 +812,13 @@ impl RuleId {
             | Self::WeakTlsProtocolVersion
             | Self::IgnoredSignatureVerifyResult
             | Self::AeadNonceReuse
-            | Self::UnzeroizedKeyMaterial => "Crypto & TLS",
+            | Self::UnzeroizedKeyMaterial
+            | Self::OpenSslVerifyNone
+            | Self::WeakRngInCryptoSigning
+            | Self::WeakRsaOaepSha1
+            | Self::WeakPbkdf2OrArgon2Params
+            | Self::HardcodedKdfSalt
+            | Self::X509SkipValidityCheck => "Crypto & TLS",
             Self::UnsafeTaintedReach
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
@@ -598,7 +835,12 @@ impl RuleId {
             | Self::UntrustedIntegerOverflowAlloc
             | Self::UnsafeNumericTruncation
             | Self::UncheckedUtf8FromUntrusted
-            | Self::MaybeUninitWithoutWrite => "Unsafe & FFI",
+            | Self::MaybeUninitWithoutWrite
+            | Self::WeakAtomicLockOrdering
+            | Self::PanicInsideDropImpl
+            | Self::InvalidMemZeroedUb
+            | Self::UnalignedPointerCastDeref
+            | Self::UnsafeSliceFromRawAlign => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
@@ -609,13 +851,25 @@ impl RuleId {
             | Self::XmlXxe
             | Self::UnrestrictedFileUpload
             | Self::FilesystemToctou
-            | Self::SymlinkFollowBeforeMutation => "FS & Deser",
+            | Self::SymlinkFollowBeforeMutation
+            | Self::WasiHostRootMount => "FS & Deser",
             Self::Ssrf
             | Self::OpenRedirect
             | Self::PermissiveCors
             | Self::HostHeaderInjection
             | Self::WebSocketOriginMissing
-            | Self::HttpClientNoTimeout => "Web & Network",
+            | Self::HttpClientNoTimeout
+            | Self::GraphqlNoDepthLimit
+            | Self::GraphqlIntrospectionEnabled
+            | Self::CloudMetadataAccess
+            | Self::HttpClientUncheckedRedirect
+            | Self::UntrustedHttpProxy
+            | Self::DisabledHstsHeader
+            | Self::UnsafeContentSecurityPolicy => "Web & Network",
+            Self::KubernetesPrivilegedContainer
+            | Self::DockerPrivilegedOrSockMount
+            | Self::S3PublicBucketAcl
+            | Self::HardcodedCloudCredentials => "Cloud & Infra",
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::DisabledBodyLimit
@@ -625,7 +879,20 @@ impl RuleId {
             | Self::StdMutexAcrossAwait
             | Self::UntrustedDivideByZero
             | Self::HandlerLockPoisoning
-            | Self::UnboundedChannelInHandler => "Async & DoS",
+            | Self::UnboundedChannelInHandler
+            | Self::BlockingFsInAsyncHandler
+            | Self::UnboundedTokioSpawnLoop
+            | Self::TokioSelectNonCancelSafe
+            | Self::RwLockSelfDeadlock
+            | Self::StdRwLockAcrossAwait
+            | Self::UntrustedAsyncSleepDos
+            | Self::RegexCompiledInLoop
+            | Self::UntrustedRepeatOrVecDos
+            | Self::HashDosWeakHasherInHandler
+            | Self::UntrustedSplitAtPanic
+            | Self::UntrustedUnsignedUnderflow
+            | Self::ProcessExitInHandler
+            | Self::WasmUnboundedExecution => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
@@ -642,10 +909,18 @@ impl RuleId {
             | Self::UnsanitizedLlmHtmlRender
             | Self::UntrustedModelArtifactLoad
             | Self::McpWorkspaceEscape
-            | Self::AgentFetcherSsrf => "AI & MCP",
+            | Self::AgentFetcherSsrf
+            | Self::McpDynamicToolDescription
+            | Self::McpUnvalidatedToolDispatch
+            | Self::RagUntrustedContextInSystemPrompt
+            | Self::UnboundedLlmMaxTokens
+            | Self::AutonomousDestructiveAgentTool => "AI & MCP",
             Self::BuildScriptSupplyChain
             | Self::UnpinnedCargoDependency
-            | Self::BuildScriptSecretExfil => "Supply Chain",
+            | Self::BuildScriptSecretExfil
+            | Self::ProcMacroSupplyChainExec
+            | Self::InsecureHttpCargoDependency
+            | Self::SuspiciousCargoPathTraversal => "Supply Chain",
         }
     }
 
@@ -753,6 +1028,59 @@ impl RuleId {
             Self::BacktraceExposureInResponse => "Stack backtrace (`Backtrace::capture` / `force_capture`) returned in HTTP response",
             Self::UnboundedChannelInHandler => "Unbounded MPSC/broadcast channel created or fed inside HTTP handler risks OOM DoS",
             Self::BuildScriptSecretExfil => "`build.rs` reads sensitive environment variables or credential files",
+            Self::UnauthenticatedGrpcHandler => "Mutating Tonic gRPC RPC handler lacks metadata authentication or interceptor check",
+            Self::GraphqlNoDepthLimit => "GraphQL schema constructed without query depth or complexity limit (DoS)",
+            Self::GraphqlIntrospectionEnabled => "GraphQL introspection or interactive playground explicitly enabled in server builder",
+            Self::CloudMetadataAccess => "Direct access to cloud instance metadata endpoint (169.254.169.254 / metadata.google.internal)",
+            Self::KubernetesPrivilegedContainer => "Kubernetes container/pod spec enables privileged mode, host network or privilege escalation",
+            Self::DockerPrivilegedOrSockMount => "Docker container config enables privileged mode or binds `/var/run/docker.sock`",
+            Self::S3PublicBucketAcl => "S3 object or bucket uploaded with `PublicRead` / `PublicReadWrite` canned ACL",
+            Self::HardcodedCloudCredentials => "Hardcoded static cloud IAM credentials passed to AWS/GCP/Azure SDK provider",
+            Self::OAuthMissingStateOrPkce => "OAuth2 authorization/callback flow missing CSRF `state` or PKCE verifier check",
+            Self::OidcNonceBypass => "OIDC ID token verification disables or ignores nonce validation",
+            Self::HttpClientUncheckedRedirect => "Outbound HTTP client follows redirects without custom SSRF-safe redirect policy",
+            Self::UntrustedHttpProxy => "Outbound HTTP proxy URL constructed from untrusted input",
+            Self::OpenSslVerifyNone => "OpenSSL / native-tls disables peer certificate verification (`SslVerifyMode::NONE`)",
+            Self::CookieSameSiteNoneInsecure => "Cookie sets `SameSite::None` without `secure(true)`",
+            Self::DisabledHstsHeader => "HTTP `Strict-Transport-Security` header explicitly disabled (`max-age=0`)",
+            Self::UnsafeContentSecurityPolicy => "Content-Security-Policy permits `'unsafe-inline'` + `'unsafe-eval'` or wildcard `script-src *`",
+            Self::UnauthenticatedDebugEndpoint => "Debug/metrics/Swagger/GraphiQL route exposed without dominating auth guard",
+            Self::MissingAuthRateLimit => "Authentication or OTP verification endpoint lacks rate-limit or throttle guard",
+            Self::BlockingFsInAsyncHandler => "Synchronous blocking `std::fs` I/O called inside `async fn` HTTP handler",
+            Self::UnboundedTokioSpawnLoop => "Unbounded `tokio::spawn` inside loop driven by untrusted input without concurrency semaphore",
+            Self::TokioSelectNonCancelSafe => "Non-cancel-safe future (`read_line`/`read_exact`/`write_all`) used inside `tokio::select!`",
+            Self::RwLockSelfDeadlock => "Same `RwLock` acquired for `.write()` while `.read()` guard is still live (self-deadlock)",
+            Self::StdRwLockAcrossAwait => "`std::sync::RwLock` read/write guard held across `.await` in `async fn`",
+            Self::WeakAtomicLockOrdering => "Atomic lock/spinlock `compare_exchange` uses `Ordering::Relaxed` on success",
+            Self::UntrustedAsyncSleepDos => "`tokio::time::sleep` duration controlled directly by untrusted HTTP input (worker exhaustion)",
+            Self::RegexCompiledInLoop => "`Regex::new` compiled repeatedly inside a loop instead of `OnceLock`/`LazyLock`",
+            Self::UntrustedRepeatOrVecDos => "Unbounded `.repeat(tainted)` or `vec![x; tainted]` in handler risks instant OOM DoS",
+            Self::HashDosWeakHasherInHandler => "Non-DoS-resistant `FxHashMap` / `BuildHasherDefault` populated directly in HTTP handler",
+            Self::UntrustedSplitAtPanic => "`.split_at(tainted)` / `.split_at_mut(tainted)` on untrusted index risks panic DoS",
+            Self::UntrustedUnsignedUnderflow => "Unchecked subtraction on untrusted unsigned size before allocation/slice op",
+            Self::SwallowedSecurityVerifyErr => "Security or signature verification error silently discarded via `.ok()`",
+            Self::PanicInsideDropImpl => "`panic!()` / `.unwrap()` inside `impl Drop` causes double-panic process abort",
+            Self::ProcessExitInHandler => "`std::process::exit()` or `abort()` called inside HTTP request handler",
+            Self::InvalidMemZeroedUb => "`std::mem::zeroed()` called on non-nullable/reference/bool/Box/Vec/String type (UB)",
+            Self::UnalignedPointerCastDeref => "Unaligned byte pointer cast to `*const u32`/`u64`/`usize` and dereferenced in `unsafe`",
+            Self::UnsafeSliceFromRawAlign => "`slice::from_raw_parts` creates wider-aligned slice from raw byte pointer",
+            Self::WeakRngInCryptoSigning => "Non-CSPRNG or fixed-seed RNG passed into cryptographic signing or key generation",
+            Self::WeakRsaOaepSha1 => "RSA-OAEP encryption configured with broken SHA-1 or MD5 hash",
+            Self::WeakPbkdf2OrArgon2Params => "PBKDF2 iteration count (< 100,000) or Argon2 memory cost (< 8 MiB) below security floor",
+            Self::HardcodedKdfSalt => "Password/key KDF (`pbkdf2`/`argon2`/`scrypt`/`hkdf`) called with static hardcoded salt literal",
+            Self::JwtMultiAlgorithmConfusion => "JWT validation mixes symmetric (HS*) and asymmetric (RS*/ES*/EdDSA) algorithms",
+            Self::X509SkipValidityCheck => "Custom TLS/X.509 certificate verifier returns `Ok(ServerCertVerified::assertion())` unconditionally",
+            Self::WasmUnboundedExecution => "`wasmtime` / `wasmer` engine executes untrusted WASM without fuel or epoch interruption",
+            Self::WasiHostRootMount => "WASI sandbox mounts host root `/` or `/etc` via `preopened_dir`",
+            Self::McpDynamicToolDescription => "MCP tool description dynamically interpolated from untrusted input (tool poisoning)",
+            Self::McpUnvalidatedToolDispatch => "MCP tool dispatcher executes dynamic tool name without allowlist validation",
+            Self::RagUntrustedContextInSystemPrompt => "Untrusted RAG or retrieved document content concatenated into LLM system instructions",
+            Self::UnboundedLlmMaxTokens => "LLM `max_tokens` parameter bound directly from untrusted HTTP input without cap",
+            Self::AutonomousDestructiveAgentTool => "AI/MCP tool performs destructive delete/drop/rm without human approval guard",
+            Self::ProcMacroSupplyChainExec => "Proc-macro executes shell commands, outbound network or reads host secrets at compile time",
+            Self::InsecureHttpCargoDependency => "`Cargo.toml` pulls git or registry dependency over cleartext `http://`",
+            Self::SuspiciousCargoPathTraversal => "`Cargo.toml` dependency `path` escapes workspace root (`../../../` or `/tmp/`)",
+            Self::DynamicSqlTableOrColumnFormat => "Untrusted table, column or `ORDER BY` identifier interpolated via `format!()` into SQL",
         }
     }
 
@@ -790,7 +1118,19 @@ impl RuleId {
             | Self::UnverifiedWebhookHandler
             | Self::IgnoredSignatureVerifyResult
             | Self::AeadNonceReuse
-            | Self::BuildScriptSecretExfil => Severity::Critical,
+            | Self::BuildScriptSecretExfil
+            | Self::CloudMetadataAccess
+            | Self::KubernetesPrivilegedContainer
+            | Self::DockerPrivilegedOrSockMount
+            | Self::HardcodedCloudCredentials
+            | Self::OpenSslVerifyNone
+            | Self::InvalidMemZeroedUb
+            | Self::WeakRngInCryptoSigning
+            | Self::JwtMultiAlgorithmConfusion
+            | Self::WasiHostRootMount
+            | Self::ProcMacroSupplyChainExec
+            | Self::InsecureHttpCargoDependency
+            | Self::DynamicSqlTableOrColumnFormat => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -846,7 +1186,35 @@ impl RuleId {
             | Self::UnzeroizedKeyMaterial
             | Self::XmlTagInjection
             | Self::XPathInjection
-            | Self::SymlinkFollowBeforeMutation => Severity::High,
+            | Self::SymlinkFollowBeforeMutation
+            | Self::UnauthenticatedGrpcHandler
+            | Self::GraphqlNoDepthLimit
+            | Self::S3PublicBucketAcl
+            | Self::OAuthMissingStateOrPkce
+            | Self::OidcNonceBypass
+            | Self::UntrustedHttpProxy
+            | Self::CookieSameSiteNoneInsecure
+            | Self::UnauthenticatedDebugEndpoint
+            | Self::UnboundedTokioSpawnLoop
+            | Self::RwLockSelfDeadlock
+            | Self::StdRwLockAcrossAwait
+            | Self::UntrustedAsyncSleepDos
+            | Self::UntrustedRepeatOrVecDos
+            | Self::SwallowedSecurityVerifyErr
+            | Self::PanicInsideDropImpl
+            | Self::ProcessExitInHandler
+            | Self::UnalignedPointerCastDeref
+            | Self::UnsafeSliceFromRawAlign
+            | Self::WeakRsaOaepSha1
+            | Self::WeakPbkdf2OrArgon2Params
+            | Self::HardcodedKdfSalt
+            | Self::X509SkipValidityCheck
+            | Self::WasmUnboundedExecution
+            | Self::McpDynamicToolDescription
+            | Self::McpUnvalidatedToolDispatch
+            | Self::RagUntrustedContextInSystemPrompt
+            | Self::AutonomousDestructiveAgentTool
+            | Self::SuspiciousCargoPathTraversal => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
@@ -859,7 +1227,20 @@ impl RuleId {
             | Self::UntrustedDivideByZero
             | Self::HandlerLockPoisoning
             | Self::BacktraceExposureInResponse
-            | Self::UnboundedChannelInHandler => Severity::Medium,
+            | Self::UnboundedChannelInHandler
+            | Self::GraphqlIntrospectionEnabled
+            | Self::HttpClientUncheckedRedirect
+            | Self::DisabledHstsHeader
+            | Self::UnsafeContentSecurityPolicy
+            | Self::MissingAuthRateLimit
+            | Self::BlockingFsInAsyncHandler
+            | Self::TokioSelectNonCancelSafe
+            | Self::WeakAtomicLockOrdering
+            | Self::RegexCompiledInLoop
+            | Self::HashDosWeakHasherInHandler
+            | Self::UntrustedSplitAtPanic
+            | Self::UntrustedUnsignedUnderflow
+            | Self::UnboundedLlmMaxTokens => Severity::Medium,
         }
     }
 
@@ -892,15 +1273,26 @@ impl RuleId {
             Self::XPathInjection => TaintMask::XPATH,
             Self::UntrustedModelArtifactLoad => TaintMask::MODEL,
             Self::UnsanitizedLlmHtmlRender => TaintMask::LLM_OUT,
-            Self::UnsandboxedLlmCodeExec => TaintMask::LLM_OUT.union(TaintMask::SCRIPT),
+            Self::UnsandboxedLlmCodeExec => TaintMask::LLM_OUT,
             Self::McpWorkspaceEscape => TaintMask::MCP_TOOL.union(TaintMask::PATH),
             Self::AgentFetcherSsrf => TaintMask::MCP_TOOL.union(TaintMask::SSRF),
             Self::UnsafeOutOfBoundsWrite
             | Self::UnsafeOutOfBoundsRead
             | Self::UnsafeTransmuteUb
             | Self::UncheckedUtf8FromUntrusted => TaintMask::UNSAFE_MEM,
-            Self::UntrustedIntegerOverflowAlloc | Self::UnsafeNumericTruncation => TaintMask::ALLOC,
+            Self::UntrustedIntegerOverflowAlloc
+            | Self::UnsafeNumericTruncation
+            | Self::UntrustedRepeatOrVecDos
+            | Self::UntrustedUnsignedUnderflow => TaintMask::ALLOC,
             Self::SymlinkFollowBeforeMutation => TaintMask::PATH,
+            Self::UntrustedHttpProxy => TaintMask::PROXY,
+            Self::UntrustedAsyncSleepDos => TaintMask::SLEEP,
+            Self::UntrustedSplitAtPanic => TaintMask::PANIC,
+            Self::WasmUnboundedExecution => TaintMask::WASM,
+            Self::RagUntrustedContextInSystemPrompt => TaintMask::RAG.union(TaintMask::PROMPT),
+            Self::McpDynamicToolDescription => TaintMask::PROMPT.union(TaintMask::MCP_TOOL),
+            Self::UnboundedLlmMaxTokens => TaintMask::TOKENS,
+            Self::DynamicSqlTableOrColumnFormat => TaintMask::SQLI,
             _ => TaintMask::EMPTY,
         }
     }
@@ -1053,6 +1445,10 @@ pub struct FunctionIr {
     pub uses_cookie_auth: bool,
     #[serde(default)]
     pub has_csrf_guard: bool,
+    #[serde(default)]
+    pub has_rate_limit: bool,
+    #[serde(default)]
+    pub verifies_password_or_otp: bool,
     pub entry: BlockId,
     pub blocks: Vec<BasicBlock>,
     pub edges: Vec<(BlockId, BlockId, EdgeKind)>,
@@ -1066,6 +1462,8 @@ pub struct RouteIr {
     pub handler_symbol: String,
     pub middleware_auth: bool,
     pub middleware_csrf: bool,
+    #[serde(default)]
+    pub middleware_rate_limit: bool,
     pub span: SourceSpan,
 }
 

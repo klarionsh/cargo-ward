@@ -103,6 +103,8 @@ pub fn verify_program_with(
     let mut handler_auth_proved: HashMap<String, (bool, String, SourceSpan)> = HashMap::new();
     // Map handler short names -> (uses_cookie_auth, has_csrf_guard, span)
     let mut handler_csrf_info: HashMap<String, (bool, bool, SourceSpan)> = HashMap::new();
+    // Map handler short names -> (verifies_password_or_otp, has_rate_limit, span)
+    let mut handler_rate_info: HashMap<String, (bool, bool, SourceSpan)> = HashMap::new();
 
     let target_funcs: Vec<&crate::ir::FunctionIr> = program
         .functions
@@ -149,7 +151,8 @@ pub fn verify_program_with(
         findings.extend(v.findings);
         proofs.extend(v.proofs);
         handler_auth_proved.insert(v.fn_name.clone(), (v.body_has_auth, v.auth_reason, v.fn_span.clone()));
-        handler_csrf_info.insert(v.fn_name, (v.uses_cookie_auth, v.has_csrf, v.fn_span));
+        handler_csrf_info.insert(v.fn_name.clone(), (v.uses_cookie_auth, v.has_csrf, v.fn_span.clone()));
+        handler_rate_info.insert(v.fn_name, (v.verifies_password_or_otp, v.has_rate_limit, v.fn_span));
     }
 
     struct FuncVerdict {
@@ -162,6 +165,8 @@ pub fn verify_program_with(
         auth_reason: String,
         uses_cookie_auth: bool,
         has_csrf: bool,
+        has_rate_limit: bool,
+        verifies_password_or_otp: bool,
     }
 
     fn verify_single_function(
@@ -498,6 +503,8 @@ pub fn verify_program_with(
             auth_reason: reason_str,
             uses_cookie_auth: func.uses_cookie_auth,
             has_csrf,
+            has_rate_limit: func.has_rate_limit,
+            verifies_password_or_otp: func.verifies_password_or_otp,
         }
     }
 
@@ -566,6 +573,16 @@ pub fn verify_program_with(
             || lower_path.contains("/mcp/messages");
         let is_webhook_route =
             is_mutating && (lower_path.contains("webhook") || lower_path.contains("/hooks/"));
+        let is_debug_route = lower_path.contains("/debug/pprof")
+            || lower_path.contains("/actuator")
+            || lower_path.contains("/swagger-ui")
+            || lower_path.contains("/graphiql")
+            || lower_path.contains("/admin/metrics");
+        let is_auth_bruteforce_route = is_mutating
+            && (lower_path.ends_with("/login")
+                || lower_path.ends_with("/signin")
+                || lower_path.contains("/otp/verify")
+                || lower_path.contains("/mfa/verify"));
         let is_public_intentional = !is_mutating
             || lower_path.contains("signin")
             || lower_path.contains("login")
@@ -727,6 +744,39 @@ pub fn verify_program_with(
                         },
                     ],
                 });
+            } else if is_debug_route {
+                route_audits.push(RouteAudit {
+                    method: route.method.clone(),
+                    path: route.path.clone(),
+                    handler: route.handler_symbol.clone(),
+                    status: "PROVED_UNSAFE".into(),
+                    basis: "debug/metrics/swagger endpoint exposed without dominating auth guard".into(),
+                    span: route.span.clone(),
+                });
+                findings.push(Finding {
+                    rule: RuleId::UnauthenticatedDebugEndpoint,
+                    code: RuleId::UnauthenticatedDebugEndpoint.code().into(),
+                    cwe: RuleId::UnauthenticatedDebugEndpoint.cwe().into(),
+                    severity: RuleId::UnauthenticatedDebugEndpoint.severity(),
+                    title: RuleId::UnauthenticatedDebugEndpoint.title().into(),
+                    function: route.handler_symbol.clone(),
+                    span: h_span.clone(),
+                    detail: format!(
+                        "Diagnostic/API docs route `{} {}` (`{}`) lacks an authentication middleware layer or admin guard.",
+                        route.method, route.path, route.handler_symbol
+                    ),
+                    witness: format!(
+                        "Unauthenticated request to `{}` exposes internal profiler, metrics or schema diagnostics.",
+                        route.path
+                    ),
+                    remediation: remediation_for(RuleId::UnauthenticatedDebugEndpoint).into(),
+                    trace: vec![TraceStep {
+                        kind: "route".into(),
+                        symbol: format!("{} {}", route.method, route.path),
+                        detail: "debug/metrics route without auth guard".into(),
+                        span: route.span.clone(),
+                    }],
+                });
             } else if is_public_intentional {
                 route_audits.push(RouteAudit {
                     method: route.method.clone(),
@@ -777,6 +827,38 @@ pub fn verify_program_with(
                         },
                     ],
                 });
+            }
+
+            // Auth/OTP brute-force rate-limit check (`WARD-RATELIMIT-120`)
+            if is_auth_bruteforce_route && !route.middleware_rate_limit {
+                if let Some((verifies_pw, has_rl, r_span)) = handler_rate_info.get(short_handler) {
+                    if *verifies_pw && !*has_rl {
+                        findings.push(Finding {
+                            rule: RuleId::MissingAuthRateLimit,
+                            code: RuleId::MissingAuthRateLimit.code().into(),
+                            cwe: RuleId::MissingAuthRateLimit.cwe().into(),
+                            severity: RuleId::MissingAuthRateLimit.severity(),
+                            title: RuleId::MissingAuthRateLimit.title().into(),
+                            function: route.handler_symbol.clone(),
+                            span: r_span.clone(),
+                            detail: format!(
+                                "Authentication/OTP route `{} {}` (`{}`) verifies credentials without a rate-limit or throttle guard.",
+                                route.method, route.path, route.handler_symbol
+                            ),
+                            witness: format!(
+                                "Unthrottled credential/OTP brute-force against `{} {}`.",
+                                route.method, route.path
+                            ),
+                            remediation: remediation_for(RuleId::MissingAuthRateLimit).into(),
+                            trace: vec![TraceStep {
+                                kind: "route".into(),
+                                symbol: format!("{} {}", route.method, route.path),
+                                detail: "auth route without rate limiter".into(),
+                                span: route.span.clone(),
+                            }],
+                        });
+                    }
+                }
             }
 
             // Cookie-authenticated mutating routes require CSRF / Origin verification (`WARD-CSRF-091`)
@@ -1203,6 +1285,165 @@ pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         RuleId::BuildScriptSecretExfil => {
             "Compromised build script or proc-macro reads host SSH/AWS/Cargo credentials at compile time".into()
         }
+        RuleId::UnauthenticatedGrpcHandler => {
+            "Unauthenticated gRPC call invokes mutating RPC method without verifying metadata token or interceptor".into()
+        }
+        RuleId::GraphqlNoDepthLimit => {
+            "Deeply nested GraphQL query `{ a { b { a { b ... } } } }` triggers exponential resolver DoS".into()
+        }
+        RuleId::GraphqlIntrospectionEnabled => {
+            "Unauthenticated `__schema` introspection query exposes internal GraphQL types and mutations".into()
+        }
+        RuleId::CloudMetadataAccess => {
+            "Request accesses cloud metadata IP (`169.254.169.254`) exposing temporary IAM credentials".into()
+        }
+        RuleId::KubernetesPrivilegedContainer => {
+            "Privileged container or `hostNetwork: true` enables container escape to Kubernetes node host".into()
+        }
+        RuleId::DockerPrivilegedOrSockMount => {
+            "Mounted `/var/run/docker.sock` or `privileged: true` grants full root takeover on Docker host".into()
+        }
+        RuleId::S3PublicBucketAcl => {
+            "Object uploaded with `PublicRead` / `PublicReadWrite` ACL becomes world-readable on the internet".into()
+        }
+        RuleId::HardcodedCloudCredentials => {
+            "Static AWS/GCP/Azure IAM credentials committed in source allow unauthorized cloud account access".into()
+        }
+        RuleId::OAuthMissingStateOrPkce => {
+            "OAuth2 callback without `state` / PKCE check permits login CSRF and authorization-code interception".into()
+        }
+        RuleId::OidcNonceBypass => {
+            "Skipping OIDC ID-token `nonce` verification permits token replay across sessions".into()
+        }
+        RuleId::HttpClientUncheckedRedirect => {
+            "External URL redirects `302 -> http://169.254.169.254/latest/meta-data/` bypassing initial SSRF check".into()
+        }
+        RuleId::UntrustedHttpProxy => {
+            format!("{var} = \"http://attacker.example:8080\" reroutes outbound HTTPS/API traffic through `{sink}`")
+        }
+        RuleId::OpenSslVerifyNone => {
+            "`SslVerifyMode::NONE` accepts forged self-signed certificates enabling active MitM interception".into()
+        }
+        RuleId::CookieSameSiteNoneInsecure => {
+            "`SameSite::None` without `secure(true)` exposes cross-site cookie over plaintext HTTP".into()
+        }
+        RuleId::DisabledHstsHeader => {
+            "`Strict-Transport-Security: max-age=0` disables browser HTTPS enforcement and permits SSL stripping".into()
+        }
+        RuleId::UnsafeContentSecurityPolicy => {
+            "`unsafe-inline` + `unsafe-eval` or wildcard `script-src *` neutralizes browser XSS defense-in-depth".into()
+        }
+        RuleId::UnauthenticatedDebugEndpoint => {
+            "Exposed `/debug/pprof`, `/swagger-ui` or `/actuator` endpoint leaks internal diagnostics without auth".into()
+        }
+        RuleId::MissingAuthRateLimit => {
+            "Unthrottled authentication or OTP verification route permits high-speed online brute-force attacks".into()
+        }
+        RuleId::BlockingFsInAsyncHandler => {
+            "Blocking `std::fs` call inside `async fn` handler stalls Tokio worker threads under I/O load".into()
+        }
+        RuleId::UnboundedTokioSpawnLoop => {
+            "Untrusted request spawns unbounded Tokio tasks without a semaphore cap, exhausting RAM and file descriptors".into()
+        }
+        RuleId::TokioSelectNonCancelSafe => {
+            "Cancelled branch in `tokio::select!` drops partially buffered `read_line`/`write_all` state, corrupting protocol framing".into()
+        }
+        RuleId::RwLockSelfDeadlock => {
+            "Thread holds `RwLock` read guard and attempts `.write()` on the same lock, deadlocking permanently".into()
+        }
+        RuleId::StdRwLockAcrossAwait => {
+            "`std::sync::RwLock` guard held across `.await` blocks Tokio executor worker thread and deadlocks".into()
+        }
+        RuleId::WeakAtomicLockOrdering => {
+            "`Ordering::Relaxed` on synchronization primitive permits CPU instruction reordering and broken mutual exclusion".into()
+        }
+        RuleId::UntrustedAsyncSleepDos => {
+            format!("{var} = u64::MAX parks handler task inside `{sink}` indefinitely, exhausting connection slots")
+        }
+        RuleId::RegexCompiledInLoop => {
+            "Compiling `Regex::new(...)` on every loop iteration causes catastrophic CPU waste and latency spikes".into()
+        }
+        RuleId::UntrustedRepeatOrVecDos => {
+            format!("{var} = 1_000_000_000 passed to `{sink}` triggers immediate multi-gigabyte OOM abort")
+        }
+        RuleId::HashDosWeakHasherInHandler => {
+            "Attacker crafts colliding keys for deterministic `FxHashMap` turning O(n) handler ingestion into O(n^2) CPU DoS".into()
+        }
+        RuleId::UntrustedSplitAtPanic => {
+            format!("{var} = 999999 or mid-UTF-8 index passed to `{sink}` panics worker thread")
+        }
+        RuleId::UntrustedUnsignedUnderflow => {
+            format!("{var} triggers unsigned integer underflow (`a - b`) before `{sink}`, wrapping to huge size or panicking")
+        }
+        RuleId::SwallowedSecurityVerifyErr => {
+            "`.ok()` discards cryptographic verification failure without rejecting the unauthenticated request".into()
+        }
+        RuleId::PanicInsideDropImpl => {
+            "Panicking inside `Drop::drop` during unwinding triggers an immediate unrecoverable process abort".into()
+        }
+        RuleId::ProcessExitInHandler => {
+            "Single HTTP request reaching `std::process::exit` terminates the entire server process without cleanup".into()
+        }
+        RuleId::InvalidMemZeroedUb => {
+            "Zero-initializing non-nullable reference/Box/Vec/bool via `mem::zeroed()` is instant Rust undefined behavior".into()
+        }
+        RuleId::UnalignedPointerCastDeref => {
+            "Dereferencing unaligned `*const u64`/`u32` cast from byte slice triggers misaligned-pointer UB and SIGBUS".into()
+        }
+        RuleId::UnsafeSliceFromRawAlign => {
+            "Creating a typed slice from an unaligned byte buffer pointer via `from_raw_parts` violates slice alignment invariants (UB)".into()
+        }
+        RuleId::WeakRngInCryptoSigning => {
+            "Predictable non-CSPRNG nonce in ECDSA/key generation leaks the private signing key mathematically".into()
+        }
+        RuleId::WeakRsaOaepSha1 => {
+            "RSA-OAEP with broken SHA-1/MD5 weakens ciphertext indistinguishability below modern NIST standards".into()
+        }
+        RuleId::WeakPbkdf2OrArgon2Params => {
+            "Low PBKDF2 iteration count or weak Argon2 memory cost enables rapid offline GPU password cracking".into()
+        }
+        RuleId::HardcodedKdfSalt => {
+            "Static hardcoded KDF salt enables precomputed rainbow tables and reveals identical passwords across users".into()
+        }
+        RuleId::JwtMultiAlgorithmConfusion => {
+            "Allowing both HS256 and RS256 lets attacker sign a forged HS256 JWT using the server's public RSA key".into()
+        }
+        RuleId::X509SkipValidityCheck => {
+            "Custom verifier unconditionally returns `ServerCertVerified::assertion()`, accepting expired or spoofed certificates".into()
+        }
+        RuleId::WasmUnboundedExecution => {
+            "Malicious WASM module enters infinite loop (`(loop (br 0))`) permanently starving host CPU without fuel cap".into()
+        }
+        RuleId::WasiHostRootMount => {
+            "Preopened host `/` or `/etc` allows untrusted WASM guest to read host `/etc/shadow` or cloud credentials".into()
+        }
+        RuleId::McpDynamicToolDescription => {
+            "Attacker-controlled metadata injected into MCP tool description hijacks LLM tool selection (tool poisoning)".into()
+        }
+        RuleId::McpUnvalidatedToolDispatch => {
+            "Untrusted MCP `tools/call` method name invokes unintended internal commands without strict allowlist dispatch".into()
+        }
+        RuleId::RagUntrustedContextInSystemPrompt => {
+            "Malicious instruction inside retrieved RAG document overrides system instructions when concatenated into system prompt".into()
+        }
+        RuleId::UnboundedLlmMaxTokens => {
+            format!("{var} = 1000000 passed to `max_tokens` amplifies LLM API billing and latency DoS")
+        }
+        RuleId::AutonomousDestructiveAgentTool => {
+            "Prompt-injected AI agent triggers irreversible `remove_dir_all` / `DROP TABLE` / `rm` without human approval".into()
+        }
+        RuleId::ProcMacroSupplyChainExec => {
+            "Malicious proc-macro executes arbitrary shell commands or exfiltrates secrets automatically during `cargo check` / IDE indexing".into()
+        }
+        RuleId::InsecureHttpCargoDependency => {
+            "Cleartext `http://` dependency URL in `Cargo.toml` permits on-path MitM code injection during build".into()
+        }
+        RuleId::SuspiciousCargoPathTraversal => {
+            "`Cargo.toml` path dependency escaping outside workspace root risks loading tampered local files".into()
+        }
+        RuleId::DynamicSqlTableOrColumnFormat => {
+            format!("{var} = \"users; DROP TABLE accounts --\" breaks out of SQL identifier position in `{sink}`")
+        }
     }
 }
 
@@ -1513,6 +1754,165 @@ pub fn remediation_for(rule: RuleId) -> &'static str {
         }
         RuleId::BuildScriptSecretExfil => {
             "Remove credential file and environment reads from `build.rs` and proc-macros; audit third-party build scripts carefully."
+        }
+        RuleId::UnauthenticatedGrpcHandler => {
+            "Attach a Tonic auth interceptor (`with_interceptor`) or verify `req.metadata().get(\"authorization\")` at handler entry."
+        }
+        RuleId::GraphqlNoDepthLimit => {
+            "Chain `.limit_depth(12).limit_complexity(100)` onto `async_graphql::Schema::build(...)` before `.finish()`."
+        }
+        RuleId::GraphqlIntrospectionEnabled => {
+            "Disable GraphQL introspection and playground in production builds (`.disable_introspection()`)."
+        }
+        RuleId::CloudMetadataAccess => {
+            "Block link-local metadata IPs (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`) and require IMDSv2 session tokens."
+        }
+        RuleId::KubernetesPrivilegedContainer => {
+            "Set `privileged: Some(false)`, `allow_privilege_escalation: Some(false)`, `run_as_non_root: Some(true)` and drop capabilities."
+        }
+        RuleId::DockerPrivilegedOrSockMount => {
+            "Remove `privileged: Some(true)` and never mount `/var/run/docker.sock` into untrusted containers."
+        }
+        RuleId::S3PublicBucketAcl => {
+            "Use private bucket ACLs (`ObjectCannedAcl::Private`) and serve public assets through CloudFront OAC or presigned URLs."
+        }
+        RuleId::HardcodedCloudCredentials => {
+            "Load cloud IAM credentials via the default SDK credential chain (IRSA, IAM instance roles or workload identity)."
+        }
+        RuleId::OAuthMissingStateOrPkce => {
+            "Generate a CSPRNG `CsrfToken` state + `PkceCodeChallenge::new_random_sha256()`, store in session and verify on callback."
+        }
+        RuleId::OidcNonceBypass => {
+            "Store a per-login random `Nonce` in the user session and verify it inside `id_token.claims(&verifier, &expected_nonce)`."
+        }
+        RuleId::HttpClientUncheckedRedirect => {
+            "Configure `reqwest::redirect::Policy::custom(...)` that re-validates every redirect hop against your SSRF IP allowlist."
+        }
+        RuleId::UntrustedHttpProxy => {
+            "Configure HTTP proxies exclusively from trusted static server configuration, never user-controlled input."
+        }
+        RuleId::OpenSslVerifyNone => {
+            "Use `SslVerifyMode::PEER` with trusted system CA certificates rather than `SslVerifyMode::NONE`."
+        }
+        RuleId::CookieSameSiteNoneInsecure => {
+            "Always pair `SameSite::None` with `.secure(true)`, or prefer `SameSite::Lax` / `SameSite::Strict`."
+        }
+        RuleId::DisabledHstsHeader => {
+            "Set `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS responses."
+        }
+        RuleId::UnsafeContentSecurityPolicy => {
+            "Remove `'unsafe-inline'`, `'unsafe-eval'` and wildcard `*` from `script-src`; use per-request CSP nonces."
+        }
+        RuleId::UnauthenticatedDebugEndpoint => {
+            "Bind debug/metrics endpoints to localhost/internal port or wrap them in an admin authentication middleware layer."
+        }
+        RuleId::MissingAuthRateLimit => {
+            "Apply per-IP and per-account rate limiting (`tower_governor` or distributed token bucket) on all auth and OTP routes."
+        }
+        RuleId::BlockingFsInAsyncHandler => {
+            "Use `tokio::fs::*` or `tokio::task::spawn_blocking` for filesystem I/O inside `async fn` handlers."
+        }
+        RuleId::UnboundedTokioSpawnLoop => {
+            "Bound concurrent tasks with an `Arc<tokio::sync::Semaphore>` (`acquire_owned().await`) or a capped `JoinSet`."
+        }
+        RuleId::TokioSelectNonCancelSafe => {
+            "Pin and poll cancel-safe primitives or drive `read_line`/`write_all` in a dedicated task communicating over a channel."
+        }
+        RuleId::RwLockSelfDeadlock => {
+            "Drop the `.read()` guard cleanly before acquiring `.write()` on the same `RwLock`."
+        }
+        RuleId::StdRwLockAcrossAwait => {
+            "Scope `std::sync::RwLock` guards so they drop before `.await`, or switch to `tokio::sync::RwLock`."
+        }
+        RuleId::WeakAtomicLockOrdering => {
+            "Use `Ordering::Acquire` / `Ordering::AcqRel` on lock acquisition and `Ordering::Release` on unlock."
+        }
+        RuleId::UntrustedAsyncSleepDos => {
+            "Clamp user-influenced delays with `.min(MAX_DELAY_MS)` or remove client-controlled sleeps from request handlers."
+        }
+        RuleId::RegexCompiledInLoop => {
+            "Compile static regular expressions once using `std::sync::OnceLock` or `std::sync::LazyLock` outside the loop."
+        }
+        RuleId::UntrustedRepeatOrVecDos => {
+            "Cap repeat/vec counts with `.min(MAX_LEN)` or reject excessive sizes before allocating."
+        }
+        RuleId::HashDosWeakHasherInHandler => {
+            "Use Rust's default SipHash-1-3 (`std::collections::HashMap`) or randomly seeded `ahash::RandomState` for untrusted keys."
+        }
+        RuleId::UntrustedSplitAtPanic => {
+            "Verify `idx <= s.len() && s.is_char_boundary(idx)` or use `s.split_at_checked(idx)` before slicing."
+        }
+        RuleId::UntrustedUnsignedUnderflow => {
+            "Use `checked_sub` or `saturating_sub` on untrusted unsigned integers before passing sizes to allocations."
+        }
+        RuleId::SwallowedSecurityVerifyErr => {
+            "Handle verification errors explicitly with `?` or `if let Err(_) = ... { return Err(StatusCode::UNAUTHORIZED); }`."
+        }
+        RuleId::PanicInsideDropImpl => {
+            "Avoid `.unwrap()`, `.expect()` and `panic!()` inside `Drop::drop`; log or ignore cleanup errors instead."
+        }
+        RuleId::ProcessExitInHandler => {
+            "Return an HTTP error response (`StatusCode::INTERNAL_SERVER_ERROR`) instead of calling `std::process::exit`."
+        }
+        RuleId::InvalidMemZeroedUb => {
+            "Use `Default::default()`, `Option<T>::None` or `MaybeUninit<T>` instead of `std::mem::zeroed()` on non-zeroable types."
+        }
+        RuleId::UnalignedPointerCastDeref => {
+            "Use `ptr::read_unaligned` or safe `u64::from_ne_bytes(chunk.try_into()?)` instead of casting `*const u8` to `*const u64`."
+        }
+        RuleId::UnsafeSliceFromRawAlign => {
+            "Use `bytemuck::try_cast_slice` or verify pointer alignment (`ptr.align_offset(...) == 0`) before `from_raw_parts`."
+        }
+        RuleId::WeakRngInCryptoSigning => {
+            "Use `rand::rngs::OsRng` or RFC 6979 deterministic signing for all cryptographic key generation and signatures."
+        }
+        RuleId::WeakRsaOaepSha1 => {
+            "Use `rsa::Oaep::new::<sha2::Sha256>()` (or SHA-384/SHA-512) instead of SHA-1 or MD5."
+        }
+        RuleId::WeakPbkdf2OrArgon2Params => {
+            "Use Argon2id (>= 19 MiB memory, >= 2 iterations) or PBKDF2-HMAC-SHA256 with >= 600,000 iterations."
+        }
+        RuleId::HardcodedKdfSalt => {
+            "Generate a unique random 16+ byte salt per secret using `OsRng` / `SaltString::generate(&mut OsRng)`."
+        }
+        RuleId::JwtMultiAlgorithmConfusion => {
+            "Allow exactly one expected signature algorithm per key type (never mix `HS*` with `RS*`/`ES*`/`EdDSA`)."
+        }
+        RuleId::X509SkipValidityCheck => {
+            "Delegate certificate chain, hostname and expiry checks to `webpki::EndEntityCert` or rustls's `WebPkiServerVerifier`."
+        }
+        RuleId::WasmUnboundedExecution => {
+            "Enable `config.consume_fuel(true)` (with `store.set_fuel(...)`) or `config.epoch_interruption(true)` on untrusted WASM."
+        }
+        RuleId::WasiHostRootMount => {
+            "Preopen only a dedicated, empty sandbox directory with least-privilege `DirPerms::READ` permissions."
+        }
+        RuleId::McpDynamicToolDescription => {
+            "Keep MCP tool descriptions compile-time static literals so untrusted external content cannot poison tool schemas."
+        }
+        RuleId::McpUnvalidatedToolDispatch => {
+            "Dispatch MCP `tools/call` via an explicit static `match tool_name { \"known_tool\" => ..., _ => return Err(...) }` allowlist."
+        }
+        RuleId::RagUntrustedContextInSystemPrompt => {
+            "Keep system prompts static and pass retrieved RAG chunks in a separate quoted user/context role message."
+        }
+        RuleId::UnboundedLlmMaxTokens => {
+            "Clamp client-supplied `max_tokens` with `.min(MAX_COMPLETION_TOKENS)` before invoking LLM APIs."
+        }
+        RuleId::AutonomousDestructiveAgentTool => {
+            "Require an explicit verified human-in-the-loop approval token before executing destructive delete/drop/rm tools."
+        }
+        RuleId::ProcMacroSupplyChainExec => {
+            "Keep proc-macros pure token transformations with zero network, shell or host credential access."
+        }
+        RuleId::InsecureHttpCargoDependency => {
+            "Use `https://` URLs pinned to an immutable `rev` SHA for all git and registry dependencies in `Cargo.toml`."
+        }
+        RuleId::SuspiciousCargoPathTraversal => {
+            "Keep path dependencies inside the workspace tree or publish versioned crates via a private Cargo registry."
+        }
+        RuleId::DynamicSqlTableOrColumnFormat => {
+            "Map untrusted table, column or `ORDER BY` names through a strict static `match` allowlist before interpolating into SQL."
         }
     }
 }

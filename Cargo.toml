@@ -1,10 +1,10 @@
 [package]
 name = "cargo-ward"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.78"
 license = "MIT OR Apache-2.0"
-description = "Fast deterministic taint, dominator-tree auth and security verifier for Rust codebases (102 CWE rules, 1,600+ crate & secret matchers)"
+description = "Fast deterministic taint, dominator-tree auth and security verifier for Rust codebases (155 CWE rules, 2,650+ crate & secret matchers)"
 readme = "README.md"
 repository = "https://github.com/klarionsh/cargo-ward"
 homepage = "https://github.com/klarionsh/cargo-ward"

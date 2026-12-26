@@ -44,7 +44,28 @@
     "md2::Md2::digest",
     "sha1_checked::Sha1::new",
     "ring::digest::SHA1",
-    "aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY"
+    "aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY",
+    "md5::Md5::new_with_prefix",
+    "sha1::Sha1::new_with_prefix",
+    "sha1_smol::Sha1::digest",
+    "rust_crypto::md5::Md5::new",
+    "rust_crypto::sha1::Sha1::new",
+    "ring::digest::Context::new_sha1",
+    "openssl::sha::Sha1::new",
+    "openssl::hash::hash_md5",
+    "openssl::hash::hash_sha1",
+    "botan::HashFunction::load_md5",
+    "botan::HashFunction::load_sha1",
+    "mbedtls::hash::Md::new_md5",
+    "mbedtls::hash::Md::new_sha1",
+    "wolfssl::md5",
+    "wolfssl::sha1",
+    "sodiumoxide::crypto::hash::sha1",
+    "hmac_sha1::hmac_sha1",
+    "whirlpool::Whirlpool::new",
+    "whirlpool::Whirlpool::digest",
+    "ripemd::Ripemd160::digest",
+    "groestl::Groestl256::new"
   ],
   "weak_ciphers": [
     "Des::new",
@@ -91,7 +112,30 @@
     "rsa::Pkcs1v15Encrypt",
     "aes_gcm::Aes128Ecb",
     "crypto::rc4::Rc4::new",
-    "crypto::blowfish::Blowfish::new"
+    "crypto::blowfish::Blowfish::new",
+    "openssl::symm::Cipher::des_ede_ecb",
+    "openssl::symm::Cipher::des_ede3_cbc",
+    "openssl::symm::Cipher::rc4_40",
+    "openssl::symm::Cipher::bf_cfb64",
+    "openssl::symm::Cipher::bf_ofb",
+    "openssl::symm::Cipher::cast5_cbc",
+    "openssl::symm::Cipher::idea_ecb",
+    "openssl::symm::Cipher::idea_cbc",
+    "openssl::symm::Cipher::rc2_40_cbc",
+    "openssl::symm::Cipher::rc2_64_cbc",
+    "openssl::rsa::Padding::PKCS1",
+    "openssl::rsa::Padding::NONE",
+    "rsa::PaddingScheme::PKCS1v15Encrypt",
+    "rsa::PaddingScheme::new_pkcs1v15_encrypt",
+    "des::TdesEde2::new_from_slice",
+    "des::TdesEde3::new_from_slice",
+    "aes_soft::Aes128Ecb",
+    "block_modes::Ecb::new_from_slices",
+    "block_modes::Ecb::new_var",
+    "crypto::rc4::Rc4::new_from_slice",
+    "sm4::Sm4Ecb::new",
+    "twofish::TwofishEcb::new",
+    "camellia::Camellia128Ecb::new"
   ],
   "db_uri_schemes": [
     [
@@ -253,6 +297,86 @@
     [
       "libsql://",
       "LibSQL / Turso URI with embedded password"
+    ],
+    [
+      "sqlserver://",
+      "SQL Server URI with embedded password"
+    ],
+    [
+      "jdbc:postgresql://",
+      "JDBC PostgreSQL URI with embedded password"
+    ],
+    [
+      "jdbc:mysql://",
+      "JDBC MySQL URI with embedded password"
+    ],
+    [
+      "snowflake://",
+      "Snowflake URI with embedded password"
+    ],
+    [
+      "redshift://",
+      "Amazon Redshift URI with embedded password"
+    ],
+    [
+      "trino://",
+      "Trino URI with embedded password"
+    ],
+    [
+      "presto://",
+      "Presto URI with embedded password"
+    ],
+    [
+      "vertica://",
+      "Vertica URI with embedded password"
+    ],
+    [
+      "tidb://",
+      "TiDB URI with embedded password"
+    ],
+    [
+      "yugabyte://",
+      "YugabyteDB URI with embedded password"
+    ],
+    [
+      "singlestore://",
+      "SingleStore URI with embedded password"
+    ],
+    [
+      "memcached+tls://",
+      "Memcached TLS URI with embedded password"
+    ],
+    [
+      "mqtt://",
+      "MQTT broker URI with embedded password"
+    ],
+    [
+      "mqtts://",
+      "MQTTS broker URI with embedded password"
+    ],
+    [
+      "stomp://",
+      "STOMP broker URI with embedded password"
+    ],
+    [
+      "pulsar://",
+      "Apache Pulsar URI with embedded password"
+    ],
+    [
+      "pulsar+ssl://",
+      "Apache Pulsar TLS URI with embedded password"
+    ],
+    [
+      "nats+tls://",
+      "NATS TLS URI with embedded password"
+    ],
+    [
+      "rtsp://",
+      "RTSP stream URI with embedded password"
+    ],
+    [
+      "smb://",
+      "SMB share URI with embedded password"
     ]
   ]
 }

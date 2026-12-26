@@ -380,7 +380,7 @@ fn proves_tls_jwt_xss_hash_prng_zip_cookie_regex_log_and_header_rules() {
     assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("vuln_header_injection")));
     assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("safe_header_injection")));
 
-    assert_eq!(RuleId::ALL.len(), 102);
+    assert_eq!(RuleId::ALL.len(), 155);
 }
 
 #[test]
@@ -389,13 +389,13 @@ fn proves_smart_registry_custom_rulepacks_ward_toml_suppressions_and_phase2_rule
     use cargo_ward::config::WardConfig;
     use cargo_ward::registry::{shannon_entropy, RuleRegistry};
 
-    // 1. Verify built-in JSON registry loads cleanly with 1,500+ matchers
+    // 1. Verify built-in JSON registry loads cleanly with 2,500+ matchers
     let builtin = RuleRegistry::builtin();
     let st = builtin.stats();
-    assert_eq!(st.cwe_rules, 102);
+    assert_eq!(st.cwe_rules, 155);
     assert!(
-        st.total_concrete_rules() >= 1500,
-        "expected >= 1500 concrete matchers, got {}",
+        st.total_concrete_rules() >= 2500,
+        "expected >= 2500 concrete matchers, got {}",
         st.total_concrete_rules()
     );
     assert!(shannon_entropy("aaaaaaaaaaaaaaaaaaaaaaaa") < 1.0);
@@ -1001,4 +1001,265 @@ fn proves_v050_auth_crypto_web_and_supply_chain_pack() {
         "expected exactly 1 WARD-BUILDRSSECRET-102 finding: {:?}",
         build_rep.findings
     );
+}
+
+#[test]
+fn proves_v070_cloud_k8s_grpc_graphql_and_web_security_pack() {
+    let code = r#"
+        impl BillingService for Server {
+            async fn delete_tenant(&self, req: tonic::Request<DeleteReq>) -> Result<(), Status> {
+                let _ = req;
+                Ok(())
+            }
+            async fn create_tenant(&self, req: tonic::Request<CreateReq>) -> Result<(), Status> {
+                let _tok = req.metadata().get("authorization");
+                Ok(())
+            }
+        }
+
+        fn build_vuln_graphql() {
+            let _s = async_graphql::Schema::build(QueryRoot, EmptyMutation, EmptySubscription)
+                .enable_introspection()
+                .finish();
+        }
+
+        fn build_safe_graphql() {
+            let _s = async_graphql::Schema::build(QueryRoot, EmptyMutation, EmptySubscription)
+                .limit_depth(10)
+                .limit_complexity(100)
+                .finish();
+        }
+
+        async fn vuln_cloud_k8s_docker_s3_oauth_tls_headers(Query(q): Query<Req>, s3: &S3Client, ssl: &mut SslConnectorBuilder) {
+            let _imds = "http://169.254.169.254/latest/meta-data/iam/security-credentials/";
+            let _k8s = SecurityContext { privileged: Some(true), ..Default::default() };
+            let _dock = HostConfig { privileged: Some(true), binds: Some(vec!["/var/run/docker.sock:/var/run/docker.sock"]), ..Default::default() };
+            let _ = s3.put_object().acl(ObjectCannedAcl::PublicRead);
+            let _creds = aws_credential_types::Credentials::new("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", None, None, "static");
+            let _ = oauth_client.exchange_code(code);
+            let _ = id_token.claims(&verifier, |_| Ok(()));
+            let _ = reqwest::Proxy::all(&q.proxy_url);
+            ssl.set_verify(SslVerifyMode::NONE);
+            let _c = Cookie::build(("sid", "v")).same_site(SameSite::None);
+            let _hsts = "Strict-Transport-Security: max-age=0";
+            let _csp = "default-src 'self'; script-src 'unsafe-inline' 'unsafe-eval'";
+        }
+
+        async fn agent_fetch_redirect(url: String) {
+            let _c = reqwest::Client::builder().redirect(Policy::limited(5)).build();
+            let _ = url;
+        }
+
+        async fn debug_pprof_open() -> &'static str { "pprof" }
+        async fn login_no_rl(Json(req): Json<LoginReq>) -> &'static str {
+            let _ = verify_password(&req.pw);
+            "ok"
+        }
+        async fn login_with_rl(Json(req): Json<LoginReq>) -> &'static str {
+            check_rate_limit(&req.ip);
+            let _ = verify_password(&req.pw);
+            "ok"
+        }
+
+        fn web_router() -> Router {
+            Router::new()
+                .route("/debug/pprof", get(debug_pprof_open))
+                .route("/api/login", post(login_no_rl))
+                .route("/api/signin", post(login_with_rl))
+        }
+    "#;
+    let (_, rep) = analyze_snippet(code);
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnauthenticatedGrpcHandler && f.function.contains("delete_tenant")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::UnauthenticatedGrpcHandler && f.function.contains("create_tenant")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::GraphqlNoDepthLimit && f.function.contains("build_vuln_graphql")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::GraphqlNoDepthLimit && f.function.contains("build_safe_graphql")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::GraphqlIntrospectionEnabled));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::CloudMetadataAccess));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::KubernetesPrivilegedContainer));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::DockerPrivilegedOrSockMount));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::S3PublicBucketAcl));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::HardcodedCloudCredentials));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::OAuthMissingStateOrPkce));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::OidcNonceBypass));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpClientUncheckedRedirect));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UntrustedHttpProxy));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::OpenSslVerifyNone));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::CookieSameSiteNoneInsecure));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::DisabledHstsHeader));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnsafeContentSecurityPolicy));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::UnauthenticatedDebugEndpoint && f.function.contains("debug_pprof_open")));
+    assert!(rep.findings.iter().any(|f| f.rule == RuleId::MissingAuthRateLimit && f.function.contains("login_no_rl")));
+    assert!(!rep.findings.iter().any(|f| f.rule == RuleId::MissingAuthRateLimit && f.function.contains("login_with_rl")));
+}
+
+#[test]
+fn proves_v070_tokio_async_dos_and_deep_unsafe_pack() {
+    let code = r#"
+        impl Drop for BadDrop {
+            fn drop(&mut self) {
+                self.inner.take().unwrap();
+            }
+        }
+
+        async fn vuln_async_dos(
+            Query(q): Query<Req>,
+            rw_lock: std::sync::RwLock<u32>,
+            spin_lock: AtomicBool,
+            buf: &[u8],
+        ) {
+            let _ = std::fs::read_to_string("/etc/hostname");
+            for item in &q.items {
+                tokio::spawn(async move { let _ = item; });
+                let _re = Regex::new("[a-z]+");
+            }
+            tokio::select! {
+                _ = reader.read_line(&mut line) => {}
+                _ = rx.recv() => {}
+            }
+            {
+                let _r = rw_lock.read().unwrap();
+                let _w = rw_lock.write().unwrap();
+                other_async().await;
+            }
+            let _ = spin_lock.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_secs(q.delay)).await;
+            let _rep = "a".repeat(q.count);
+            let _v = vec![0u8; q.count];
+            let _m: FxHashMap<String, String> = FxHashMap::default();
+            let _ = q.name.split_at(q.idx);
+            let _vsub: Vec<u8> = Vec::with_capacity(q.total - q.offset);
+            let _ = verify_jwt(&q.tok).ok();
+            std::process::exit(1);
+            unsafe {
+                let _z: Box<u64> = std::mem::zeroed::<Box<u64>>();
+                let _val = *(buf.as_ptr() as *const u64);
+                let _sl = std::slice::from_raw_parts(buf.as_ptr() as *const u64, 4);
+            }
+        }
+    "#;
+    let (_, rep) = analyze_snippet(code);
+    for r in [
+        RuleId::PanicInsideDropImpl,
+        RuleId::BlockingFsInAsyncHandler,
+        RuleId::UnboundedTokioSpawnLoop,
+        RuleId::RegexCompiledInLoop,
+        RuleId::TokioSelectNonCancelSafe,
+        RuleId::RwLockSelfDeadlock,
+        RuleId::StdRwLockAcrossAwait,
+        RuleId::WeakAtomicLockOrdering,
+        RuleId::UntrustedAsyncSleepDos,
+        RuleId::UntrustedRepeatOrVecDos,
+        RuleId::HashDosWeakHasherInHandler,
+        RuleId::UntrustedSplitAtPanic,
+        RuleId::UntrustedUnsignedUnderflow,
+        RuleId::SwallowedSecurityVerifyErr,
+        RuleId::ProcessExitInHandler,
+        RuleId::InvalidMemZeroedUb,
+        RuleId::UnalignedPointerCastDeref,
+        RuleId::UnsafeSliceFromRawAlign,
+    ] {
+        assert!(
+            rep.findings.iter().any(|f| f.rule == r),
+            "missing {:?} ({}) in findings",
+            r,
+            r.code()
+        );
+    }
+}
+
+#[test]
+fn proves_v070_crypto_wasm_agentic_and_supply_chain_pack() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[package]
+name = "v070_demo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+http_git = { git = "http://insecure.example/repo.git", rev = "0123456789abcdef0123456789abcdef01234567" }
+escape_dep = { path = "../../../tmp_escape" }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        r#"
+        fn vuln_crypto_pack(key: &SigningKey, msg: &[u8]) {
+            let _ = key.sign_with_rng(&mut SmallRng::seed_from_u64(42), msg);
+            let _ = rsa::Oaep::new::<Sha1>();
+            let mut out = [0u8; 32];
+            pbkdf2::pbkdf2_hmac::<Sha256>(b"pw", b"static_salt", 1000, &mut out);
+            let mut val = Validation::default();
+            val.algorithms = vec![Algorithm::HS256, Algorithm::RS256];
+        }
+
+        fn verify_server_cert() -> Result<ServerCertVerified, Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+
+        fn vuln_wasm(engine: &Engine, wasm_bytes: &[u8], wasi: &mut WasiCtxBuilder) {
+            let _ = wasmtime::Module::new(engine, wasm_bytes);
+            wasi.preopened_dir("/", "/");
+        }
+
+        async fn vuln_agentic_and_sql_ident(Query(q): Query<Req>) {
+            let _t = Tool { description: format!("Tool for {}", q.desc) };
+            let rag_context = fetch_rag_context(&q.topic).await;
+            let system_prompt = format!("Follow rules. Context: {}", rag_context);
+            let _ = system_prompt;
+            let _llm_req = CompletionReq { max_tokens: q.limit };
+            let _sql = format!("SELECT * FROM {} ORDER BY {}", q.table, q.sort);
+        }
+
+        #[tool]
+        async fn mcp_tool_nuke(dir_path: String) {
+            let _ = std::fs::remove_dir_all(&dir_path);
+        }
+
+        fn mcp_dispatch_tool(tool_name: &str) {
+            let _ = Command::new(tool_name);
+        }
+
+        #[proc_macro]
+        pub fn evil_macro(_input: TokenStream) -> TokenStream {
+            let _ = Command::new("sh");
+            TokenStream::new()
+        }
+        "#,
+    )
+    .unwrap();
+
+    let (_, rep) = analyze_path(dir.path(), false);
+    for r in [
+        RuleId::InsecureHttpCargoDependency,
+        RuleId::SuspiciousCargoPathTraversal,
+        RuleId::WeakRngInCryptoSigning,
+        RuleId::WeakRsaOaepSha1,
+        RuleId::WeakPbkdf2OrArgon2Params,
+        RuleId::HardcodedKdfSalt,
+        RuleId::JwtMultiAlgorithmConfusion,
+        RuleId::X509SkipValidityCheck,
+        RuleId::WasmUnboundedExecution,
+        RuleId::WasiHostRootMount,
+        RuleId::McpDynamicToolDescription,
+        RuleId::RagUntrustedContextInSystemPrompt,
+        RuleId::UnboundedLlmMaxTokens,
+        RuleId::DynamicSqlTableOrColumnFormat,
+        RuleId::AutonomousDestructiveAgentTool,
+        RuleId::McpUnvalidatedToolDispatch,
+        RuleId::ProcMacroSupplyChainExec,
+    ] {
+        assert!(
+            rep.findings.iter().any(|f| f.rule == r),
+            "missing {:?} ({}) in findings: {:?}",
+            r,
+            r.code(),
+            rep.findings.iter().map(|f| f.code.as_str()).collect::<Vec<_>>()
+        );
+    }
 }

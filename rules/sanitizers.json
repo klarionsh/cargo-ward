@@ -27,7 +27,30 @@
     "workspaceauth",
     "signedwebhook",
     "adminsession",
-    "staffuser"
+    "staffuser",
+    "authenticatedrequest",
+    "verifiedtoken",
+    "signedclaims",
+    "serviceauth",
+    "internalauth",
+    "basicauth",
+    "digestauth",
+    "oauthuser",
+    "oidcclaims",
+    "samlassertion",
+    "clientcert",
+    "spiffeid",
+    "cognitoclaims",
+    "firebaseuser",
+    "supabaseuser",
+    "workosuser",
+    "stytchsession",
+    "kindeclaims",
+    "auth0claims",
+    "grpcauth",
+    "interceptorauth",
+    "verifiedwebhook",
+    "hmacverified"
   ],
   "auth_functions": [
     "resolve_session",
@@ -62,7 +85,39 @@
     "verify_oauth_token",
     "require_mcp_auth",
     "verify_webhook_hmac",
-    "authenticate_request"
+    "authenticate_request",
+    "verify_bearer",
+    "verify_bearer_token",
+    "verify_session",
+    "verify_session_cookie",
+    "verify_api_secret",
+    "verify_client_cert",
+    "verify_mtls",
+    "verify_oidc_token",
+    "verify_id_token",
+    "verify_access_token",
+    "verify_cognito_jwt",
+    "verify_firebase_token",
+    "verify_clerk_jwt",
+    "verify_supabase_jwt",
+    "verify_cloudflare_access",
+    "verify_aws_sigv4",
+    "verify_paddle_signature",
+    "verify_twilio_signature",
+    "verify_linear_signature",
+    "verify_resend_signature",
+    "verify_paypal_signature",
+    "verify_discord_signature",
+    "verify_ed25519_signature",
+    "require_bearer",
+    "require_api_key",
+    "require_role",
+    "require_permission",
+    "require_scope",
+    "require_tenant",
+    "authorize_request",
+    "authorize_rpc",
+    "check_grpc_auth"
   ],
   "csrf_functions": [
     "verify_csrf",
@@ -78,7 +133,16 @@
     "require_same_origin",
     "verify_double_submit_cookie",
     "check_origin_header",
-    "assert_same_origin"
+    "assert_same_origin",
+    "validate_csrf_token",
+    "require_csrf_token",
+    "verify_xsrf",
+    "check_xsrf",
+    "verify_origin_header",
+    "validate_sec_fetch_site",
+    "require_origin_match",
+    "verify_state_token",
+    "verify_oauth_state"
   ],
   "sanitizers": [
     {
@@ -566,6 +630,240 @@
         "LLM_OUT"
       ],
       "reason": "LLM HTML output sanitization"
+    },
+    {
+      "pattern": "checked_sub(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "overflow-checked subtraction"
+    },
+    {
+      "pattern": "saturating_sub(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "saturating subtraction"
+    },
+    {
+      "pattern": "split_at_checked(",
+      "clears": [
+        "PANIC"
+      ],
+      "reason": "bounds-checked split_at_checked()"
+    },
+    {
+      "pattern": "get_checked(",
+      "clears": [
+        "PANIC"
+      ],
+      "reason": "bounds-checked access"
+    },
+    {
+      "pattern": "is_char_boundary(",
+      "clears": [
+        "PANIC"
+      ],
+      "reason": "UTF-8 char-boundary check"
+    },
+    {
+      "pattern": "clamp_delay(",
+      "clears": [
+        "SLEEP"
+      ],
+      "reason": "bounded async delay"
+    },
+    {
+      "pattern": "clamp_tokens(",
+      "clears": [
+        "TOKENS"
+      ],
+      "reason": "bounded LLM max_tokens"
+    },
+    {
+      "pattern": "sanitize_sql_ident",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "allowlisted SQL identifier"
+    },
+    {
+      "pattern": "quote_identifier",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "escaped SQL identifier"
+    },
+    {
+      "pattern": "validate_table_name",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "validated table identifier"
+    },
+    {
+      "pattern": "validate_column_name",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "validated column identifier"
+    },
+    {
+      "pattern": "validate_proxy_url",
+      "clears": [
+        "PROXY",
+        "SSRF"
+      ],
+      "reason": "validated proxy URL"
+    },
+    {
+      "pattern": "sanitize_markdown",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "sanitized markdown HTML"
+    },
+    {
+      "pattern": "ammonia::clean_text",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "ammonia text sanitization"
+    },
+    {
+      "pattern": "htmlescape::encode_minimal",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "HTML minimal escaping"
+    },
+    {
+      "pattern": "tera::escape_html",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "Tera HTML escaping"
+    },
+    {
+      "pattern": "handlebars::html_escape",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "Handlebars HTML escaping"
+    },
+    {
+      "pattern": "minijinja::escape_html",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "MiniJinja HTML escaping"
+    },
+    {
+      "pattern": "validate_upload_ext",
+      "clears": [
+        "UPLOAD"
+      ],
+      "reason": "strict upload extension allowlist"
+    },
+    {
+      "pattern": "sanitize_upload_name",
+      "clears": [
+        "UPLOAD",
+        "PATH"
+      ],
+      "reason": "sanitized upload filename"
+    },
+    {
+      "pattern": "uuid::Uuid::new_v4",
+      "clears": [
+        "UPLOAD",
+        "PATH",
+        "ALL_INPUT"
+      ],
+      "reason": "server-generated random UUID"
+    },
+    {
+      "pattern": "ulid::Ulid::new",
+      "clears": [
+        "UPLOAD",
+        "PATH",
+        "ALL_INPUT"
+      ],
+      "reason": "server-generated ULID"
+    },
+    {
+      "pattern": "nanoid::nanoid",
+      "clears": [
+        "UPLOAD",
+        "PATH",
+        "ALL_INPUT"
+      ],
+      "reason": "server-generated NanoID"
+    },
+    {
+      "pattern": "consume_fuel(true)",
+      "clears": [
+        "WASM"
+      ],
+      "reason": "WASM fuel metering enabled"
+    },
+    {
+      "pattern": "epoch_interruption(true)",
+      "clears": [
+        "WASM"
+      ],
+      "reason": "WASM epoch interruption enabled"
+    },
+    {
+      "pattern": "validate_rag_chunk",
+      "clears": [
+        "RAG",
+        "PROMPT"
+      ],
+      "reason": "RAG prompt delimiter isolation"
+    },
+    {
+      "pattern": "sanitize_prompt",
+      "clears": [
+        "RAG",
+        "PROMPT"
+      ],
+      "reason": "prompt injection sanitization"
+    },
+    {
+      "pattern": "verify_blake3",
+      "clears": [
+        "MODEL",
+        "PATH"
+      ],
+      "reason": "BLAKE3 integrity verification"
+    },
+    {
+      "pattern": "verify_cosign",
+      "clears": [
+        "MODEL"
+      ],
+      "reason": "Cosign cryptographic signature verification"
+    },
+    {
+      "pattern": "try_from(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "checked integer conversion"
+    },
+    {
+      "pattern": "usize::try_from(",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "checked usize conversion"
     }
   ]
 }

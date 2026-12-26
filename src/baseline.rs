@@ -69,12 +69,14 @@ pub fn apply_baseline(report: &mut VerificationReport, baseline: &BaselineFile, 
 /// Resolves changed file paths relative to `root` against a git ref (e.g. `origin/main` or `HEAD`).
 /// Combines committed diff (`git diff --name-only <ref>`) and untracked files (`git ls-files --others`).
 pub fn git_changed_files(root: &Path, git_ref: &str) -> Result<HashSet<PathBuf>, String> {
+    if git_ref.starts_with('-') {
+        return Err(format!("invalid git ref `{git_ref}` (cannot start with `-`)"));
+    }
     let mut changed = HashSet::new();
 
     // Find git repo top-level so paths resolve properly even when scanning a subdirectory
     let top_out = Command::new("git")
-        .arg("-C")
-        .arg(root)
+        .current_dir(root)
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .map_err(|e| format!("failed to invoke `git`: {e}"))?;
@@ -89,9 +91,8 @@ pub fn git_changed_files(root: &Path, git_ref: &str) -> Result<HashSet<PathBuf>,
 
     // Diff against `<git_ref>` (includes staged + unstaged working tree changes against the ref)
     let diff_out = Command::new("git")
-        .arg("-C")
-        .arg(&repo_root)
-        .args(["diff", "--name-only", "--diff-filter=ACMRTUXB", git_ref])
+        .current_dir(&repo_root)
+        .args(["diff", "--name-only", "--diff-filter=ACMRTUXB", git_ref, "--"])
         .output()
         .map_err(|e| format!("git diff failed: {e}"))?;
     if !diff_out.status.success() {
@@ -110,8 +111,7 @@ pub fn git_changed_files(root: &Path, git_ref: &str) -> Result<HashSet<PathBuf>,
 
     // Include untracked `.rs` and `Cargo.toml` files
     if let Ok(untracked) = Command::new("git")
-        .arg("-C")
-        .arg(&repo_root)
+        .current_dir(&repo_root)
         .args(["ls-files", "--others", "--exclude-standard"])
         .output()
     {
