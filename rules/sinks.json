@@ -420,13 +420,6 @@
     "safe_reason": "compile-time static NoSQL/Redis command"
   },
   {
-    "path": "meilisearch_sdk::indexes::Index::search",
-    "rule": "NO_SQL_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "compile-time static NoSQL/Redis command"
-  },
-  {
     "path": "fs::read",
     "rule": "PATH_TRAVERSAL",
     "arg_idx": 0,
@@ -3479,13 +3472,6 @@
     "safe_reason": "compile-time static OpenSearch query"
   },
   {
-    "path": "aws_sdk_dynamodb::Client::execute_statement",
-    "rule": "NO_SQL_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "compile-time static PartiQL statement"
-  },
-  {
     "path": "reqwest::blocking::Client::get",
     "rule": "SSRF",
     "arg_idx": 0,
@@ -4893,27 +4879,6 @@
     "safe_reason": "compile-time literal SQL"
   },
   {
-    "path": "aws_sdk_redshiftdata::Client::execute_statement",
-    "rule": "SQL_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "compile-time literal SQL"
-  },
-  {
-    "path": "aws_sdk_athena::Client::start_query_execution",
-    "rule": "SQL_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "compile-time literal SQL"
-  },
-  {
-    "path": "aws_sdk_rdsdata::Client::execute_statement",
-    "rule": "SQL_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "compile-time literal SQL"
-  },
-  {
     "path": "gluesql::prelude::Glue::execute",
     "rule": "SQL_INJECTION",
     "arg_idx": 0,
@@ -5073,13 +5038,6 @@
     "arg_idx": 0,
     "literal_proves_safe": true,
     "safe_reason": "compile-time static Algolia query"
-  },
-  {
-    "path": "lancedb::table::Table::query",
-    "rule": "NO_SQL_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "compile-time static LanceDB filter"
   },
   {
     "path": "milvus::client::Client::search",
@@ -8498,48 +8456,6 @@
     "safe_reason": "static PartiQL tx"
   },
   {
-    "path": "aws_sdk_ssm::Client::send_command",
-    "rule": "COMMAND_INJECTION",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "static SSM command"
-  },
-  {
-    "path": "aws_sdk_lambda::Client::invoke",
-    "rule": "SSRF",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "static Lambda function name"
-  },
-  {
-    "path": "aws_sdk_s3::Client::get_object",
-    "rule": "PATH_TRAVERSAL",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "static S3 object key"
-  },
-  {
-    "path": "aws_sdk_s3::Client::put_object",
-    "rule": "PATH_TRAVERSAL",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "static S3 object key"
-  },
-  {
-    "path": "aws_sdk_s3::Client::delete_object",
-    "rule": "PATH_TRAVERSAL",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "static S3 object key"
-  },
-  {
-    "path": "aws_sdk_s3::Client::copy_object",
-    "rule": "PATH_TRAVERSAL",
-    "arg_idx": 0,
-    "literal_proves_safe": true,
-    "safe_reason": "static S3 copy key"
-  },
-  {
     "path": "aws_sdk_sesv2::Client::send_email",
     "rule": "EMAIL_HEADER_INJECTION",
     "arg_idx": 0,
@@ -10757,5 +10673,2658 @@
     "arg_idx": 1,
     "literal_proves_safe": false,
     "safe_reason": ""
+  },
+  {
+    "path": "wasmtime_wasi::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime_wasi::p1::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime_wasi::p2::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime_wasi::preview1::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime_wasi::preview2::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasi_common::sync::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasi_common::tokio::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasi_cap_std_sync::WasiCtxBuilder::preopened_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer_wasix::WasiEnvBuilder::preopen_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer_wasix::WasiEnvBuilder::preopen_dirs",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer_wasix::WasiEnvBuilder::map_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer_wasix::WasiEnvBuilder::map_dirs",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer_wasi::WasiStateBuilder::preopen_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer_wasi::WasiStateBuilder::map_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "cap_std::fs_utf8::Dir::open_ambient_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime_wasi::Dir::open_ambient_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "extism::Manifest::with_allowed_path",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "extism::Manifest::with_allowed_paths",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "lunatic_runtime::state::DefaultProcessState::preopen_dir",
+    "rule": "WASI_PREOPEN_ROOT_DIR_ESCAPE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime::component::Component::new",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmtime::component::Component::from_file",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static component path"
+  },
+  {
+    "path": "wasmtime::component::Component::deserialize",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasmer::Module::from_binary",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "extism::PluginBuilder::new",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wasm3::Module::parse",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wazero::Runtime::compile_module",
+    "rule": "WASM_UNBOUNDED_EXECUTION",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::volatile_load",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::volatile_load",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::volatile_store",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::volatile_store",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::volatile_copy_memory",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::volatile_copy_memory",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::volatile_copy_nonoverlapping_memory",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::volatile_copy_nonoverlapping_memory",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::volatile_set_memory",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::volatile_set_memory",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "volatile::VolatilePtr::new",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "volatile::VolatilePtr::new_read_only",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "volatile::VolatilePtr::new_restricted",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "volatile::VolatileRef::from_mut_ref",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "vcell::VolatileCell::set",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "volatile_register::RW::write",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "volatile_register::WO::write",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tock_registers::interfaces::Writeable::set",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ral::write_reg",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "embedded_hal::spi::SpiBus::write",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "x86_64::instructions::port::Port::new",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "x86_64::instructions::port::PortWriteOnly::new",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "x86_64::instructions::port::PortReadOnly::new",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "nix::sys::mman::mmap",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "nix::sys::mman::mmap_anonymous",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::num::NonZeroU8::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroU16::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroU32::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroU64::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroU128::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroUsize::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroI8::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroI16::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroI32::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroI64::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroI128::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZeroIsize::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::num::NonZero::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroU8::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroU16::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroU32::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroU64::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroU128::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroUsize::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroI8::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroI16::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroI32::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroI64::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroI128::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZeroIsize::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "core::num::NonZero::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroU8::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroU16::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroU32::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroU64::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroU128::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroUsize::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroI8::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroI16::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroI32::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroI64::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroI128::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZeroIsize::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "NonZero::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant non-zero literal"
+  },
+  {
+    "path": "std::hint::assert_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::hint::assert_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "hint::assert_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::char::from_u32_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant Unicode scalar"
+  },
+  {
+    "path": "core::char::from_u32_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant Unicode scalar"
+  },
+  {
+    "path": "char::from_u32_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "constant Unicode scalar"
+  },
+  {
+    "path": "std::ptr::NonNull::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::NonNull::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "NonNull::new_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::assume",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::assume",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_add",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_add",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_sub",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_sub",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_mul",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_mul",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_div",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_div",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_rem",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_rem",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_shl",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_shl",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::intrinsics::unchecked_shr",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::intrinsics::unchecked_shr",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::alloc::Layout::from_size_align_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::alloc::Layout::from_size_align_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "alloc::alloc::Layout::from_size_align_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "Layout::from_size_align_unchecked",
+    "rule": "NON_ZERO_OR_UNREACHABLE_UNCHECKED_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ecow::EcoString::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "arcstr::ArcStr::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "bytestring::ByteString::from_bytes_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "bstr::ByteSlice::to_str_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "bstr::BStr::to_str_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "kstring::KString::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "hipstr::HipStr::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tendril::StrTendril::try_from_byte_slice_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "arrayvec::ArrayString::from_byte_string_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "smallstr::SmallString::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "flexstr::LocalStr::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "flexstr::SharedStr::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "beef::Cow::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wtf8::Wtf8Buf::from_bytes_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "os_str_bytes::RawOsStr::from_raw_bytes_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "http::HeaderValue::from_maybe_shared_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "http::uri::PathAndQuery::from_maybe_shared_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "http::uri::Authority::from_maybe_shared_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "http::uri::Scheme::from_maybe_shared_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_json::value::RawValue::from_string_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "sonic_rs::from_slice_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "simd_json::from_slice_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "nom::str::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "actix_web::web::Bytes::from_utf8_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ustr::Ustr::from_existing_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "lasso::Rodeo::resolve_unchecked",
+    "rule": "STR_FROM_UTF8_UNCHECKED_UNTRUSTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "wax::Glob::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time wax glob"
+  },
+  {
+    "path": "wax::any",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time wax glob"
+  },
+  {
+    "path": "wax::build",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time wax glob"
+  },
+  {
+    "path": "globset::GlobBuilder::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time globset"
+  },
+  {
+    "path": "globwalk::glob",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time globwalk"
+  },
+  {
+    "path": "globwalk::glob_from_root",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time globwalk"
+  },
+  {
+    "path": "globwalk::GlobWalkerBuilder::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time globwalk"
+  },
+  {
+    "path": "globwalk::GlobWalkerBuilder::from_patterns",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time globwalk"
+  },
+  {
+    "path": "glob_match::glob_match",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time glob_match"
+  },
+  {
+    "path": "fast_glob::glob_match",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time fast_glob"
+  },
+  {
+    "path": "wildmatch::WildMatch::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time wildmatch"
+  },
+  {
+    "path": "wildflower::Pattern::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time wildflower"
+  },
+  {
+    "path": "ignore::overrides::OverrideBuilder::add",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static ignore override glob"
+  },
+  {
+    "path": "ignore::gitignore::GitignoreBuilder::add_line",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static gitignore rule"
+  },
+  {
+    "path": "regex_automata::meta::Regex::new_many",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time regex"
+  },
+  {
+    "path": "regex_automata::dfa::regex::Regex::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time regex"
+  },
+  {
+    "path": "regex_automata::hybrid::regex::Regex::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time regex"
+  },
+  {
+    "path": "regex_automata::nfa::thompson::Compiler::build",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time regex"
+  },
+  {
+    "path": "hyperscan::Pattern::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time pattern"
+  },
+  {
+    "path": "grep_regex::RegexMatcher::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time regex"
+  },
+  {
+    "path": "grep_regex::RegexMatcherBuilder::build",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time regex"
+  },
+  {
+    "path": "grep_pcre2::RegexMatcher::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time pcre2"
+  },
+  {
+    "path": "bstr_glob::Glob::new",
+    "rule": "UNBOUNDED_REGEX_OR_GLOB_INPUT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static compile-time glob"
+  },
+  {
+    "path": "rhai::Engine::eval_expression",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Rhai expression"
+  },
+  {
+    "path": "rhai::Engine::eval_ast",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "rhai::Engine::compile_expression",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Rhai expression"
+  },
+  {
+    "path": "rhai::Engine::run",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Rhai script"
+  },
+  {
+    "path": "rhai::Engine::run_with_scope",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static Rhai script"
+  },
+  {
+    "path": "rlua::Context::load",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Lua literal"
+  },
+  {
+    "path": "deno_core::JsRuntime::execute_script_static",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS literal"
+  },
+  {
+    "path": "quickjs_rs::Context::eval",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS literal"
+  },
+  {
+    "path": "quickjs_rs::Context::eval_as",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS literal"
+  },
+  {
+    "path": "rquickjs::Ctx::eval",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS literal"
+  },
+  {
+    "path": "rquickjs::Module::declare",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static JS literal"
+  },
+  {
+    "path": "pyo3::Python::run",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Python literal"
+  },
+  {
+    "path": "pyo3::Python::eval",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Python literal"
+  },
+  {
+    "path": "pyo3::types::PyModule::from_code",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static Python literal"
+  },
+  {
+    "path": "pyo3::types::PyModule::from_code_bound",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static Python literal"
+  },
+  {
+    "path": "rune::prepare",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "langchain_rust::tools::CommandExecutor::run",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static command"
+  },
+  {
+    "path": "langchain_rust::tools::SqlDatabase::query",
+    "rule": "LLM_OUTPUT_TO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQL"
+  },
+  {
+    "path": "langchain_rust::tools::Postgres::query",
+    "rule": "LLM_OUTPUT_TO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQL"
+  },
+  {
+    "path": "langchain_rust::tools::Sqlite::query",
+    "rule": "LLM_OUTPUT_TO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQL"
+  },
+  {
+    "path": "kalosm::language::Task::run",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static task prompt"
+  },
+  {
+    "path": "kalosm_language::tool::CodeTool::run",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static tool call"
+  },
+  {
+    "path": "mistralrs::Model::send_chat_request",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static prompt"
+  },
+  {
+    "path": "mistralrs::Model::stream_chat_request",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static prompt"
+  },
+  {
+    "path": "rig::agent::Agent::prompt",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static prompt"
+  },
+  {
+    "path": "rig::agent::Agent::chat",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static prompt"
+  },
+  {
+    "path": "lancedb::query::VectorQuery::only_if",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB SQL filter"
+  },
+  {
+    "path": "lancedb::query::Query::only_if",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB SQL filter"
+  },
+  {
+    "path": "lancedb::table::Table::delete",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB delete predicate"
+  },
+  {
+    "path": "lancedb::table::UpdateBuilder::only_if",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB update predicate"
+  },
+  {
+    "path": "lancedb::table::Table::count_rows",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB filter"
+  },
+  {
+    "path": "lancedb::table::Table::merge_insert",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static merge column"
+  },
+  {
+    "path": "meilisearch_sdk::search::SearchQuery::with_filter",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Meilisearch filter"
+  },
+  {
+    "path": "meilisearch_sdk::documents::DocumentDeletionQuery::with_filter",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Meilisearch delete filter"
+  },
+  {
+    "path": "milvus::query::SearchOptions::with_expr",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Milvus expr"
+  },
+  {
+    "path": "milvus::collection::Collection::query",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Milvus expr"
+  },
+  {
+    "path": "milvus::collection::Collection::delete",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Milvus expr"
+  },
+  {
+    "path": "weaviate_community::query::GetBuilder::with_where",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Weaviate where"
+  },
+  {
+    "path": "weaviate_community::query::AggregateBuilder::with_where",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Weaviate where"
+  },
+  {
+    "path": "weaviate_community::query::RawQuery::new",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Weaviate GraphQL"
+  },
+  {
+    "path": "pinecone_sdk::pinecone::Index::query",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Pinecone filter"
+  },
+  {
+    "path": "typesense::client::Documents::search",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Typesense filter"
+  },
+  {
+    "path": "opensearch::SearchParts::Index",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static OpenSearch index"
+  },
+  {
+    "path": "elasticsearch::SearchParts::Index",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Elasticsearch index"
+  },
+  {
+    "path": "langchain_rust::vectorstore::pgvector::Store::similarity_search",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static filter"
+  },
+  {
+    "path": "langchain_rust::vectorstore::qdrant::Store::similarity_search",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static filter"
+  },
+  {
+    "path": "langchain_rust::vectorstore::sqlite_vss::Store::similarity_search",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static filter"
+  },
+  {
+    "path": "langchain_rust::vectorstore::surrealdb::Store::similarity_search",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static filter"
+  },
+  {
+    "path": "langchain_rust::vectorstore::opensearch::Store::similarity_search",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static filter"
+  },
+  {
+    "path": "langchain_rust::vectorstore::VecStoreOptions::with_filters",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static filter"
+  },
+  {
+    "path": "mistralrs::LoraModelBuilder::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static adapter id"
+  },
+  {
+    "path": "mistralrs::XLoraModelBuilder::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static adapter id"
+  },
+  {
+    "path": "mistralrs::DiffusionModelBuilder::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static model id"
+  },
+  {
+    "path": "mistralrs::IsqModelBuilder::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static model id"
+  },
+  {
+    "path": "kalosm::language::LlamaSource::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static model source"
+  },
+  {
+    "path": "kalosm_llama::LlamaSource::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static model source"
+  },
+  {
+    "path": "kalosm_llama::FileSource::HuggingFace",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF source"
+  },
+  {
+    "path": "kalosm_common::FileSource::Remote",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "kalosm::language::FileSource::Remote",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "kalosm_sound::WhisperSource::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static whisper source"
+  },
+  {
+    "path": "kalosm_vision::WuerstchenSource::new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static vision source"
+  },
+  {
+    "path": "hf_hub::api::sync::Api::model",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF model"
+  },
+  {
+    "path": "hf_hub::api::tokio::Api::model",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF model"
+  },
+  {
+    "path": "hf_hub::api::sync::ApiRepo::download",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF file"
+  },
+  {
+    "path": "hf_hub::api::tokio::ApiRepo::download",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF file"
+  },
+  {
+    "path": "llm::load_dynamic",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static model path"
+  },
+  {
+    "path": "fastembed::TextEmbedding::try_new",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "ort::session::builder::SessionBuilder::commit_from_url",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "tract_onnx::onnx",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static ONNX path"
+  },
+  {
+    "path": "kube::Api::patch",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static K8s patch"
+  },
+  {
+    "path": "kube::Api::patch_status",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static K8s patch"
+  },
+  {
+    "path": "kube::Api::create",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static K8s resource"
+  },
+  {
+    "path": "kube::Api::replace",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static K8s resource"
+  },
+  {
+    "path": "kube::Api::delete",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static K8s resource"
+  },
+  {
+    "path": "kube::Client::request_text",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static K8s API path"
+  },
+  {
+    "path": "tonic::transport::Endpoint::new",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static gRPC endpoint"
+  },
+  {
+    "path": "tonic::metadata::MetadataValue::try_from",
+    "rule": "HTTP_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static gRPC metadata"
+  },
+  {
+    "path": "async_graphql::Request::new",
+    "rule": "GRAPHQL_DYNAMIC_QUERY_FORMAT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static GraphQL query"
+  },
+  {
+    "path": "juniper::execute",
+    "rule": "GRAPHQL_DYNAMIC_QUERY_FORMAT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static GraphQL query"
+  },
+  {
+    "path": "juniper::execute_sync",
+    "rule": "GRAPHQL_DYNAMIC_QUERY_FORMAT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static GraphQL query"
+  },
+  {
+    "path": "cynic::http::ReqwestExt::run_graphql",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static GraphQL client"
+  },
+  {
+    "path": "fred::clients::RedisClient::eval",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Lua script"
+  },
+  {
+    "path": "fred::clients::RedisClient::evalsha",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Lua SHA"
+  },
+  {
+    "path": "fred::clients::RedisClient::custom_raw",
+    "rule": "REDIS_RAW_RESP_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RESP cmd"
+  },
+  {
+    "path": "rustis::commands::ScriptingCommands::eval_ro",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Lua script"
+  },
+  {
+    "path": "rustis::client::Client::send",
+    "rule": "REDIS_RAW_RESP_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Redis command"
+  },
+  {
+    "path": "aragog::query::Query::raw",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static AQL query"
+  },
+  {
+    "path": "couch_rs::database::Database::find_raw",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Mango query"
+  },
+  {
+    "path": "firestore::FirestoreDb::fluent",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Firestore query"
+  },
+  {
+    "path": "cel_parser::parse",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CEL expression"
+  },
+  {
+    "path": "xpath_reader::Reader::from_str",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static XML"
+  },
+  {
+    "path": "quick_xml::de::from_reader",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "serde_xml_rs::from_reader",
+    "rule": "XML_XXE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "cmark_gfm::to_html",
+    "rule": "UNSANITIZED_MARKDOWN_HTML",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Markdown"
+  },
+  {
+    "path": "nyquest::Client::request",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "path": "compio::fs::remove_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static path"
+  },
+  {
+    "path": "compio::fs::remove_dir_all",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static path"
+  },
+  {
+    "path": "tokio_uring::fs::remove_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static path"
+  },
+  {
+    "path": "tokio_uring::fs::remove_dir_all",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static path"
+  },
+  {
+    "path": "object_store::ObjectStore::get",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static object path"
+  },
+  {
+    "path": "object_store::ObjectStore::put",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static object path"
+  },
+  {
+    "path": "object_store::ObjectStore::delete",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static object path"
+  },
+  {
+    "path": "reqwest_websocket::RequestBuilderExt::upgrade",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "xshell::cmd",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static xshell cmd"
+  },
+  {
+    "path": "compio::process::Command::new",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static binary"
+  },
+  {
+    "path": "rustix::process::execve",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static binary"
+  },
+  {
+    "path": "rkyv::archived_value",
+    "rule": "UNCHECKED_ZERO_COPY_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "alloy_provider::ProviderBuilder::connect_http",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RPC URL"
+  },
+  {
+    "path": "alloy::providers::ProviderBuilder::connect_http",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RPC URL"
+  },
+  {
+    "path": "alloy::providers::ProviderBuilder::connect_ws",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RPC WS URL"
+  },
+  {
+    "path": "alloy_rpc_client::ClientBuilder::http",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RPC URL"
+  },
+  {
+    "path": "ethers::providers::Provider::try_from",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RPC URL"
+  },
+  {
+    "path": "solana_client::rpc_client::RpcClient::new",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Solana RPC URL"
+  },
+  {
+    "path": "solana_client::nonblocking::rpc_client::RpcClient::new",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Solana RPC URL"
+  },
+  {
+    "path": "jsonrpsee::http_client::HttpClientBuilder::build",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JSON-RPC URL"
+  },
+  {
+    "path": "jsonrpsee::ws_client::WsClientBuilder::build",
+    "rule": "UNTRUSTED_WEB_SOCKET_CONNECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static JSON-RPC WS URL"
+  },
+  {
+    "path": "mcp_core::transport::StdioTransport::new",
+    "rule": "MCP_STDIO_TRANSPORT_COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static MCP command"
+  },
+  {
+    "path": "rust_mcp_sdk::StdioTransport::new",
+    "rule": "MCP_STDIO_TRANSPORT_COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static MCP command"
+  },
+  {
+    "path": "genai::chat::ChatRequest::from_system",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static system prompt"
+  },
+  {
+    "path": "langchain_rust::prompt::HumanMessagePromptTemplate::new",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static prompt template"
+  },
+  {
+    "path": "langchain_rust::prompt::SystemMessagePromptTemplate::new",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static system template"
+  },
+  {
+    "path": "std::ptr::slice_from_raw_parts",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::slice_from_raw_parts",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_READ",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::ptr::slice_from_raw_parts_mut",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "core::ptr::slice_from_raw_parts_mut",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "std::alloc::alloc_zeroed",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "alloc::alloc::alloc_zeroed",
+    "rule": "UNBOUNDED_ALLOCATION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::chdir",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static path"
+  },
+  {
+    "path": "libc::chroot",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static path"
+  },
+  {
+    "path": "libc::mount",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static mount path"
+  },
+  {
+    "path": "libc::ptrace",
+    "rule": "UNSAFE_TAINTED_REACH",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libc::ioctl",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "mail_builder::MessageBuilder::from",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static sender"
+  },
+  {
+    "path": "resend_rs::types::CreateEmailBaseOptions::new",
+    "rule": "EMAIL_HEADER_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static subject"
+  },
+  {
+    "path": "csv::Writer::write_record",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CSV row"
+  },
+  {
+    "path": "csv::Writer::write_field",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CSV field"
+  },
+  {
+    "path": "csv_async::AsyncWriter::write_record",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static CSV row"
+  },
+  {
+    "path": "rust_xlsxwriter::Worksheet::write_string",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static Excel cell"
+  },
+  {
+    "path": "rust_xlsxwriter::Worksheet::write_formula",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 2,
+    "literal_proves_safe": true,
+    "safe_reason": "static Excel formula"
+  },
+  {
+    "path": "umya_spreadsheet::Cell::set_value",
+    "rule": "CSV_FORMULA_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static spreadsheet cell"
+  },
+  {
+    "path": "leptos::html::InnerHtml",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static inner HTML"
+  },
+  {
+    "path": "web_sys::Element::set_inner_html",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static DOM HTML"
+  },
+  {
+    "path": "web_sys::Element::set_outer_html",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static DOM HTML"
+  },
+  {
+    "path": "web_sys::Element::insert_adjacent_html",
+    "rule": "HTML_XSS",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static DOM HTML"
+  },
+  {
+    "path": "web_sys::Document::write",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static DOM write"
+  },
+  {
+    "path": "web_sys::Location::set_href",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static href"
+  },
+  {
+    "path": "web_sys::Location::assign",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static href"
+  },
+  {
+    "path": "web_sys::Location::replace",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static href"
+  },
+  {
+    "path": "web_sys::Window::open_with_url",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static window URL"
+  },
+  {
+    "path": "azure_storage_blobs::prelude::BlobClient::put_block_blob",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Azure blob"
+  },
+  {
+    "path": "azure_storage_blobs::prelude::BlobClient::get_content",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Azure blob"
+  },
+  {
+    "path": "azure_security_keyvault::SecretClient::get",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static KeyVault secret"
+  },
+  {
+    "path": "aya::Ebpf::load_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static eBPF ELF path"
+  },
+  {
+    "path": "aya::Bpf::load_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static eBPF ELF path"
+  },
+  {
+    "path": "aya::Ebpf::load",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya::Bpf::load",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "libbpf_rs::ObjectBuilder::open_file",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static BPF object path"
+  },
+  {
+    "path": "libbpf_rs::ObjectBuilder::open_memory",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_probe_read_user",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_probe_read_kernel",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_probe_read_user_buf",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_probe_read_kernel_buf",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_probe_write_user",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_xdp_adjust_head",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "aya_ebpf::helpers::bpf_xdp_adjust_tail",
+    "rule": "UNSAFE_MMIO_UNBOUNDED_OFFSET",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "langchain_rust::chain::SQLDatabaseChain::invoke",
+    "rule": "LLM_OUTPUT_TO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQL chain"
+  },
+  {
+    "path": "langchain_rust::agent::AgentExecutor::invoke",
+    "rule": "AGENT_TOOL_ARBITRARY_EVAL_OR_CODE_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static agent prompt"
+  },
+  {
+    "path": "langchain_rust::tools::HttpRequest::run",
+    "rule": "LLM_OUTPUT_TO_SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HTTP request"
+  },
+  {
+    "path": "langchain_rust::tools::WebScraper::run",
+    "rule": "LLM_OUTPUT_TO_SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static scrape URL"
+  },
+  {
+    "path": "kalosm::language::Url::parse",
+    "rule": "LLM_OUTPUT_TO_SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static URL"
+  },
+  {
+    "path": "kalosm_language::context::DocumentFolder::try_from",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static doc dir"
+  },
+  {
+    "path": "kalosm_language::context::Page::crawl",
+    "rule": "LLM_OUTPUT_TO_SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static crawl URL"
+  },
+  {
+    "path": "mistralrs::ModelBuilder::from_gguf",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static GGUF path"
+  },
+  {
+    "path": "mistralrs::GgufModelBuilder::with_tok_model_id",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static tokenizer ID"
+  },
+  {
+    "path": "meilisearch_sdk::client::Client::new",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Meilisearch URL"
+  },
+  {
+    "path": "aws_sdk_s3::operation::get_object::builders::GetObjectFluentBuilder::key",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static S3 key"
+  },
+  {
+    "path": "aws_sdk_s3::operation::put_object::builders::PutObjectFluentBuilder::key",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static S3 key"
+  },
+  {
+    "path": "aws_sdk_s3::operation::delete_object::builders::DeleteObjectFluentBuilder::key",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static S3 key"
+  },
+  {
+    "path": "aws_sdk_s3::operation::copy_object::builders::CopyObjectFluentBuilder::copy_source",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static S3 copy source"
+  },
+  {
+    "path": "aws_sdk_s3::operation::create_multipart_upload::builders::CreateMultipartUploadFluentBuilder::key",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static S3 key"
+  },
+  {
+    "path": "aws_sdk_athena::operation::start_query_execution::builders::StartQueryExecutionFluentBuilder::query_string",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Athena SQL"
+  },
+  {
+    "path": "aws_sdk_redshiftdata::operation::execute_statement::builders::ExecuteStatementFluentBuilder::sql",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Redshift SQL"
+  },
+  {
+    "path": "aws_sdk_rdsdata::operation::execute_statement::builders::ExecuteStatementFluentBuilder::sql",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static RDS Data SQL"
+  },
+  {
+    "path": "aws_sdk_dynamodb::operation::execute_statement::builders::ExecuteStatementFluentBuilder::statement",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static PartiQL"
+  },
+  {
+    "path": "aws_sdk_lambda::operation::invoke::builders::InvokeFluentBuilder::function_name",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Lambda function"
+  },
+  {
+    "path": "aws_sdk_ssm::operation::send_command::builders::SendCommandFluentBuilder::document_name",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SSM document"
+  },
+  {
+    "path": "aws_sdk_sts::operation::assume_role::builders::AssumeRoleFluentBuilder::role_arn",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static role ARN"
+  },
+  {
+    "path": "aws_sdk_sts::operation::assume_role_with_web_identity::builders::AssumeRoleWithWebIdentityFluentBuilder::role_arn",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static role ARN"
+  },
+  {
+    "path": "aws_sdk_sqs::operation::send_message::builders::SendMessageFluentBuilder::queue_url",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SQS URL"
+  },
+  {
+    "path": "aws_sdk_sns::operation::publish::builders::PublishFluentBuilder::topic_arn",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SNS ARN"
+  },
+  {
+    "path": "aws_sdk_secretsmanager::operation::get_secret_value::builders::GetSecretValueFluentBuilder::secret_id",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static secret ID"
+  },
+  {
+    "path": "aws_sdk_secretsmanager::operation::put_secret_value::builders::PutSecretValueFluentBuilder::secret_id",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static secret ID"
+  },
+  {
+    "path": "aws_sdk_kms::operation::decrypt::builders::DecryptFluentBuilder::key_id",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static KMS key"
+  },
+  {
+    "path": "aws_sdk_kms::operation::sign::builders::SignFluentBuilder::key_id",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static KMS key"
+  },
+  {
+    "path": "aws_sdk_iam::operation::attach_role_policy::builders::AttachRolePolicyFluentBuilder::policy_arn",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static IAM policy"
+  },
+  {
+    "path": "aws_sdk_iam::operation::put_role_policy::builders::PutRolePolicyFluentBuilder::policy_document",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static IAM policy"
+  },
+  {
+    "path": "aws_sdk_sfn::operation::start_execution::builders::StartExecutionFluentBuilder::state_machine_arn",
+    "rule": "COMMAND_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static SFN ARN"
+  },
+  {
+    "path": "aws_sdk_bedrockruntime::operation::invoke_model::builders::InvokeModelFluentBuilder::body",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Bedrock body"
+  },
+  {
+    "path": "aws_sdk_bedrockruntime::operation::converse::builders::ConverseFluentBuilder::system",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Bedrock system"
+  },
+  {
+    "path": "qdrant_client::qdrant::Filter::from_json",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Qdrant JSON filter"
+  },
+  {
+    "path": "qdrant_client::qdrant::Query::from_raw",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Qdrant raw query"
+  },
+  {
+    "path": "lancedb::query::VectorQuery::select",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB projection"
+  },
+  {
+    "path": "lancedb::query::Query::select",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB projection"
+  },
+  {
+    "path": "lancedb::table::UpdateBuilder::column",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "static LanceDB update expr"
+  },
+  {
+    "path": "meilisearch_sdk::search::SearchQuery::with_matching_strategy",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static strategy"
+  },
+  {
+    "path": "meilisearch_sdk::search::SearchQuery::with_sort",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static sort field"
+  },
+  {
+    "path": "meilisearch_sdk::documents::DocumentDeletionQuery::with_array_filter",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static delete filter"
+  },
+  {
+    "path": "tantivy::query::QueryParser::parse_query_lenient",
+    "rule": "VECTOR_DB_FILTER_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static Tantivy query"
+  },
+  {
+    "path": "fastembed::TextEmbedding::try_new_from_url",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "path": "hf_hub::api::sync::ApiBuilder::with_endpoint",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF endpoint"
+  },
+  {
+    "path": "hf_hub::api::tokio::ApiBuilder::with_endpoint",
+    "rule": "UNVALIDATED_MODEL_WEIGHT_DOWNLOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "static HF endpoint"
   }
 ]

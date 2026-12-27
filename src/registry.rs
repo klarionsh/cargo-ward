@@ -330,7 +330,7 @@ impl RuleRegistry {
                 + self.auth_functions.len()
                 + self.csrf_functions.len()
                 + self.sanitizers.len(),
-            structural_matchers: 381,
+            structural_matchers: 435,
         }
     }
 

@@ -112,7 +112,43 @@
     "rustls::SignatureScheme::RSA_PKCS1_SHA1",
     "rustls::SignatureScheme::ECDSA_SHA1_Legacy",
     "x509_parser::oid_registry::OID_PKCS1_SHA1WITHRSA",
-    "x509_parser::oid_registry::OID_PKCS1_MD5WITHRSA"
+    "x509_parser::oid_registry::OID_PKCS1_MD5WITHRSA",
+    "sha1::Sha1::new_with_init",
+    "md5::Md5::new_with_init",
+    "md5::Digest::compute",
+    "aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY::new",
+    "aws_lc_rs::signature::RSA_PKCS1_SHA1",
+    "aws_lc_rs::signature::ECDSA_SHA1_LEGACY",
+    "ring::signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY",
+    "ring::signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY",
+    "openssl::hash::MessageDigest::rmd160",
+    "openssl::rsa::Padding::PKCS1_PSS_SHA1",
+    "rsa::pkcs1v15::VerifyingKey::<Sha1>::new",
+    "rsa::pkcs1v15::VerifyingKey::<Md5>::new",
+    "rsa::pkcs1v15::SigningKey::<Md5>::new",
+    "rsa::pss::VerifyingKey::<Sha1>::new",
+    "rsa::pss::BlindedSigningKey::<Sha1>::new",
+    "jsonwebtoken::Algorithm::None",
+    "sha1_smol::Sha1::new_with_bytes",
+    "md5_digest::Md5::new",
+    "fast_md5::md5",
+    "ripemd160::Ripemd160::new",
+    "ripemd160::Ripemd160::digest",
+    "md2::Md2::chain_update",
+    "tiger::Tiger::chain_update",
+    "tiger::Tiger2::new",
+    "tiger::Tiger2::digest",
+    "gost94::Gost94CryptoPro::new",
+    "gost94::Gost94UA::new",
+    "fsb::Fsb160::new",
+    "jh::Jh224::new",
+    "shabal::Shabal192::new",
+    "sm3_legacy::Sm3::new",
+    "rustls::SignatureScheme::RSA_PKCS1_MD5",
+    "x509_parser::oid_registry::OID_DSA_WITH_SHA1",
+    "x509_parser::oid_registry::OID_SIG_ECDSA_WITH_SHA1",
+    "cms::digest::OID_SHA1",
+    "pkcs8::digest::OID_SHA1"
   ],
   "weak_ciphers": [
     "Des::new",
@@ -236,7 +272,60 @@
     "openssl::symm::Cipher::cast5_cfb64",
     "openssl::symm::Cipher::cast5_ofb",
     "openssl::symm::Cipher::idea_cfb64",
-    "openssl::symm::Cipher::idea_ofb"
+    "openssl::symm::Cipher::idea_ofb",
+    "openssl::symm::Cipher::aes_128_xts_weak",
+    "openssl::symm::Cipher::rc4_hmac_md5_legacy",
+    "openssl::symm::Cipher::rc5_32_12_16_ecb",
+    "openssl::symm::Cipher::rc5_32_12_16_cbc",
+    "openssl::symm::Cipher::rc2_ecb_legacy",
+    "openssl::symm::Cipher::bf_ofb64",
+    "openssl::symm::Cipher::cast5_ofb64",
+    "openssl::symm::Cipher::idea_ofb64",
+    "openssl::ssl::SslVersion::SSL3",
+    "openssl::ssl::SslVersion::TLS1",
+    "openssl::ssl::SslVersion::TLS1_1",
+    "native_tls::Protocol::Tlsv10",
+    "native_tls::Protocol::Tlsv11",
+    "rustls::version::TLS10",
+    "rustls::version::TLS11",
+    "aes::Aes192::encrypt_block_ecb",
+    "aes::Aes192::decrypt_block_ecb",
+    "ecb::Encryptor::<Aes128>::new",
+    "ecb::Encryptor::<Aes192>::new",
+    "ecb::Encryptor::<Aes256>::new",
+    "ecb::Decryptor::<Aes128>::new",
+    "ecb::Decryptor::<Aes192>::new",
+    "ecb::Decryptor::<Aes256>::new",
+    "ecb::Encryptor::<Des>::new",
+    "ecb::Encryptor::<TdesEde3>::new",
+    "ecb::Encryptor::<Blowfish>::new",
+    "cbc::Encryptor::<Des>::new",
+    "cbc::Encryptor::<TdesEde2>::new",
+    "cbc::Encryptor::<Blowfish>::new",
+    "cbc::Encryptor::<Rc2>::new",
+    "cbc::Encryptor::<Idea>::new",
+    "cbc::Encryptor::<Cast5>::new",
+    "des::Des::decrypt_block",
+    "des::TdesEde2::encrypt_block",
+    "des::TdesEde2::decrypt_block",
+    "des::TdesEde3::decrypt_block",
+    "blowfish::Blowfish::decrypt_block",
+    "blowfish::BlowfishLE::new",
+    "blowfish::BlowfishBE::new",
+    "rc2::Rc2::new_with_eff_key_len",
+    "rc4::Rc4::new_from_key",
+    "speck::Speck64::new",
+    "simon::Simon64::new",
+    "present::Present80::new",
+    "misty1::Misty1::new",
+    "shacal2::Shacal2Ecb::new",
+    "serpent::SerpentEcb::new",
+    "botan::Cipher::new_des",
+    "botan::Cipher::new_rc4",
+    "mbedtls::cipher::raw::CipherId::Des",
+    "mbedtls::cipher::raw::CipherId::Des3",
+    "mbedtls::cipher::raw::CipherId::Arc4",
+    "mbedtls::cipher::raw::CipherId::Blowfish"
   ],
   "db_uri_schemes": [
     [
@@ -610,6 +699,82 @@
     [
       "pgvector://",
       "pgvector PostgreSQL URI with embedded password"
+    ],
+    [
+      "garnet://",
+      "Garnet cache URI with embedded password"
+    ],
+    [
+      "keydb://",
+      "KeyDB connection URI with embedded password"
+    ],
+    [
+      "surreal+ws://",
+      "SurrealDB WebSocket URI with embedded password"
+    ],
+    [
+      "surreal+wss://",
+      "SurrealDB secure WebSocket URI with embedded password"
+    ],
+    [
+      "dgraph://",
+      "Dgraph URI with embedded password"
+    ],
+    [
+      "etcd://",
+      "etcd cluster URI with embedded password"
+    ],
+    [
+      "vault://",
+      "HashiCorp Vault URI with embedded token"
+    ],
+    [
+      "minio://",
+      "MinIO object store URI with embedded credentials"
+    ],
+    [
+      "meilisearch://",
+      "Meilisearch URI with embedded master key"
+    ],
+    [
+      "typesense://",
+      "Typesense URI with embedded API key"
+    ],
+    [
+      "questdb://",
+      "QuestDB URI with embedded password"
+    ],
+    [
+      "timescale://",
+      "TimescaleDB URI with embedded password"
+    ],
+    [
+      "databricks://",
+      "Databricks SQL URI with embedded token"
+    ],
+    [
+      "cratedb://",
+      "CrateDB URI with embedded password"
+    ],
+    [
+      "risingwave://",
+      "RisingWave URI with embedded password"
+    ],
+    [
+      "starrocks://",
+      "StarRocks URI with embedded password"
+    ],
+    [
+      "doris://",
+      "Apache Doris URI with embedded password"
+    ],
+    [
+      "chdb://",
+      "chDB URI with embedded password"
+    ],
+    [
+      "solace://",
+      "Solace PubSub+ URI with embedded password"
     ]
   ]
 }

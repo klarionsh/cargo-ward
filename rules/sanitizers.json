@@ -106,7 +106,27 @@
     "authenticatedtenant",
     "secureclientip",
     "signedcookiejar",
-    "privatecookiejar"
+    "privatecookiejar",
+    "tonicauthinterceptor",
+    "grpcauthlayer",
+    "grpcauthcontext",
+    "kubeauthcontext",
+    "awssigv4auth",
+    "graphqlauthguard",
+    "graphqlsession",
+    "asyncgraphqlauth",
+    "tenantguard",
+    "sessiontenant",
+    "workspacesession",
+    "agentauthcontext",
+    "verifiedagentcaller",
+    "signedrpcclient",
+    "mtlspeeridentity",
+    "spiffeworkloadid",
+    "authenticatedgrpc",
+    "verifiedgraphqluser",
+    "financialauth",
+    "walletsignerauth"
   ],
   "auth_functions": [
     "resolve_session",
@@ -227,7 +247,27 @@
     "check_access",
     "check_permission",
     "check_read_access",
-    "check_write_access"
+    "check_write_access",
+    "verify_tonic_token",
+    "verify_grpc_metadata",
+    "verify_grpc_auth",
+    "check_reflection_auth",
+    "verify_graphql_auth",
+    "authorize_graphql_field",
+    "verify_kube_rbac",
+    "verify_aws_credentials",
+    "verify_wallet_signature",
+    "verify_eip712_signature",
+    "verify_siwe_signature",
+    "verify_solana_signature",
+    "check_tenant_scope",
+    "require_session_scope",
+    "require_org_scope",
+    "require_workspace_scope",
+    "authorize_agent_session",
+    "verify_agent_memory_owner",
+    "require_sandbox_policy",
+    "check_k8s_subject_access"
   ],
   "csrf_functions": [
     "verify_csrf",
@@ -272,7 +312,14 @@
     "validate_sse_origin",
     "check_rocket_csrf",
     "verify_salvo_csrf",
-    "verify_poem_csrf"
+    "verify_poem_csrf",
+    "verify_graphql_origin",
+    "check_graphql_csrf",
+    "require_apollo_csrf_header",
+    "verify_grpc_web_origin",
+    "check_tonic_web_origin",
+    "verify_agent_origin",
+    "check_sse_origin"
   ],
   "sanitizers": [
     {
@@ -1641,6 +1688,396 @@
         "UPLOAD"
       ],
       "reason": "strict upload extension allowlist"
+    },
+    {
+      "pattern": "glob::pattern::escape",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "glob::Pattern::escape neutralizes wildcard metacharacters"
+    },
+    {
+      "pattern": "pattern::escape",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "Pattern::escape neutralizes glob metacharacters"
+    },
+    {
+      "pattern": "wax::escape",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "wax::escape neutralizes glob metacharacters"
+    },
+    {
+      "pattern": "globset::escape",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "globset::escape neutralizes glob metacharacters"
+    },
+    {
+      "pattern": "escape_glob",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "escape_glob neutralizes glob metacharacters"
+    },
+    {
+      "pattern": "validate_glob_pattern",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "explicit glob pattern allowlist validation"
+    },
+    {
+      "pattern": "condition::matches",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "typed Qdrant Condition::matches filter"
+    },
+    {
+      "pattern": "condition::matches_text",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "typed Qdrant Condition::matches_text filter"
+    },
+    {
+      "pattern": "condition::range",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "typed Qdrant Condition::range filter"
+    },
+    {
+      "pattern": "filter::must",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "typed Qdrant Filter::must builder"
+    },
+    {
+      "pattern": "escape_lancedb_filter",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "LanceDB filter value escaping"
+    },
+    {
+      "pattern": "escape_meilisearch_filter",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "Meilisearch filter value escaping"
+    },
+    {
+      "pattern": "escape_filter_value",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "vector DB filter value escaping"
+    },
+    {
+      "pattern": "validate_filter_expr",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "validated vector DB filter expression"
+    },
+    {
+      "pattern": "sanitize_filter_value",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "sanitized vector DB filter value"
+    },
+    {
+      "pattern": "verify_model_hash",
+      "clears": [
+        "MODEL",
+        "SSRF"
+      ],
+      "reason": "cryptographic model hash verification"
+    },
+    {
+      "pattern": "verify_checksum",
+      "clears": [
+        "MODEL",
+        "SSRF"
+      ],
+      "reason": "checksum verification before model load"
+    },
+    {
+      "pattern": "sha256::digest",
+      "clears": [
+        "MODEL"
+      ],
+      "reason": "SHA-256 digest computation"
+    },
+    {
+      "pattern": "core::str::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "validated UTF-8 conversion"
+    },
+    {
+      "pattern": "str::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "validated UTF-8 conversion"
+    },
+    {
+      "pattern": "string::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "validated UTF-8 conversion"
+    },
+    {
+      "pattern": "simdutf8::basic::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "SIMD-validated UTF-8 conversion"
+    },
+    {
+      "pattern": "simdutf8::compat::from_utf8(",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "SIMD-validated UTF-8 conversion"
+    },
+    {
+      "pattern": "nonzerou8::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZeroU8::new constructor"
+    },
+    {
+      "pattern": "nonzerou16::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZeroU16::new constructor"
+    },
+    {
+      "pattern": "nonzerou32::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZeroU32::new constructor"
+    },
+    {
+      "pattern": "nonzerou64::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZeroU64::new constructor"
+    },
+    {
+      "pattern": "nonzerou128::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZeroU128::new constructor"
+    },
+    {
+      "pattern": "nonzerousize::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZeroUsize::new constructor"
+    },
+    {
+      "pattern": "nonzero::new(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked NonZero::new constructor"
+    },
+    {
+      "pattern": "check_mmio_bounds",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "MMIO register range bounds check"
+    },
+    {
+      "pattern": "validate_mmio_offset",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "MMIO register offset validation"
+    },
+    {
+      "pattern": "validate_register_offset",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "hardware register offset validation"
+    },
+    {
+      "pattern": "validate_asm_operand",
+      "clears": [
+        "UNSAFE_MEM",
+        "CMD"
+      ],
+      "reason": "validated inline assembly operand"
+    },
+    {
+      "pattern": "validate_wasi_sandbox_dir",
+      "clears": [
+        "PATH",
+        "WASM"
+      ],
+      "reason": "validated WASI sandbox preopen directory"
+    },
+    {
+      "pattern": "canonicalize_wasi_dir",
+      "clears": [
+        "PATH",
+        "WASM"
+      ],
+      "reason": "canonicalized WASI preopen directory"
+    },
+    {
+      "pattern": "sandbox_script_allowlist",
+      "clears": [
+        "LLM_OUT",
+        "MCP_TOOL",
+        "SCRIPT"
+      ],
+      "reason": "allowlisted agent script validation"
+    },
+    {
+      "pattern": "validate_agent_script",
+      "clears": [
+        "LLM_OUT",
+        "MCP_TOOL",
+        "SCRIPT"
+      ],
+      "reason": "validated agent script expression"
+    },
+    {
+      "pattern": "decimal::from_str",
+      "clears": [
+        "PANIC"
+      ],
+      "reason": "exact rust_decimal::Decimal parsing"
+    },
+    {
+      "pattern": "decimal::from_str_exact",
+      "clears": [
+        "PANIC"
+      ],
+      "reason": "exact rust_decimal::Decimal parsing"
+    },
+    {
+      "pattern": "rust_decimal::decimal::from_str",
+      "clears": [
+        "PANIC"
+      ],
+      "reason": "exact rust_decimal::Decimal parsing"
+    },
+    {
+      "pattern": "validate_k8s_name",
+      "clears": [
+        "PATH",
+        "NOSQL",
+        "CMD"
+      ],
+      "reason": "RFC 1123 Kubernetes resource name validation"
+    },
+    {
+      "pattern": "validate_s3_key",
+      "clears": [
+        "PATH"
+      ],
+      "reason": "validated S3 object key"
+    },
+    {
+      "pattern": "validate_s3_bucket",
+      "clears": [
+        "PATH",
+        "SSRF"
+      ],
+      "reason": "validated S3 bucket name"
+    },
+    {
+      "pattern": "validate_grpc_metadata",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "validated gRPC metadata header"
+    },
+    {
+      "pattern": "storelimitsbuilder::new",
+      "clears": [
+        "WASM"
+      ],
+      "reason": "Wasmtime StoreLimitsBuilder memory cap"
+    },
+    {
+      "pattern": "wasmer_middlewares::metering::new",
+      "clears": [
+        "WASM"
+      ],
+      "reason": "Wasmer gas metering middleware"
+    },
+    {
+      "pattern": "set_max_operations(",
+      "clears": [
+        "LLM_OUT",
+        "MCP_TOOL",
+        "SCRIPT"
+      ],
+      "reason": "Rhai max operations sandbox limit"
+    },
+    {
+      "pattern": "stdlib::none",
+      "clears": [
+        "LLM_OUT",
+        "MCP_TOOL",
+        "SCRIPT"
+      ],
+      "reason": "Lua StdLib::NONE sandbox restriction"
     }
   ]
 }

@@ -2001,6 +2001,126 @@ pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         RuleId::EnvSetVarMultithreadedUb => {
             "Concurrent `setenv`/`unsetenv` with libc `getenv` or `localtime_r` causes data-race crash / UB (CVE-2020-26235)".into()
         }
+        RuleId::FloatMoneyArithmetic => {
+            "Binary floating-point rounding (`0.1 + 0.2 != 0.3`) corrupts financial balances, ledger totals or fee calculations".into()
+        }
+        RuleId::NonCryptoRngForKeygen => {
+            "Non-CSPRNG or user-space PRNG yields predictable cryptographic keys, nonces or salts".into()
+        }
+        RuleId::MissingZeroizeOnKeyStruct => {
+            "Secret key or wallet seed struct retains cleartext key bytes in freed stack/heap memory after drop".into()
+        }
+        RuleId::JwtMissingAudOrIssValidation => {
+            "JWT accepted from unintended audience or untrusted issuer allows cross-service token replay".into()
+        }
+        RuleId::WeakPasswordKdfParams => {
+            "Insufficient KDF memory/iteration cost enables rapid offline GPU password cracking".into()
+        }
+        RuleId::RustlsInsecureAlpnOrMinProtocol => {
+            "Weak TLS protocol version, empty verifier or insecure ALPN enables MitM downgrade attacks".into()
+        }
+        RuleId::EcdsaNoncePredictableOrReuse => {
+            "Predictable or reused ECDSA/Schnorr nonce k enables trivial algebraic private key extraction".into()
+        }
+        RuleId::RsaPkcs1v15BleichenbacherPadding => {
+            "RSA PKCS#1 v1.5 decryption exposes chosen-ciphertext Bleichenbacher/Marvin timing oracle (RUSTSEC-2023-0071)".into()
+        }
+        RuleId::UncheckedArithmeticFinancialOverflow => {
+            "Integer wraparound on financial balance or token supply mints arbitrary funds or bypasses fee checks".into()
+        }
+        RuleId::PlaintextPrivateKeyFileWrite => {
+            "Unencrypted private key or seed phrase written with default umask permissions exposes secret key on disk".into()
+        }
+        RuleId::WasmtimeNoFuelOrEpochLimit => {
+            "Untrusted WASM guest executes infinite loop without fuel or epoch interruption, starving host threads".into()
+        }
+        RuleId::WasiPreopenRootDirEscape => {
+            format!("{var} = \"/etc\" mounts sensitive host filesystem directory into WASI sandbox via `{sink}`")
+        }
+        RuleId::WasmUnboundedLinearMemory => {
+            "Malicious WASM guest executes `memory.grow` until host process exhausts RAM (OOM DoS)".into()
+        }
+        RuleId::UnsafeMmioUnboundedOffset => {
+            format!("{var} = 0x100000 causes out-of-bounds volatile MMIO read/write in `{sink}`")
+        }
+        RuleId::InlineAsmUntrustedInput => {
+            format!("{var} reaches inline assembly operand in `{sink}` without validation")
+        }
+        RuleId::UnsafeExternStaticMutAlias => {
+            "Concurrent async/thread access creates aliased `&mut` references to `static mut` (instant Rust UB)".into()
+        }
+        RuleId::EbpfUncheckedMapLookupDeref => {
+            "Null or out-of-bounds eBPF map lookup pointer dereferenced without dominating null check".into()
+        }
+        RuleId::NoStdPanicInInterruptHandler => {
+            "Panic inside `no_std` interrupt handler halts firmware, wedges IRQ vector or triggers double-fault reset".into()
+        }
+        RuleId::AsyncGraphqlMissingDepthOrComplexityLimit => {
+            "Deeply nested cyclic `async-graphql` query exhausts resolver CPU and RAM without depth/complexity cap".into()
+        }
+        RuleId::AsyncGraphqlIntrospectionInProd => {
+            "Unprotected GraphiQL/Playground or introspection exposes full internal GraphQL schema to attackers".into()
+        }
+        RuleId::TonicMissingMaxDecodingMessageSize => {
+            "Oversized gRPC protobuf payload exhausts server memory without `.max_decoding_message_size(...)`".into()
+        }
+        RuleId::TonicReflectionUnauthenticated => {
+            "Unauthenticated gRPC reflection enumerates all internal RPC methods and protobuf schemas".into()
+        }
+        RuleId::KubeRbacWildcardPrivilege => {
+            "Kubernetes RBAC wildcard `*` or `cluster-admin` binding grants full cluster takeover on workload compromise".into()
+        }
+        RuleId::KubePodHostNetworkOrHostPath => {
+            "Pod mounting `host_path` or sharing host PID/IPC/UID 0 enables direct container escape to node root".into()
+        }
+        RuleId::AwsS3PresignedUrlExcessiveExpiry => {
+            "Long-lived S3 presigned URL (> 24h) leaked in logs or referer headers remains exploitable for days".into()
+        }
+        RuleId::AwsSdkTlsVerificationDisabled => {
+            "Cleartext `http://` AWS endpoint or disabled TLS verification exposes IAM SigV4 requests to MitM".into()
+        }
+        RuleId::SqlxPoolUnboundedMaxConnections => {
+            "Excessive DB pool `max_connections` (> 500) or missing timeout exhausts database connection slots (DoS)".into()
+        }
+        RuleId::UnboundedRegexOrGlobInput => {
+            format!("{var} = \"/**/**/**/**\" triggers glob traversal or backtracking DoS in `{sink}`")
+        }
+        RuleId::AtomicRelaxedLockSyncBug => {
+            "`Ordering::Relaxed` on lock acquire/release allows CPU/compiler reordering across critical section".into()
+        }
+        RuleId::ManuallyDropDoubleDropOrLeak => {
+            "Duplicate `ManuallyDrop::drop` triggers double-free UB; dropped-without-reclaim in handler leaks memory".into()
+        }
+        RuleId::BoxOrArcFromRawDoubleFree => {
+            "Reclaiming borrowed or non-`into_raw` pointer via `Box::from_raw`/`Arc::from_raw` corrupts heap (double-free UB)".into()
+        }
+        RuleId::StrFromUtf8UncheckedUntrusted => {
+            format!("{var} = [0xff, 0xfe] breaks Rust `&str` UTF-8 validity invariant in `{sink}` (UB)")
+        }
+        RuleId::NonZeroOrUnreachableUncheckedTainted => {
+            format!("{var} = 0 / out-of-bounds triggers instant Rust UB in `{sink}`")
+        }
+        RuleId::PtrCopyNonoverlappingOverlapUb => {
+            "Overlapping `src` and `dst` buffers in `ptr::copy_nonoverlapping` violate LLVM `noalias` memcpy invariants (UB)".into()
+        }
+        RuleId::MemForgetMutexGuardDeadlock => {
+            "`mem::forget` leaks lock guard without unlocking mutex/rwlock, permanently deadlocking all waiters".into()
+        }
+        RuleId::ThreadLocalRefCellBorrowAcrossAwait => {
+            "Re-entrant task polls same `thread_local!` `RefCell` across `.await`, panicking with `BorrowMutError`".into()
+        }
+        RuleId::AgentToolArbitraryEvalOrCodeExec => {
+            format!("Prompt-injected `{var}` executes arbitrary script/code inside unsandboxed `{sink}`")
+        }
+        RuleId::VectorDbFilterInjection => {
+            format!("{var} = \"' OR 1=1 --\" injects unauthorized filter predicates in `{sink}` bypassing tenant isolation")
+        }
+        RuleId::UnvalidatedModelWeightDownload => {
+            format!("Unverified or cleartext model weight download `{var}` in `{sink}` permits poisoned checkpoint execution")
+        }
+        RuleId::AgentMemoryCrossTenantLeak => {
+            "Global process-wide agent conversation history mixes messages across distinct tenants and user sessions".into()
+        }
     }
 }
 
@@ -2728,6 +2848,126 @@ pub fn remediation_for(rule: RuleId) -> &'static str {
         }
         RuleId::EnvSetVarMultithreadedUb => {
             "Pass configuration via typed structs or child `Command::env(...)` instead of mutating global process environment with `std::env::set_var` / `remove_var`."
+        }
+        RuleId::FloatMoneyArithmetic => {
+            "Represent currency using `rust_decimal::Decimal` or exact integer minor units (`i64`/`u64` cents or `u128` wei) instead of `f32`/`f64`."
+        }
+        RuleId::NonCryptoRngForKeygen => {
+            "Use `rand_core::OsRng`, `rand::rngs::SysRng`, `getrandom::getrandom` or `ring::rand::SystemRandom` for keys, nonces and salts."
+        }
+        RuleId::MissingZeroizeOnKeyStruct => {
+            "Annotate key and wallet structs with `#[derive(Zeroize, ZeroizeOnDrop)]` or wrap sensitive buffers in `zeroize::Zeroizing<T>` / `secrecy::SecretBox<T>`."
+        }
+        RuleId::JwtMissingAudOrIssValidation => {
+            "Keep `validation.validate_aud = true` and explicitly pin expected audiences and issuers with `.set_audience(&[...])` and `.set_issuer(&[...])`."
+        }
+        RuleId::WeakPasswordKdfParams => {
+            "Use Argon2id with at least 19,456 KiB (16+ MiB) memory cost, bcrypt cost >= 12, scrypt `log_n >= 15` or PBKDF2-HMAC-SHA256 with >= 600,000 iterations."
+        }
+        RuleId::RustlsInsecureAlpnOrMinProtocol => {
+            "Use `rustls::ClientConfig::builder()` default TLS 1.2/1.3 protocol versions, standard WebPKI certificate verification and strict ALPN negotiation."
+        }
+        RuleId::EcdsaNoncePredictableOrReuse => {
+            "Use RFC 6979 deterministic ECDSA signing (`signing_key.sign(msg)`) or fresh OS entropy (`OsRng`) per signature; never reuse or hardcode nonces."
+        }
+        RuleId::RsaPkcs1v15BleichenbacherPadding => {
+            "Replace `Pkcs1v15Encrypt` / `Padding::PKCS1` encryption with `rsa::Oaep::new::<sha2::Sha256>()` or modern hybrid AEAD (`X25519 + AES-GCM`)."
+        }
+        RuleId::UncheckedArithmeticFinancialOverflow => {
+            "Use `.checked_add()`, `.checked_sub()`, `.checked_mul()` or `.saturating_*()` on financial balances, fees and Web3 token amounts."
+        }
+        RuleId::PlaintextPrivateKeyFileWrite => {
+            "Encrypt keys on disk (PKCS#8 encrypted PEM / KMS / OS keyring) and create key files atomically with `OpenOptions::new().mode(0o600)`."
+        }
+        RuleId::WasmtimeNoFuelOrEpochLimit => {
+            "Enable `config.consume_fuel(true)` with `store.set_fuel(...)` or `config.epoch_interruption(true)` with a deadline ticker before executing guest modules."
+        }
+        RuleId::WasiPreopenRootDirEscape => {
+            "Preopen only a fixed, dedicated sandbox subdirectory with minimal `DirPerms`/`FilePerms`; never pass untrusted input or host root `/` to `preopened_dir`."
+        }
+        RuleId::WasmUnboundedLinearMemory => {
+            "Attach a `wasmtime::ResourceLimiter` via `store.limiter(...)` with `StoreLimitsBuilder::new().memory_size(...)` and cap `MemoryType` maximum pages."
+        }
+        RuleId::UnsafeMmioUnboundedOffset => {
+            "Validate MMIO register offsets against a compile-time register map or hardware region bound (`if offset >= MMIO_LEN { return Err(...); }`) before volatile access."
+        }
+        RuleId::InlineAsmUntrustedInput => {
+            "Never feed unvalidated runtime inputs into inline assembly; validate against strict enums/bounds or replace with safe Rust intrinsics."
+        }
+        RuleId::UnsafeExternStaticMutAlias => {
+            "Replace `static mut` with `Atomic*`, `Mutex<T>`, `OnceLock<T>` or `critical_section::Mutex` instead of aliasing mutable statics across async/thread tasks."
+        }
+        RuleId::EbpfUncheckedMapLookupDeref => {
+            "Always handle `Option`/null from eBPF map lookups (`let Some(ptr) = unsafe { MAP.get_ptr_mut(&key) } else { return Ok(0); };`) and check `!ptr.is_null()` before deref."
+        }
+        RuleId::NoStdPanicInInterruptHandler => {
+            "Avoid `.unwrap()`, `.expect()` and `panic!()` in interrupt handlers; propagate errors via `if let`/`match` or use lock-free ring buffers."
+        }
+        RuleId::AsyncGraphqlMissingDepthOrComplexityLimit => {
+            "Construct schemas via `Schema::build(Query, Mutation, Subscription).limit_depth(12).limit_complexity(200).finish()` instead of unbounded builders or `Schema::new`."
+        }
+        RuleId::AsyncGraphqlIntrospectionInProd => {
+            "Call `.disable_introspection()` on production `async-graphql` schemas and guard `GraphiQLSource`/playground routes behind `cfg!(debug_assertions)` or admin auth."
+        }
+        RuleId::TonicMissingMaxDecodingMessageSize => {
+            "Configure `.max_decoding_message_size(4 * 1024 * 1024)` (or an explicit bounded size <= 64 MiB) on every Tonic gRPC server service."
+        }
+        RuleId::TonicReflectionUnauthenticated => {
+            "Guard `tonic_reflection` behind `InterceptedService::new(reflection, check_auth)`, an auth Tower layer or `cfg!(debug_assertions)`."
+        }
+        RuleId::KubeRbacWildcardPrivilege => {
+            "Replace wildcard `*` verbs/resources and `cluster-admin` bindings with explicit least-privilege Kubernetes RBAC `PolicyRule` entries."
+        }
+        RuleId::KubePodHostNetworkOrHostPath => {
+            "Remove `host_path`, `host_pid`, `host_ipc` and `run_as_user: Some(0)`; use `empty_dir`/PVC volumes and `run_as_non_root: Some(true)`."
+        }
+        RuleId::AwsS3PresignedUrlExcessiveExpiry => {
+            "Limit `PresigningConfig::expires_in(...)` to short lifetimes (e.g. 5 to 60 minutes, maximum 24 hours / 86,400 seconds)."
+        }
+        RuleId::AwsSdkTlsVerificationDisabled => {
+            "Use `https://` endpoints with default AWS SDK TLS certificate verification; restrict `http://` custom endpoints strictly to localhost development."
+        }
+        RuleId::SqlxPoolUnboundedMaxConnections => {
+            "Set a bounded `.max_connections(...)` (typically 10 to 100, <= 500) and explicit `.acquire_timeout(Duration::from_secs(5))` on DB connection pools."
+        }
+        RuleId::UnboundedRegexOrGlobInput => {
+            "Escape untrusted pattern input with `glob::Pattern::escape()` / `regex::escape()`, enforce length caps or restrict to an allowlist of safe patterns."
+        }
+        RuleId::AtomicRelaxedLockSyncBug => {
+            "Use `Ordering::Acquire` on lock acquisition, `Ordering::Release` on unlock/publish and `Ordering::AcqRel` on RMW lock transitions."
+        }
+        RuleId::ManuallyDropDoubleDropOrLeak => {
+            "Ensure `ManuallyDrop::drop` runs at most once per value (never combine with `take`/`into_inner`) and always reclaim or drop inside handlers."
+        }
+        RuleId::BoxOrArcFromRawDoubleFree => {
+            "Pass only pointers returned by `Box::into_raw`/`Arc::into_raw`/`Rc::into_raw` (or pair `Arc::as_ptr` with `Arc::increment_strong_count`) to `from_raw`."
+        }
+        RuleId::StrFromUtf8UncheckedUntrusted => {
+            "Validate untrusted network or file bytes with `std::str::from_utf8(&bytes)?` / `String::from_utf8(bytes)?` instead of `from_utf8_unchecked`."
+        }
+        RuleId::NonZeroOrUnreachableUncheckedTainted => {
+            "Use checked constructors (`NonZeroUsize::new(n)?`, `slice.get(i)?`, `Option::ok_or(...)?`) instead of `*_unchecked` on untrusted values."
+        }
+        RuleId::PtrCopyNonoverlappingOverlapUb => {
+            "Use overlap-safe `std::ptr::copy` (`memmove`), `slice::copy_within` or disjoint slices from `split_at_mut` instead of `ptr::copy_nonoverlapping`."
+        }
+        RuleId::MemForgetMutexGuardDeadlock => {
+            "Never call `mem::forget` on lock guards; let the guard drop naturally at scope exit or call `drop(guard)` explicitly."
+        }
+        RuleId::ThreadLocalRefCellBorrowAcrossAwait => {
+            "Scope `RefCell::borrow()`/`borrow_mut()` strictly inside a synchronous block and drop the borrow guard before every `.await` point."
+        }
+        RuleId::AgentToolArbitraryEvalOrCodeExec => {
+            "Never pass LLM output directly to an unsandboxed script engine; dispatch fixed allowlisted tools or enforce strict operation/memory/fuel sandboxes."
+        }
+        RuleId::VectorDbFilterInjection => {
+            "Use typed vector DB filter builders (`Condition::matches`, typed `Filter`) or strict allowlisted/escaped values instead of `format!()` filter strings."
+        }
+        RuleId::UnvalidatedModelWeightDownload => {
+            "Download model weights exclusively over `https://` and verify the SHA-256 or BLAKE3 digest against a pinned manifest before loading."
+        }
+        RuleId::AgentMemoryCrossTenantLeak => {
+            "Key agent conversation memory strictly by authenticated `(tenant_id, user_id, session_id)` rather than sharing a process-global memory store."
         }
     }
 }
