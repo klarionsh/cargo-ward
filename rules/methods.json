@@ -2302,5 +2302,1029 @@
     "arg_idx": 0,
     "literal_proves_safe": true,
     "safe_reason": "static HTML"
+  },
+  {
+    "method": "execute_unprepared",
+    "receiver_hint": "conn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM SQL"
+  },
+  {
+    "method": "execute_unprepared",
+    "receiver_hint": "tx",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM SQL"
+  },
+  {
+    "method": "query_one_raw",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM SQL"
+  },
+  {
+    "method": "query_all_raw",
+    "receiver_hint": "db",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM SQL"
+  },
+  {
+    "method": "query_one_raw",
+    "receiver_hint": "conn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM SQL"
+  },
+  {
+    "method": "query_all_raw",
+    "receiver_hint": "conn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM SQL"
+  },
+  {
+    "method": "from_raw_sql",
+    "receiver_hint": "entity",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM raw SQL"
+  },
+  {
+    "method": "execute_batch",
+    "receiver_hint": "duck",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static DuckDB SQL"
+  },
+  {
+    "method": "execute_batch",
+    "receiver_hint": "libsql",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LibSQL SQL"
+  },
+  {
+    "method": "execute_batch",
+    "receiver_hint": "turso",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Turso SQL"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "redis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Redis Lua script"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "fred",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Fred Lua script"
+  },
+  {
+    "method": "eval",
+    "receiver_hint": "rustis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rustis Lua script"
+  },
+  {
+    "method": "eval_ro",
+    "receiver_hint": "redis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Redis Lua script"
+  },
+  {
+    "method": "eval_readonly",
+    "receiver_hint": "rustis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rustis Lua script"
+  },
+  {
+    "method": "evalsha",
+    "receiver_hint": "redis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Redis EVALSHA"
+  },
+  {
+    "method": "evalsha",
+    "receiver_hint": "fred",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Fred EVALSHA"
+  },
+  {
+    "method": "evalsha",
+    "receiver_hint": "rustis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rustis EVALSHA"
+  },
+  {
+    "method": "fcall",
+    "receiver_hint": "redis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Redis FCALL"
+  },
+  {
+    "method": "fcall",
+    "receiver_hint": "fred",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Fred FCALL"
+  },
+  {
+    "method": "script_load",
+    "receiver_hint": "redis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Redis SCRIPT LOAD"
+  },
+  {
+    "method": "script_load",
+    "receiver_hint": "fred",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Fred SCRIPT LOAD"
+  },
+  {
+    "method": "function_load",
+    "receiver_hint": "redis",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Redis FUNCTION LOAD"
+  },
+  {
+    "method": "function_load",
+    "receiver_hint": "fred",
+    "rule": "REDIS_LUA_EVAL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Fred FUNCTION LOAD"
+  },
+  {
+    "method": "req_packed_command",
+    "receiver_hint": "redis",
+    "rule": "REDIS_RAW_RESP_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static packed Redis command"
+  },
+  {
+    "method": "req_packed_command",
+    "receiver_hint": "conn",
+    "rule": "REDIS_RAW_RESP_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static packed Redis command"
+  },
+  {
+    "method": "run_command",
+    "receiver_hint": "mongo",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB command"
+  },
+  {
+    "method": "run_command",
+    "receiver_hint": "db",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB command"
+  },
+  {
+    "method": "run_cursor_command",
+    "receiver_hint": "db",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB cursor command"
+  },
+  {
+    "method": "aggregate",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB pipeline"
+  },
+  {
+    "method": "aggregate",
+    "receiver_hint": "collection",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB pipeline"
+  },
+  {
+    "method": "find_one_and_update",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "find_one_and_delete",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "find_one_and_replace",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "delete_many",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "update_many",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "count_documents",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "simple_bind",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_DN_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP bind DN"
+  },
+  {
+    "method": "add",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_DN_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP entry DN"
+  },
+  {
+    "method": "delete",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_DN_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP entry DN"
+  },
+  {
+    "method": "modify",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_DN_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP entry DN"
+  },
+  {
+    "method": "modifydn",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_DN_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP entry DN"
+  },
+  {
+    "method": "compare",
+    "receiver_hint": "ldap",
+    "rule": "LDAP_DN_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static LDAP entry DN"
+  },
+  {
+    "method": "add_raw_template",
+    "receiver_hint": "tera",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Tera raw template"
+  },
+  {
+    "method": "add_template",
+    "receiver_hint": "minijinja",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "add_template_owned",
+    "receiver_hint": "minijinja",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "add_template_owned",
+    "receiver_hint": "env",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "render_named_str",
+    "receiver_hint": "minijinja",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "render_named_str",
+    "receiver_hint": "env",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "compile_expression",
+    "receiver_hint": "minijinja",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja expression"
+  },
+  {
+    "method": "compile_expression",
+    "receiver_hint": "env",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja expression"
+  },
+  {
+    "method": "compile_expression_owned",
+    "receiver_hint": "minijinja",
+    "rule": "EXPRESSION_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja expression"
+  },
+  {
+    "method": "register_partial",
+    "receiver_hint": "handlebars",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Handlebars partial"
+  },
+  {
+    "method": "register_partial",
+    "receiver_hint": "hbs",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Handlebars partial"
+  },
+  {
+    "method": "add_template",
+    "receiver_hint": "tinytemplate",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static TinyTemplate"
+  },
+  {
+    "method": "with_custom_ops_library",
+    "receiver_hint": "session",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX custom ops path"
+  },
+  {
+    "method": "with_custom_ops_library",
+    "receiver_hint": "builder",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX custom ops path"
+  },
+  {
+    "method": "with_custom_ops_library",
+    "receiver_hint": "ort",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX custom ops path"
+  },
+  {
+    "method": "register_custom_ops_library",
+    "receiver_hint": "session",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX custom ops path"
+  },
+  {
+    "method": "register_custom_ops_library",
+    "receiver_hint": "builder",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX custom ops path"
+  },
+  {
+    "method": "register_custom_ops_library",
+    "receiver_hint": "ort",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX custom ops path"
+  },
+  {
+    "method": "commit_from_url",
+    "receiver_hint": "session",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX URL"
+  },
+  {
+    "method": "commit_from_url",
+    "receiver_hint": "builder",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX URL"
+  },
+  {
+    "method": "commit_from_file",
+    "receiver_hint": "ort",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX model"
+  },
+  {
+    "method": "commit_from_memory",
+    "receiver_hint": "ort",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX bytes"
+  },
+  {
+    "method": "preamble",
+    "receiver_hint": "agent",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rig agent preamble"
+  },
+  {
+    "method": "preamble",
+    "receiver_hint": "rig",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rig agent preamble"
+  },
+  {
+    "method": "append_preamble",
+    "receiver_hint": "agent",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rig agent preamble"
+  },
+  {
+    "method": "append_preamble",
+    "receiver_hint": "rig",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Rig agent preamble"
+  },
+  {
+    "method": "with_system",
+    "receiver_hint": "chat",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static GenAI system prompt"
+  },
+  {
+    "method": "with_system_prompt",
+    "receiver_hint": "chat",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Kalosm system prompt"
+  },
+  {
+    "method": "with_system_prompt",
+    "receiver_hint": "agent",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static agent system prompt"
+  },
+  {
+    "method": "system_prompt",
+    "receiver_hint": "agent",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static agent system prompt"
+  },
+  {
+    "method": "system_prompt",
+    "receiver_hint": "builder",
+    "rule": "SYSTEM_PROMPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static agent system prompt"
+  },
+  {
+    "method": "model_for_read",
+    "receiver_hint": "onnx",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static tract ONNX model"
+  },
+  {
+    "method": "load_from_file",
+    "receiver_hint": "llama",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static llama.cpp model"
+  },
+  {
+    "method": "from_pth",
+    "receiver_hint": "varbuilder",
+    "rule": "UNTRUSTED_PICKLE_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static PyTorch pickle"
+  },
+  {
+    "method": "from_pth",
+    "receiver_hint": "vb",
+    "rule": "UNTRUSTED_PICKLE_DESER",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static PyTorch pickle"
+  },
+  {
+    "method": "render_html",
+    "receiver_hint": "res",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static HTML"
+  },
+  {
+    "method": "send_file",
+    "receiver_hint": "res",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static file"
+  },
+  {
+    "method": "write_file",
+    "receiver_hint": "res",
+    "rule": "PATH_TRAVERSAL",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static file"
+  },
+  {
+    "method": "html",
+    "receiver_hint": "reply",
+    "rule": "HTML_XSS",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Warp HTML"
+  },
+  {
+    "method": "redirect_to",
+    "receiver_hint": "res",
+    "rule": "OPEN_REDIRECT",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static redirect"
+  },
+  {
+    "method": "byte_offset",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_PTR_OFFSET_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "byte_add",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_PTR_OFFSET_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "byte_sub",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_PTR_OFFSET_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "wrapping_offset",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_PTR_OFFSET_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "wrapping_add",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_PTR_OFFSET_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "wrapping_sub",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_PTR_OFFSET_TAINTED",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "write_bytes",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "copy_from",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "copy_to",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "copy_from_nonoverlapping",
+    "receiver_hint": "dst",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "copy_to_nonoverlapping",
+    "receiver_hint": "src",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 1,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "write_unaligned",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "write_volatile",
+    "receiver_hint": "ptr",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "set_len",
+    "receiver_hint": "buf",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "set_len",
+    "receiver_hint": "vec",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "set_len",
+    "receiver_hint": "bytes",
+    "rule": "UNSAFE_OUT_OF_BOUNDS_WRITE",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "deserialize",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": false,
+    "safe_reason": ""
+  },
+  {
+    "method": "deserialize_file",
+    "receiver_hint": "engine",
+    "rule": "CODE_SCRIPT_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static WASM artifact"
+  },
+  {
+    "method": "batch_execute",
+    "receiver_hint": "pg",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Postgres batch"
+  },
+  {
+    "method": "batch_execute",
+    "receiver_hint": "diesel",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Diesel batch"
+  },
+  {
+    "method": "simple_query",
+    "receiver_hint": "pg",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Postgres query"
+  },
+  {
+    "method": "simple_query",
+    "receiver_hint": "tiberius",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MSSQL query"
+  },
+  {
+    "method": "query",
+    "receiver_hint": "surreal",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SurrealQL"
+  },
+  {
+    "method": "query",
+    "receiver_hint": "clickhouse",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ClickHouse SQL"
+  },
+  {
+    "method": "query_raw",
+    "receiver_hint": "influx",
+    "rule": "NO_SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static InfluxQL"
+  },
+  {
+    "method": "query_one_raw",
+    "receiver_hint": "txn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM tx SQL"
+  },
+  {
+    "method": "query_all_raw",
+    "receiver_hint": "txn",
+    "rule": "SQL_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaORM tx SQL"
+  },
+  {
+    "method": "cust",
+    "receiver_hint": "expr",
+    "rule": "SEA_ORM_RAW_EXPR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaQuery Expr::cust"
+  },
+  {
+    "method": "cust_with_values",
+    "receiver_hint": "expr",
+    "rule": "SEA_ORM_RAW_EXPR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaQuery Expr"
+  },
+  {
+    "method": "cust_with_expr",
+    "receiver_hint": "expr",
+    "rule": "SEA_ORM_RAW_EXPR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static SeaQuery Expr"
+  },
+  {
+    "method": "update_one",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "replace_one",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "distinct",
+    "receiver_hint": "coll",
+    "rule": "MONGO_DB_OPERATOR_INJECTION",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MongoDB filter"
+  },
+  {
+    "method": "add_template_from_str",
+    "receiver_hint": "minijinja",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "add_template_from_str",
+    "receiver_hint": "env",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 1,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "render_str",
+    "receiver_hint": "env",
+    "rule": "MINI_JINJA_MACRO_SSTI",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MiniJinja template"
+  },
+  {
+    "method": "render_template_source_to_write",
+    "receiver_hint": "hbs",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Handlebars template"
+  },
+  {
+    "method": "render_template_source_to_write",
+    "receiver_hint": "handlebars",
+    "rule": "TEMPLATE_INJECTION",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static Handlebars template"
+  },
+  {
+    "method": "with_model_downloaded",
+    "receiver_hint": "builder",
+    "rule": "ONNX_CUSTOM_OPS_LIBRARY_EXEC",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static ONNX remote model"
+  },
+  {
+    "method": "from_mmaped_safetensors",
+    "receiver_hint": "vb",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static safetensors"
+  },
+  {
+    "method": "from_buffered_safetensors",
+    "receiver_hint": "vb",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static safetensors"
+  },
+  {
+    "method": "from_npz",
+    "receiver_hint": "vb",
+    "rule": "UNTRUSTED_MODEL_ARTIFACT_LOAD",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static NPZ weights"
+  },
+  {
+    "method": "connect_uri",
+    "receiver_hint": "lapin",
+    "rule": "SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static AMQP URI"
+  },
+  {
+    "method": "start",
+    "receiver_hint": "sse",
+    "rule": "AGENT_FETCHER_SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MCP SSE URL"
+  },
+  {
+    "method": "from_uri",
+    "receiver_hint": "mcp",
+    "rule": "AGENT_FETCHER_SSRF",
+    "arg_idx": 0,
+    "literal_proves_safe": true,
+    "safe_reason": "compile-time static MCP HTTP URL"
   }
 ]

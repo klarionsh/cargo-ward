@@ -1,10 +1,10 @@
 //! Formal security verification runner producing proved unsafe witnesses and proved safe certificates.
 
-use crate::cfg::FunctionCfg;
+use crate::cfg::{path_prep_sink_is_post_guarded, FunctionCfg};
 use crate::config::WardConfig;
 use crate::interproc::WorkspaceSummaries;
-use crate::ir::{IrStmt, ProgramIr, RuleId, Severity, SourceSpan};
-use crate::lattice::{solve_function_lattice, TraceStep};
+use crate::ir::{IrStmt, ProgramIr, RuleId, Severity, SourceSpan, TaintMask};
+use crate::lattice::{solve_function_lattice, split_arg_slot, TraceStep};
 use crate::registry::RuleRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -99,6 +99,9 @@ pub fn verify_program_with(
     let mut proofs = Vec::new();
     let mut sinks_checked = 0usize;
 
+    // Map (file, handler short name) -> auth verdict (avoids same-name collisions across modules)
+    let mut handler_auth_by_file: HashMap<(std::path::PathBuf, String), (bool, String, SourceSpan)> =
+        HashMap::new();
     // Map handler short names -> whether EVERY non-error return path is auth-dominated
     let mut handler_auth_proved: HashMap<String, (bool, String, SourceSpan)> = HashMap::new();
     // Map handler short names -> (uses_cookie_auth, has_csrf_guard, span)
@@ -150,7 +153,21 @@ pub fn verify_program_with(
         sinks_checked += v.sinks_checked;
         findings.extend(v.findings);
         proofs.extend(v.proofs);
-        handler_auth_proved.insert(v.fn_name.clone(), (v.body_has_auth, v.auth_reason, v.fn_span.clone()));
+        handler_auth_by_file.insert(
+            (v.fn_span.file.clone(), v.fn_name.clone()),
+            (v.body_has_auth, v.auth_reason.clone(), v.fn_span.clone()),
+        );
+        // Never overwrite an already-proved-safe handler with a same-named non-auth helper
+        let should_insert_auth = match handler_auth_proved.get(&v.fn_name) {
+            Some((prev_ok, _, _)) => !*prev_ok || v.body_has_auth,
+            None => true,
+        };
+        if should_insert_auth {
+            handler_auth_proved.insert(
+                v.fn_name.clone(),
+                (v.body_has_auth, v.auth_reason, v.fn_span.clone()),
+            );
+        }
         handler_csrf_info.insert(v.fn_name.clone(), (v.uses_cookie_auth, v.has_csrf, v.fn_span.clone()));
         handler_rate_info.insert(v.fn_name, (v.verifies_password_or_otp, v.has_rate_limit, v.fn_span));
     }
@@ -190,7 +207,7 @@ pub fn verify_program_with(
             let Some(mut st) = solution.in_states.get(&b.id).cloned() else {
                 continue;
             };
-            for stmt in &b.stmts {
+            for (stmt_idx, stmt) in b.stmts.iter().enumerate() {
                 match stmt {
                     IrStmt::Sink {
                         rule,
@@ -209,6 +226,21 @@ pub fn verify_program_with(
                                 span: span.clone(),
                                 proof_basis: reason.clone(),
                             });
+                            st.apply_stmt(stmt, summaries);
+                            continue;
+                        }
+                        if matches!(rule, RuleId::PathTraversal | RuleId::ZipSlipTraversal)
+                            && path_prep_sink_is_post_guarded(func, &cfg, b.id, stmt_idx, sink_name)
+                        {
+                            proofs.push(SafetyProof {
+                                rule: *rule,
+                                code: rule.code().into(),
+                                function: func.qualified_name.clone(),
+                                subject: sink_name.clone(),
+                                span: span.clone(),
+                                proof_basis: "CFG post-guard proof: path-preparation step is strictly followed by a starts_with() containment guard before any filesystem I/O or return".into(),
+                            });
+                            st.apply_stmt(stmt, summaries);
                             continue;
                         }
                         let req_mask = rule.required_taint();
@@ -216,7 +248,7 @@ pub fn verify_program_with(
                         let mut applied_guard_reasons: Vec<String> = Vec::new();
 
                         for av in arg_vars {
-                            if let Some(var_state) = st.vars.get(av) {
+                            if let Some(var_state) = st.resolve_var_for_sink(av) {
                                 if var_state.taint.intersects(req_mask) {
                                     tainted_hit = Some((
                                         av.clone(),
@@ -278,55 +310,119 @@ pub fn verify_program_with(
                     IrStmt::Call {
                         callee,
                         args,
+                        arg_slots,
+                        is_method_call,
                         checked_error,
                         span,
                     } => {
-                        // Interprocedural sink check: does a tainted argument flow into a helper function
-                        // whose summary proves that parameter index reaches an unguarded security sink?
-                        if let Some(sum) = summaries.lookup(callee) {
+                        // Interprocedural sink check: does a tainted argument (or specific struct field)
+                        // flow into a helper function whose multi-hop summary proves that exact
+                        // positional parameter reaches an unguarded security sink?
+                        let arg_count = if !arg_slots.is_empty() || args.is_empty() {
+                            arg_slots.len()
+                        } else {
+                            args.len()
+                        };
+                        if let Some(sum) =
+                            summaries.lookup_call(callee, *is_method_call, arg_count)
+                        {
                             for ps in &sum.param_sinks {
-                                if let Some(passed_var) = args.get(ps.param_index) {
-                                    if let Some(var_state) = st.vars.get(passed_var) {
-                                        let req = ps.rule.required_taint();
+                                let target_slot = ps.param_index;
+                                let fallback_slot: Vec<String>;
+                                let slot_vars: &[String] =
+                                    if !arg_slots.is_empty() || args.is_empty() {
+                                        let Some(sv) = arg_slots.get(target_slot) else {
+                                            continue;
+                                        };
+                                        sv.as_slice()
+                                    } else {
+                                        let Some(raw) = args.get(target_slot) else {
+                                            continue;
+                                        };
+                                        fallback_slot = split_arg_slot(raw)
+                                            .map(String::from)
+                                            .collect();
+                                        fallback_slot.as_slice()
+                                    };
+                                let req = ps.rule.required_taint();
+                                let mut hit: Option<(String, Vec<TraceStep>)> = None;
+                                let mut guard_reasons: Vec<String> = Vec::new();
+                                for passed_var in slot_vars {
+                                    let (label, var_state_opt) = match &ps.param_field {
+                                        Some(fld) => {
+                                            let fpath = format!("{passed_var}.{fld}");
+                                            let vs = st.resolve_var(&fpath);
+                                            (fpath, vs)
+                                        }
+                                        None => (
+                                            passed_var.to_string(),
+                                            st.resolve_var_for_sink(passed_var),
+                                        ),
+                                    };
+                                    if let Some(var_state) = var_state_opt {
                                         if var_state.taint.intersects(req) {
-                                            sinks_checked += 1;
-                                            let mut trace = var_state.trace.clone();
-                                            trace.push(TraceStep {
-                                                kind: "call".into(),
-                                                symbol: callee.clone(),
-                                                detail: format!(
-                                                    "passes tainted `{passed_var}` as param `{}` into `{callee}()`",
-                                                    ps.param_name
-                                                ),
-                                                span: span.clone(),
-                                            });
-                                            trace.push(TraceStep {
-                                                kind: "sink".into(),
-                                                symbol: ps.sink_name.clone(),
-                                                detail: format!(
-                                                    "interprocedural sink `{}` inside `{}`",
-                                                    ps.sink_name, ps.callee_fn
-                                                ),
-                                                span: ps.sink_span.clone(),
-                                            });
-                                            findings.push(Finding {
-                                                rule: ps.rule,
-                                                code: ps.rule.code().into(),
-                                                cwe: ps.rule.cwe().into(),
-                                                severity: ps.rule.severity(),
-                                                title: ps.rule.title().into(),
-                                                function: func.qualified_name.clone(),
-                                                span: span.clone(),
-                                                detail: format!(
-                                                    "Interprocedural taint flow: `{passed_var}` passes into `{}({})` and reaches unguarded `{}`.",
-                                                    callee, ps.param_name, ps.sink_name
-                                                ),
-                                                witness: concrete_witness(ps.rule, passed_var, &ps.sink_name),
-                                                remediation: remediation_for(ps.rule).into(),
-                                                trace,
-                                            });
+                                            hit = Some((label, var_state.trace));
+                                            break;
+                                        }
+                                        for g in var_state.applied_guards {
+                                            if !guard_reasons.contains(&g) {
+                                                guard_reasons.push(g);
+                                            }
                                         }
                                     }
+                                }
+                                if let Some((tainted_arg, mut trace)) = hit {
+                                    sinks_checked += 1;
+                                    let param_desc = match &ps.param_field {
+                                        Some(fld) => format!("{}.{fld}", ps.param_name),
+                                        None => ps.param_name.clone(),
+                                    };
+                                    trace.push(TraceStep {
+                                        kind: "call".into(),
+                                        symbol: callee.clone(),
+                                        detail: format!(
+                                            "passes tainted `{tainted_arg}` as param `{param_desc}` into `{callee}()`"
+                                        ),
+                                        span: span.clone(),
+                                    });
+                                    trace.push(TraceStep {
+                                        kind: "sink".into(),
+                                        symbol: ps.sink_name.clone(),
+                                        detail: format!(
+                                            "interprocedural sink `{}` inside `{}`",
+                                            ps.sink_name, ps.callee_fn
+                                        ),
+                                        span: ps.sink_span.clone(),
+                                    });
+                                    findings.push(Finding {
+                                        rule: ps.rule,
+                                        code: ps.rule.code().into(),
+                                        cwe: ps.rule.cwe().into(),
+                                        severity: ps.rule.severity(),
+                                        title: ps.rule.title().into(),
+                                        function: func.qualified_name.clone(),
+                                        span: span.clone(),
+                                        detail: format!(
+                                            "Interprocedural taint flow: `{tainted_arg}` passes into `{}({param_desc})` and reaches unguarded `{}`.",
+                                            callee, ps.sink_name
+                                        ),
+                                        witness: concrete_witness(ps.rule, &tainted_arg, &ps.sink_name),
+                                        remediation: remediation_for(ps.rule).into(),
+                                        trace,
+                                    });
+                                } else if !guard_reasons.is_empty() {
+                                    sinks_checked += 1;
+                                    proofs.push(SafetyProof {
+                                        rule: ps.rule,
+                                        code: ps.rule.code().into(),
+                                        function: func.qualified_name.clone(),
+                                        subject: format!("{callee}() -> {}", ps.sink_name),
+                                        span: span.clone(),
+                                        proof_basis: format!(
+                                            "interprocedural lattice proof: argument neutralized by {}",
+                                            guard_reasons.join(", ")
+                                        ),
+                                    });
                                 }
                             }
                         }
@@ -367,12 +463,11 @@ pub fn verify_program_with(
                         sinks_checked += 1;
                         if let Some(secret_var) = vars
                             .iter()
-                            .find(|v| st.vars.get(*v).map(|s| s.secret).unwrap_or(false))
+                            .find(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false))
                         {
                             let mut trace = st
-                                .vars
-                                .get(secret_var)
-                                .map(|s| s.trace.clone())
+                                .resolve_var(secret_var)
+                                .map(|s| s.trace)
                                 .unwrap_or_default();
                             trace.push(TraceStep {
                                 kind: "sink".into(),
@@ -408,21 +503,20 @@ pub fn verify_program_with(
                         sinks_checked += 1;
                         let lhs_secret = lhs_vars
                             .iter()
-                            .any(|v| st.vars.get(v).map(|s| s.secret).unwrap_or(false));
+                            .any(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false));
                         let rhs_secret = rhs_vars
                             .iter()
-                            .any(|v| st.vars.get(v).map(|s| s.secret).unwrap_or(false));
+                            .any(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false));
                         if lhs_secret || rhs_secret {
                             let secret_var = lhs_vars
                                 .iter()
                                 .chain(rhs_vars.iter())
-                                .find(|v| st.vars.get(*v).map(|s| s.secret).unwrap_or(false))
+                                .find(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false))
                                 .cloned()
                                 .unwrap_or_else(|| "secret".into());
                             let mut trace = st
-                                .vars
-                                .get(&secret_var)
-                                .map(|s| s.trace.clone())
+                                .resolve_var(&secret_var)
+                                .map(|s| s.trace)
                                 .unwrap_or_default();
                             trace.push(TraceStep {
                                 kind: "sink".into(),
@@ -533,6 +627,24 @@ pub fn verify_program_with(
 
     // Module-level structural findings (`static mut`, `#[derive(Debug)]` on secret structs, DB URI passwords)
     for mf in &program.module_findings {
+        if mf.rule == RuleId::DebugDeriveOnSecretStruct {
+            if let Some(ref fty) = mf.field_type {
+                if field_type_is_redacted_debug(fty, &program.redacted_debug_types) {
+                    sinks_checked += 1;
+                    proofs.push(SafetyProof {
+                        rule: mf.rule,
+                        code: mf.rule.code().into(),
+                        function: mf.subject.clone(),
+                        subject: fty.clone(),
+                        span: mf.span.clone(),
+                        proof_basis: format!(
+                            "field type `{fty}` implements custom redacted `fmt::Debug` in workspace"
+                        ),
+                    });
+                    continue;
+                }
+            }
+        }
         sinks_checked += 1;
         findings.push(Finding {
             rule: mf.rule,
@@ -637,7 +749,10 @@ pub fn verify_program_with(
             continue;
         }
 
-        if let Some((proved, basis, h_span)) = handler_auth_proved.get(short_handler) {
+        let auth_entry = handler_auth_by_file
+            .get(&(route.span.file.clone(), short_handler.to_string()))
+            .or_else(|| handler_auth_proved.get(short_handler));
+        if let Some((proved, basis, h_span)) = auth_entry {
             if *proved {
                 let proof_rule = if is_mcp_route {
                     RuleId::UnauthenticatedMcpEndpoint
@@ -977,6 +1092,190 @@ pub fn verify_program_with(
         route_audits,
         parse_errors: program.parse_errors.clone(),
     }
+}
+
+/// Returns the official MITRE CWE documentation URI for a CWE identifier (e.g. `CWE-89`).
+pub fn cwe_help_uri(cwe: &str) -> String {
+    let digits = cwe
+        .trim()
+        .strip_prefix("CWE-")
+        .or_else(|| cwe.trim().strip_prefix("cwe-"))
+        .unwrap_or(cwe.trim())
+        .trim_start_matches('0');
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        format!("https://cwe.mitre.org/data/definitions/{digits}.html")
+    } else {
+        "https://github.com/klarionsh/cargo-ward".into()
+    }
+}
+
+/// Normalizes a `--explain` query (`CWE-89`, `cwe-089`, `89`, `WARD-SQLI-001`) and returns
+/// all matching `RuleId`s in canonical order.
+pub fn rules_matching_explain_query(query: &str) -> Vec<RuleId> {
+    let trimmed = query.trim().to_ascii_uppercase();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if let Some(exact) = RuleId::ALL.iter().copied().find(|r| r.code() == trimmed) {
+        return vec![exact];
+    }
+    let normalized_cwe = if let Some(rest) = trimmed.strip_prefix("CWE-") {
+        let num = rest.trim_start_matches('0');
+        if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
+            return Vec::new();
+        }
+        format!("CWE-{num}")
+    } else if trimmed.chars().all(|c| c.is_ascii_digit()) {
+        let num = trimmed.trim_start_matches('0');
+        if num.is_empty() {
+            return Vec::new();
+        }
+        format!("CWE-{num}")
+    } else {
+        trimmed
+    };
+
+    RuleId::ALL
+        .iter()
+        .copied()
+        .filter(|r| r.cwe() == normalized_cwe)
+        .collect()
+}
+
+/// Returns GitHub Code Scanning SARIF `precision` classification (`"very-high"` or `"high"`).
+pub fn rule_precision(rule: RuleId) -> &'static str {
+    if !rule.required_taint().is_empty() {
+        "very-high"
+    } else {
+        match rule {
+            RuleId::TimingSideChannel
+            | RuleId::CleartextSecretLogging
+            | RuleId::HardcodedSecret
+            | RuleId::HardcodedDbUriPassword
+            | RuleId::DisabledTlsVerification
+            | RuleId::JwtSignatureBypass
+            | RuleId::JwtExpirationDisabled
+            | RuleId::WeakCryptoHash
+            | RuleId::BrokenCipherMode
+            | RuleId::CStringUseAfterFree
+            | RuleId::MutableStaticGlobalUb
+            | RuleId::UninitializedMemoryUb
+            | RuleId::MissingRouteAuth
+            | RuleId::MissingCsrfOnCookieMutation
+            | RuleId::UnauthenticatedMcpEndpoint
+            | RuleId::UnverifiedWebhookHandler => "very-high",
+            _ => "high",
+        }
+    }
+}
+
+/// Returns CVSS-aligned SARIF `security-severity` string for GitHub Code Scanning triage.
+pub fn security_severity_score(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical => "9.1",
+        Severity::High => "7.5",
+        Severity::Medium => "5.3",
+    }
+}
+
+/// Describes the exploit attack surface and taint/proof mechanism for `--explain`.
+pub fn attack_surface_summary(rule: RuleId) -> &'static str {
+    let taint = rule.required_taint();
+    if taint.intersects(TaintMask::SQLI) {
+        "Untrusted HTTP, CLI or interprocedural input reaches a dynamic SQL query or identifier without parameterized binding or static allowlist validation."
+    } else if taint.intersects(TaintMask::PATH.union(TaintMask::ZIP)) {
+        "Untrusted path segments or archive member names reach filesystem path joins, extraction or file I/O without canonical containment verification."
+    } else if taint.intersects(TaintMask::CMD) {
+        "Untrusted input flows into OS process execution or CLI argument position without strict allowlist or option terminator protection."
+    } else if taint.intersects(TaintMask::SSRF.union(TaintMask::WS_URL).union(TaintMask::DNS)) {
+        "Untrusted URL or hostname reaches outbound HTTP, WebSocket or DNS client without public-IP egress validation (exposing cloud metadata and internal services)."
+    } else if taint.intersects(TaintMask::REDIRECT) {
+        "Untrusted target URL reaches HTTP redirect response without single-slash relative-path validation."
+    } else if taint.intersects(TaintMask::XSS.union(TaintMask::SVG)) {
+        "Untrusted or model-generated markup flows into HTML/SVG response rendering without escaping or HTML sanitization."
+    } else if taint.intersects(TaintMask::UNSAFE_MEM) {
+        "Untrusted index, length, pointer or byte slice enters an `unsafe` operation without a dominating bounds, alignment or validity proof."
+    } else if taint.intersects(TaintMask::PANIC.union(TaintMask::ALLOC).union(TaintMask::SLEEP)) {
+        "Remote request payload drives an unchecked slice, divisor, allocation capacity or sleep duration, enabling single-request crash or memory exhaustion DoS."
+    } else if taint.intersects(TaintMask::PROMPT.union(TaintMask::MCP_TOOL).union(TaintMask::LLM_OUT).union(TaintMask::RAG)) {
+        "Prompt-injected user, RAG or tool content crosses into system instructions, host execution, filesystem or browser rendering sinks."
+    } else {
+        match rule.domain() {
+            "Auth & Session" => "HTTP, gRPC, WebSocket or MCP endpoint lacks a dominating authentication, CSRF, signature or rate-limit guard across all CFG paths.",
+            "Crypto & TLS" => "Cryptographic primitive, key lifecycle, TLS verification or secret comparison violates constant-time or modern security invariants.",
+            "Unsafe & FFI" => "Memory-safety or FFI boundary violates Rust aliasing, lifetime, alignment, initialization or unwind invariants.",
+            "Async & DoS" => "Async runtime concurrency, lock discipline or unbounded resource consumption allows worker starvation, deadlocks or OOM.",
+            "Secrets & PII" => "Sensitive credentials, tokens or regulated PII are hardcoded in source or exposed through logs, debug formatting or query strings.",
+            "Cloud & Infra" => "Container, cloud IAM, metadata or transport policy exposes privileged infrastructure or unencrypted traffic.",
+            "Supply Chain" => "Build script, proc-macro or Cargo dependency configuration permits unverified code execution or secret exfiltration during builds.",
+            "AI & MCP" => "Prompt-injected user, RAG or tool content crosses into MCP tool dispatch, system prompts, host execution or browser rendering.",
+            "Web & Network" => "Web transport, CORS, framing, proxy, redirect or GraphQL configuration exposes clients or internal networks.",
+            "FS & Deser" => "Filesystem permissions, temporary files, symlinks or untrusted archive/deserialization handling exposes host files or memory.",
+            _ => "Application configuration or dataflow violates security boundary invariants verified by cargo-ward's CFG and AST prover.",
+        }
+    }
+}
+
+/// Returns a copy-pasteable safe Rust remediation idiom for `--explain`.
+pub fn safe_rust_idiom(rule: RuleId) -> &'static str {
+    let taint = rule.required_taint();
+    if taint.intersects(TaintMask::SQLI) {
+        "let row = sqlx::query(\"SELECT id, email FROM users WHERE email = $1\")\n    .bind(&q.email)\n    .fetch_one(&pool)\n    .await?;\n// For dynamic identifiers (table/column/ORDER BY), use a static match allowlist:\nlet col = match q.sort.as_str() { \"name\" => \"name\", \"created\" => \"created_at\", _ => return Err(StatusCode::BAD_REQUEST) };"
+    } else if taint.intersects(TaintMask::PATH.union(TaintMask::ZIP)) {
+        "let base = std::fs::canonicalize(\"/var/uploads\")?;\nlet candidate = base.join(&q.file);\nlet resolved = std::fs::canonicalize(&candidate)?;\nif !resolved.starts_with(&base) {\n    return Err(StatusCode::FORBIDDEN);\n}\nlet bytes = std::fs::read(&resolved)?;"
+    } else if taint.intersects(TaintMask::CMD) {
+        "if !matches!(q.action.as_str(), \"status\" | \"version\") {\n    return Err(StatusCode::BAD_REQUEST);\n}\nCommand::new(\"/usr/bin/mytool\").arg(\"--\").arg(&q.action).status()?;"
+    } else if taint.intersects(TaintMask::SSRF.union(TaintMask::WS_URL).union(TaintMask::DNS)) {
+        "if !matches!(host.as_str(), \"api.example.com\" | \"cdn.example.com\") {\n    return Err(StatusCode::BAD_REQUEST);\n}\n// Or validate parsed URL scheme + resolved IPv4/IPv6 global routability before dialing."
+    } else if taint.intersects(TaintMask::REDIRECT) {
+        "if !next.starts_with('/') || next.starts_with(\"//\") || next.contains('\\\\') {\n    return Err(StatusCode::BAD_REQUEST);\n}\nRedirect::to(&next)"
+    } else if taint.intersects(TaintMask::XSS.union(TaintMask::SVG)) {
+        "let safe_html = ammonia::clean(&untrusted_html);\n// Or escape text nodes:\nlet safe_text = html_escape::encode_text(&q.term);"
+    } else if rule == RuleId::TimingSideChannel {
+        "use subtle::ConstantTimeEq;\nlet valid = bool::from(provided_sig.as_bytes().ct_eq(expected_sig.as_bytes()));\nif !valid { return Err(StatusCode::UNAUTHORIZED); }"
+    } else if taint.intersects(TaintMask::UNSAFE_MEM) {
+        "if idx < buf.len() {\n    // Dominated bounds proof or prefer safe `.get(idx)`:\n    let val = buf.get(idx).ok_or(StatusCode::BAD_REQUEST)?;\n}"
+    } else if taint.intersects(TaintMask::ALLOC.union(TaintMask::SLEEP).union(TaintMask::TOKENS)) {
+        "const MAX_ITEMS: usize = 4096;\nlet cap = q.count.min(MAX_ITEMS);\nlet buf: Vec<u8> = Vec::with_capacity(cap);"
+    } else if rule.domain() == "Auth & Session" {
+        "async fn admin_action(auth: AuthSession, Json(body): Json<Req>) -> Result<StatusCode, StatusCode> {\n    // Or enforce at router level: `.route_layer(axum::middleware::from_fn(require_auth))`\n    Ok(StatusCode::OK)\n}"
+    } else {
+        remediation_for(rule)
+    }
+}
+
+/// Returns dominating proof-guard hints telling developers exactly what earns a `PROVED SAFE` certificate.
+pub fn proof_guard_hints(rule: RuleId) -> Vec<&'static str> {
+    let taint = rule.required_taint();
+    let mut hints: Vec<&'static str> = Vec::new();
+    if taint.intersects(TaintMask::SQLI) {
+        hints.push("Parameterized queries (`sqlx::query(\"...\").bind(val)`) emit a static PROVED SAFE certificate.");
+        hints.push("Dominating `matches!(ident, \"a\" | \"b\")`, `.parse::<u64>()`, `Uuid::parse_str()` or anchored `Regex::is_match` (`^[a-z0-9_]+$`) clears SQLI taint.");
+    } else if taint.intersects(TaintMask::PATH.union(TaintMask::ZIP)) {
+        hints.push("`std::fs::canonicalize(&candidate)?` followed by dominating `if !resolved.starts_with(&base) { return Err(...); }` proves containment.");
+        hints.push("`Path::new(&p).file_name()`, `Path::components().all(|c| matches!(c, Component::Normal(_)))`, `ZipFile::enclosed_name()` or `!p.contains(\"..\") && !p.contains('/') && !p.is_absolute()` clears PATH/ZIP taint.");
+        hints.push("Returning a validated path from a dedicated helper (`fn sanitize_path(...) -> Result<PathBuf>`) propagates the proved-safe lattice state to all callers.");
+    } else if taint.intersects(TaintMask::SSRF.union(TaintMask::WS_URL).union(TaintMask::DNS)) {
+        hints.push("Dominating `matches!(host, \"a.com\" | \"b.com\")`, anchored `Regex::is_match` or a checked `validate_url(&u)?` helper clears SSRF taint.");
+    } else if taint.intersects(TaintMask::CMD) {
+        hints.push("Dominating `matches!(arg, \"opt1\" | \"opt2\")`, anchored `Regex::is_match` (`^[a-zA-Z0-9_-]+$`), `.parse::<u64>()` or `!arg.starts_with('-')` clears CMD taint.");
+    } else if taint.intersects(TaintMask::REDIRECT) {
+        hints.push("Dominating `if !dest.starts_with('/') { return Err(...); }`, `safe_return_to(&dest)` or fixed-prefix `format!(\"/path?next={}\", ...)` clears REDIRECT taint.");
+    } else if taint.intersects(TaintMask::XSS.union(TaintMask::SVG)) {
+        hints.push("`html_escape::encode_text`, `ammonia::clean` or anchored `Regex::is_match` clears XSS/SVG taint.");
+    } else if rule == RuleId::TimingSideChannel {
+        hints.push("`subtle::ConstantTimeEq::ct_eq`, `ring::constant_time::verify_slices_are_equal` or `hmac::Mac::verify_slice` emits a PROVED SAFE timing certificate.");
+    } else if taint.intersects(TaintMask::ALLOC.union(TaintMask::SLEEP).union(TaintMask::TOKENS)) {
+        hints.push("`.min(MAX_BOUND)`, `.clamp(0, MAX_BOUND)` or dominating `if n > MAX_BOUND { return Err(...); }` clears ALLOC/SLEEP/TOKENS taint.");
+    } else if taint.intersects(TaintMask::PANIC.union(TaintMask::UNSAFE_MEM)) {
+        hints.push("Dominating `if idx >= buf.len() { return Err(...); }`, `if ptr.is_null() { return ...; }`, `is_char_boundary` or `if d == 0 { return Err(...); }` proves safety.");
+    } else if rule.domain() == "Auth & Session" {
+        hints.push("Typed auth extractors (`AuthSession`, `AdminUser`), router `.route_layer(from_fn(require_auth))` or dominating `let Some(s) = resolve_session(&headers).await else { return Err(...); };` prove route dominance.");
+    } else {
+        hints.push("Fix the underlying configuration or add a custom sanitizer in `ward.toml` (`[[custom_sanitizers]]`).");
+    }
+    hints.push("For verified intentional exceptions, annotate with `// ward:allow <RULE-CODE> -- <reason>` or configure `ignore_rules` in `ward.toml`.");
+    hints
 }
 
 pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
@@ -1578,6 +1877,129 @@ pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
         }
         RuleId::InsecureReleaseProfileConfig => {
             "`[profile.release]` ships debug assertions or unoptimized code to production binaries".into()
+        }
+        RuleId::SeaOrmRawExprInjection => {
+            format!("{var} = \"1=1; DROP TABLE users --\" breaks out of SeaORM/SeaQuery `Expr::cust` inside `{sink}`")
+        }
+        RuleId::WebFrameworkBodyLimitDisabled => {
+            "Unbounded HTTP body payload limit allows a single multi-gigabyte request to trigger OOM DoS".into()
+        }
+        RuleId::WebFrameworkWildcardCors => {
+            "Wildcard CORS origin combined with credentials lets any site read authenticated API responses".into()
+        }
+        RuleId::WebFrameworkInsecureProxyTrust => {
+            "Spoofed `X-Forwarded-For` / `Forwarded` header bypasses IP allowlists and per-IP rate limiting".into()
+        }
+        RuleId::WebStaticDirRootExposure => {
+            "GET `/.git/config` or `/.env` downloads repository secrets from mounted root static directory".into()
+        }
+        RuleId::UnboundedPaginationLimit => {
+            format!("{var} = 100000000 passed to `{sink}` forces full-table scan and OOM response serialization")
+        }
+        RuleId::UnboundedMultipartUploadLoop => {
+            "Multi-part upload with thousands of large fields exhausts heap memory before request completion".into()
+        }
+        RuleId::UnprotectedSessionCookieJar => {
+            "Session cookie stored without `http_only(true)` and `secure(true)` can be stolen via XSS or cleartext HTTP".into()
+        }
+        RuleId::RedisLuaEvalInjection => {
+            format!("{var} = \"return redis.call('FLUSHALL')\" executes arbitrary Lua inside Redis via `{sink}`")
+        }
+        RuleId::RedisRawRespInjection => {
+            format!("{var} = \"FLUSHALL\\r\\n\" injects arbitrary commands into raw Redis protocol `{sink}`")
+        }
+        RuleId::MongoDbOperatorInjection => {
+            format!("{var} = \"this.password.match(/^a/)\" injects MongoDB `$where`/`$regex` evaluation inside `{sink}`")
+        }
+        RuleId::LdapDnInjection => {
+            format!("{var} = \"admin,ou=admins\" hijacks LDAP Distinguished Name target in `{sink}`")
+        }
+        RuleId::KafkaUnencryptedBrokerConfig => {
+            "Cleartext Kafka broker traffic or disabled TLS verification exposes messages to on-path interception".into()
+        }
+        RuleId::KafkaUnauthenticatedBrokerConfig => {
+            "Remote Kafka cluster connection lacks SASL or mTLS credentials, enabling unauthorized topic read/write".into()
+        }
+        RuleId::AmqpUnencryptedBrokerConnection => {
+            "Cleartext `amqp://` connection to remote broker exposes credentials and queue payloads in transit".into()
+        }
+        RuleId::RedisCleartextRemoteConnection => {
+            "Cleartext `redis://` connection to remote host transmits AUTH tokens and cached session data unencrypted".into()
+        }
+        RuleId::MiniJinjaMacroSsti => {
+            format!("{var} = \"{{{{ debug() }}}}\" injects arbitrary template directives into `{sink}`")
+        }
+        RuleId::AskamaRawSafeFilterXss => {
+            format!("{var} = \"<script>alert(1)</script>\" renders unescaped HTML through Askama `|safe` bypass in `{sink}`")
+        }
+        RuleId::TemplateAutoEscapeDisabled => {
+            "Disabling template auto-escaping turns every interpolated variable into a reflected/stored XSS sink".into()
+        }
+        RuleId::HandlebarsTripleStacheRawXss => {
+            "Unescaped Handlebars triple-stache `{{{ ... }}}` injects raw `<script>` markup into rendered HTML".into()
+        }
+        RuleId::LlmOutputToSqlInjection => {
+            format!("Prompt-injected LLM output `{var}` runs destructive SQL directly inside `{sink}`")
+        }
+        RuleId::LlmOutputToSsrf => {
+            format!("Prompt-injected LLM output `{var}` directs outbound HTTP request to internal metadata IP in `{sink}`")
+        }
+        RuleId::OnnxCustomOpsLibraryExec => {
+            format!("Untrusted ONNX custom operator library `{var}` executes arbitrary native code via `{sink}`")
+        }
+        RuleId::McpStdioTransportCommandInjection => {
+            format!("Untrusted MCP stdio command `{var}` executes arbitrary OS binary via `{sink}`")
+        }
+        RuleId::McpResourceReadUnvalidatedUri => {
+            format!("Untrusted MCP resource URI `{var}` reads host `/etc/passwd` or internal metadata via `{sink}`")
+        }
+        RuleId::McpSseMissingOriginValidation => {
+            "Malicious web page performs DNS rebinding against local/internal MCP SSE server lacking `Origin` check".into()
+        }
+        RuleId::RigAgentUnboundedMultiTurn => {
+            format!("{var} = 10000 drives unbounded multi-turn LLM/tool loop in `{sink}` exhausting API quota")
+        }
+        RuleId::RagVectorSearchUnscopedTenant => {
+            "Unscoped vector similarity query retrieves private embeddings belonging to other tenants".into()
+        }
+        RuleId::MaybeUninitSliceAssumeInitUb => {
+            "Promoting uninitialized `MaybeUninit` slice/array bytes triggers instant Rust undefined behavior".into()
+        }
+        RuleId::PinNewUncheckedStackMoveUb => {
+            "Moving an unshadowed stack local after `Pin::new_unchecked(&mut local)` breaks Pin drop invariants (UB)".into()
+        }
+        RuleId::SliceFromRawPartsNullPtrUb => {
+            "Passing a null or unvalidated raw pointer to `slice::from_raw_parts` triggers UB even with `len == 0`".into()
+        }
+        RuleId::CStringFromRawForeignPtrUb => {
+            "Freeing a borrowed `.as_ptr()`, literal or foreign `malloc` pointer via `CString::from_raw` corrupts heap (UB)".into()
+        }
+        RuleId::TransmuteLifetimeExtensionUb => {
+            "Extending a borrowed reference to `'static` via `mem::transmute` creates a dangling reference after drop (UAF)".into()
+        }
+        RuleId::TransmuteRawPtrToRefUb => {
+            "Transmuting a raw pointer or `usize` directly into `&T`/`&mut T` bypasses null and alignment invariants (UB)".into()
+        }
+        RuleId::UnsafeSendSyncRawPtrStruct => {
+            "Marking unsynchronized `Rc`/`RefCell`/`Cell` or raw `*mut` struct as `Send`/`Sync` causes data-race UB".into()
+        }
+        RuleId::TransmuteCopySizeMismatchUb => {
+            "`mem::transmute_copy` reads past the end of a smaller source type into uninitialized stack memory (UB)".into()
+        }
+        RuleId::BuildScriptShellOrExecDownload => {
+            "`build.rs` executes remote shell download or piped script automatically during `cargo build`".into()
+        }
+        RuleId::ProcMacroHostFsWriteOrSecretRead => {
+            "Proc-macro writes host files or reads `~/.ssh`/`~/.aws`/`.env` automatically during `cargo check` / IDE indexing".into()
+        }
+        RuleId::CargoPatchUnpinnedOrHttpHijack => {
+            "`[patch]`/`[replace]` redirects transitive crate resolution to an unpinned or unencrypted dependency source".into()
+        }
+        RuleId::AiSdkHardcodedApiKeyLiteral => {
+            "Hardcoded live AI provider API key literal in SDK constructor leaks billing and model credentials in source".into()
+        }
+        RuleId::EnvSetVarMultithreadedUb => {
+            "Concurrent `setenv`/`unsetenv` with libc `getenv` or `localtime_r` causes data-race crash / UB (CVE-2020-26235)".into()
         }
     }
 }
@@ -2184,5 +2606,148 @@ pub fn remediation_for(rule: RuleId) -> &'static str {
         RuleId::InsecureReleaseProfileConfig => {
             "Keep `[profile.release]` optimized (`opt-level = 3` or `\"s\"`/`\"z\"`) with `debug-assertions = false`."
         }
+        RuleId::SeaOrmRawExprInjection => {
+            "Use typed `Expr::col(...).eq(val)` or `Statement::from_sql_and_values(backend, \"SELECT ... $1\", [val.into()])` instead of formatting into `Expr::cust`."
+        }
+        RuleId::WebFrameworkBodyLimitDisabled => {
+            "Set a strict finite body limit (e.g. `1024 * 1024` / `1.mebibytes()`) rather than `u64::MAX`, `usize::MAX` or `ByteUnit::max_value()`."
+        }
+        RuleId::WebFrameworkWildcardCors => {
+            "Configure an explicit allowlist of trusted origins (`allow_origin(\"https://app.example.com\")`) whenever `allow_credentials(true)` is enabled."
+        }
+        RuleId::WebFrameworkInsecureProxyTrust => {
+            "Use `ConnectInfo<SocketAddr>`, `SecureClientIp` or configure an explicit trusted reverse-proxy CIDR allowlist before trusting forwarded IP headers."
+        }
+        RuleId::WebStaticDirRootExposure => {
+            "Serve only a dedicated public asset directory (`ServeDir::new(\"./public\")` / `\"assets\"`), never `.`, `..` or `/`."
+        }
+        RuleId::UnboundedPaginationLimit => {
+            "Clamp user-supplied pagination parameters with `.clamp(1, 100)` or `.min(MAX_PAGE_SIZE)` before passing to ORM `.limit()`/`.paginate()`."
+        }
+        RuleId::UnboundedMultipartUploadLoop => {
+            "Stream multipart fields via `.chunk().await`, cap total uploaded bytes and reject excessive field counts."
+        }
+        RuleId::UnprotectedSessionCookieJar => {
+            "Use `SignedCookieJar`/`PrivateCookieJar` and explicitly set `.http_only(true)`, `.secure(true)` and `.same_site(SameSite::Lax)` on session cookies."
+        }
+        RuleId::RedisLuaEvalInjection => {
+            "Keep Redis Lua scripts compile-time static (`redis::Script::new(\"return redis.call('GET', KEYS[1])\")`) and pass untrusted data strictly via `.key()`/`.arg()`."
+        }
+        RuleId::RedisRawRespInjection => {
+            "Pass fixed literal command names to `redis::cmd(\"GET\")` and bind user values with typed `.arg(...)` calls instead of building raw RESP frames."
+        }
+        RuleId::MongoDbOperatorInjection => {
+            "Avoid `$where`/`$function` on untrusted data, escape regex inputs with `regex::escape(...)` and map untrusted fields to typed scalar BSON values."
+        }
+        RuleId::LdapDnInjection => {
+            "Escape untrusted RDN values with `ldap3::dn_escape(...)` before formatting LDAP Distinguished Names."
+        }
+        RuleId::KafkaUnencryptedBrokerConfig => {
+            "Configure `security.protocol = sasl_ssl` (or `ssl`) with `enable.ssl.certificate.verification = true` and hostname verification enabled."
+        }
+        RuleId::KafkaUnauthenticatedBrokerConfig => {
+            "Enable SASL (`sasl.mechanisms`, `sasl.username`, `sasl.password`) or mTLS (`ssl.certificate.location`) for all remote Kafka brokers."
+        }
+        RuleId::AmqpUnencryptedBrokerConnection => {
+            "Use `amqps://` with TLS certificate verification when connecting to remote AMQP/RabbitMQ brokers."
+        }
+        RuleId::RedisCleartextRemoteConnection => {
+            "Use `rediss://` TLS connections for all remote Redis/Valkey endpoints outside localhost."
+        }
+        RuleId::MiniJinjaMacroSsti => {
+            "Pass a compile-time static template string to `minijinja::render!(\"Hello {{ name }}\", name => val)` and supply untrusted values strictly as context variables."
+        }
+        RuleId::AskamaRawSafeFilterXss => {
+            "Remove `|safe` / `escape = \"none\"` so Askama auto-escapes HTML, or sanitize HTML first with `ammonia::clean(...)`."
+        }
+        RuleId::TemplateAutoEscapeDisabled => {
+            "Keep HTML auto-escaping enabled (`autoescape_on(vec![\".html\"])`, `handlebars::html_escape`, `AutoEscape::Html`)."
+        }
+        RuleId::HandlebarsTripleStacheRawXss => {
+            "Replace triple-stache `{{{ expr }}}` with auto-escaped double-stache `{{ expr }}` or sanitize input through `ammonia::clean(...)`."
+        }
+        RuleId::LlmOutputToSqlInjection => {
+            "Never execute raw LLM-generated SQL strings; have the model emit structured JSON parameters validated against a schema and bound via `.bind(...)`."
+        }
+        RuleId::LlmOutputToSsrf => {
+            "Validate LLM-generated URLs with a dominating SSRF egress guard (`validate_ssrf_url`) blocking private, loopback and metadata IP ranges."
+        }
+        RuleId::OnnxCustomOpsLibraryExec => {
+            "Avoid loading untrusted custom operator libraries and verify cryptographic SHA-256 digests before loading ONNX or GGUF model artifacts."
+        }
+        RuleId::McpStdioTransportCommandInjection => {
+            "Spawn MCP stdio servers exclusively from a hardcoded static binary allowlist rather than user-controlled command strings."
+        }
+        RuleId::McpResourceReadUnvalidatedUri => {
+            "Match MCP resource URIs against an explicit allowlist or enforce canonical workspace containment and SSRF egress validation."
+        }
+        RuleId::McpSseMissingOriginValidation => {
+            "Validate the HTTP `Origin` header against an explicit trusted-origin allowlist before establishing MCP SSE / Streamable HTTP streams."
+        }
+        RuleId::RigAgentUnboundedMultiTurn => {
+            "Clamp `.multi_turn(turns.min(MAX_TURNS))` to a small bounded constant (<= 20) to prevent runaway agent execution."
+        }
+        RuleId::RagVectorSearchUnscopedTenant => {
+            "Attach a mandatory authenticated tenant/namespace filter (`.filter(...)` / `.namespace(...)`) to every RAG vector store search."
+        }
+        RuleId::MaybeUninitSliceAssumeInitUb => {
+            "Initialize every element via `.write(...)` or `.fill(...)` before calling `assume_init` / `slice_assume_init_ref` / `array_assume_init`."
+        }
+        RuleId::PinNewUncheckedStackMoveUb => {
+            "Use `Box::pin(val)` or `std::pin::pin!(val)`, or immediately shadow the stack variable (`let x = unsafe { Pin::new_unchecked(&mut x) };`)."
+        }
+        RuleId::SliceFromRawPartsNullPtrUb => {
+            "Check `if ptr.is_null() { return &[]; }` before `slice::from_raw_parts`, and use `NonNull::dangling().as_ptr()` for zero-length slices."
+        }
+        RuleId::CStringFromRawForeignPtrUb => {
+            "Only pass pointers returned by `CString::into_raw()` to `CString::from_raw()`; use `CStr::from_ptr()` for borrowed or foreign C strings."
+        }
+        RuleId::TransmuteLifetimeExtensionUb => {
+            "Remove lifetime-extending `mem::transmute`; return owned data (`String`, `Vec`, `Arc`) or properly bounded references."
+        }
+        RuleId::TransmuteRawPtrToRefUb => {
+            "Use `unsafe { ptr.as_ref() }` / `ptr.as_mut()` with explicit null and alignment checks instead of `mem::transmute`."
+        }
+        RuleId::UnsafeSendSyncRawPtrStruct => {
+            "Wrap shared interior-mutable state in `Arc<Mutex<T>>`, `Arc<RwLock<T>>` or atomics rather than forcing `Send`/`Sync` on `Rc`/`RefCell`/`*mut`."
+        }
+        RuleId::TransmuteCopySizeMismatchUb => {
+            "Use safe widening conversions (`u64::from(x)`) or `bytemuck` instead of `mem::transmute_copy` across different type sizes."
+        }
+        RuleId::BuildScriptShellOrExecDownload => {
+            "Do not run shell downloads (`sh -c curl ...`) in `build.rs`; vendor audited sources or use pure-Rust build helpers."
+        }
+        RuleId::ProcMacroHostFsWriteOrSecretRead => {
+            "Keep proc-macros pure token transformations with zero host filesystem writes or credential reads."
+        }
+        RuleId::CargoPatchUnpinnedOrHttpHijack => {
+            "Pin `[patch]` overrides to immutable 40-char git `rev` hashes over `https://` or local in-workspace crate paths."
+        }
+        RuleId::AiSdkHardcodedApiKeyLiteral => {
+            "Load AI provider API keys from environment variables (`Client::from_env()` / `std::env::var(...)`) instead of hardcoded literals."
+        }
+        RuleId::EnvSetVarMultithreadedUb => {
+            "Pass configuration via typed structs or child `Command::env(...)` instead of mutating global process environment with `std::env::set_var` / `remove_var`."
+        }
     }
+}
+
+fn field_type_is_redacted_debug(ty: &str, redacted_types: &HashSet<String>) -> bool {
+    if redacted_types.is_empty() {
+        return false;
+    }
+    let mut cur = ty.trim();
+    loop {
+        cur = cur.trim_start_matches('&').trim_start_matches("mut ").trim();
+        let unwrapped = ["Option<", "Vec<", "Box<", "Arc<", "Rc<"]
+            .iter()
+            .find_map(|p| cur.strip_prefix(p).and_then(|s| s.strip_suffix('>')));
+        match unwrapped {
+            Some(inner) => cur = inner.trim(),
+            None => break,
+        }
+    }
+    let no_gen = cur.split('<').next().unwrap_or(cur).trim();
+    let short = no_gen.rsplit("::").next().unwrap_or(no_gen);
+    redacted_types.contains(short)
 }

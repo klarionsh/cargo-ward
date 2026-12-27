@@ -97,7 +97,22 @@
     "md4::Md4::new_with_prefix",
     "md2::Md2::new_with_prefix",
     "streebog::Streebog256::new",
-    "belt_hash::BeltHash::new"
+    "belt_hash::BeltHash::new",
+    "md5::Md5::chain_update",
+    "sha1::Sha1::chain_update",
+    "md4::Md4::chain_update",
+    "ripemd::Ripemd160::chain_update",
+    "whirlpool::Whirlpool::chain_update",
+    "aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY::digest",
+    "ring::digest::digest_sha1",
+    "openssl::hash::hash_md4",
+    "openssl::hash::hash_ripemd160",
+    "sha1_smol::Sha1::update",
+    "md5_rs::Context::read",
+    "rustls::SignatureScheme::RSA_PKCS1_SHA1",
+    "rustls::SignatureScheme::ECDSA_SHA1_Legacy",
+    "x509_parser::oid_registry::OID_PKCS1_SHA1WITHRSA",
+    "x509_parser::oid_registry::OID_PKCS1_MD5WITHRSA"
   ],
   "weak_ciphers": [
     "Des::new",
@@ -207,7 +222,21 @@
     "openssl::rsa::Padding::NO_PADDING",
     "chacha20::XChaCha20::new_from_slices",
     "cipher::BlockEncrypt::encrypt_block_ecb",
-    "botan::Cipher::new_ecb"
+    "botan::Cipher::new_ecb",
+    "aes::Aes128::decrypt_block_ecb",
+    "aes::Aes256::encrypt_block_ecb",
+    "aes::Aes256::decrypt_block_ecb",
+    "des::Des::encrypt_block",
+    "des::TdesEde3::encrypt_block",
+    "blowfish::Blowfish::encrypt_block",
+    "rc4::Rc4::apply_keystream",
+    "openssl::symm::Cipher::bf_cfb",
+    "openssl::symm::Cipher::rc2_cfb64",
+    "openssl::symm::Cipher::rc2_ofb",
+    "openssl::symm::Cipher::cast5_cfb64",
+    "openssl::symm::Cipher::cast5_ofb",
+    "openssl::symm::Cipher::idea_cfb64",
+    "openssl::symm::Cipher::idea_ofb"
   ],
   "db_uri_schemes": [
     [
@@ -521,6 +550,66 @@
     [
       "chroma://",
       "ChromaDB URI with embedded password"
+    ],
+    [
+      "kafka+ssl://",
+      "Kafka TLS broker URI with embedded password"
+    ],
+    [
+      "kafkas://",
+      "Kafka TLS broker URI with embedded password"
+    ],
+    [
+      "kafka+sasl://",
+      "Kafka SASL broker URI with embedded password"
+    ],
+    [
+      "rediss+sentinel://",
+      "Redis Sentinel TLS URI with embedded password"
+    ],
+    [
+      "redis+sentinel://",
+      "Redis Sentinel URI with embedded password"
+    ],
+    [
+      "amqp+tls://",
+      "AMQP TLS broker URI with embedded password"
+    ],
+    [
+      "ldaps+starttls://",
+      "LDAP StartTLS URI with embedded password"
+    ],
+    [
+      "qdrant+https://",
+      "Qdrant TLS URI with embedded password"
+    ],
+    [
+      "weaviate+https://",
+      "Weaviate TLS URI with embedded password"
+    ],
+    [
+      "milvus+tls://",
+      "Milvus TLS URI with embedded password"
+    ],
+    [
+      "pinecone://",
+      "Pinecone URI with embedded password"
+    ],
+    [
+      "lancedb://",
+      "LanceDB URI with embedded password"
+    ],
+    [
+      "ollama://",
+      "Ollama endpoint URI with embedded password"
+    ],
+    [
+      "vllm://",
+      "vLLM endpoint URI with embedded password"
+    ],
+    [
+      "pgvector://",
+      "pgvector PostgreSQL URI with embedded password"
     ]
   ]
 }

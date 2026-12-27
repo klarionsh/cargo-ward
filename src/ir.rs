@@ -74,7 +74,6 @@ impl TaintMask {
             | Self::EXPR.0
             | Self::CSV.0
             | Self::XML.0
-            | Self::UPLOAD.0
             | Self::XPATH.0
             | Self::MODEL.0
             | Self::PROXY.0
@@ -330,6 +329,48 @@ pub enum RuleId {
     SetUidRootOrDropFail,
     SensitivePiiInLogs,
     InsecureReleaseProfileConfig,
+    // Phase 6 Expansion (WARD-201 through WARD-240): Modern Web/ORM, Stores, SSTI, 2026 AI/MCP, Deep Unsafe/FFI, Supply Chain
+    SeaOrmRawExprInjection,
+    WebFrameworkBodyLimitDisabled,
+    WebFrameworkWildcardCors,
+    WebFrameworkInsecureProxyTrust,
+    WebStaticDirRootExposure,
+    UnboundedPaginationLimit,
+    UnboundedMultipartUploadLoop,
+    UnprotectedSessionCookieJar,
+    RedisLuaEvalInjection,
+    RedisRawRespInjection,
+    MongoDbOperatorInjection,
+    LdapDnInjection,
+    KafkaUnencryptedBrokerConfig,
+    KafkaUnauthenticatedBrokerConfig,
+    AmqpUnencryptedBrokerConnection,
+    RedisCleartextRemoteConnection,
+    MiniJinjaMacroSsti,
+    AskamaRawSafeFilterXss,
+    TemplateAutoEscapeDisabled,
+    HandlebarsTripleStacheRawXss,
+    LlmOutputToSqlInjection,
+    LlmOutputToSsrf,
+    OnnxCustomOpsLibraryExec,
+    McpStdioTransportCommandInjection,
+    McpResourceReadUnvalidatedUri,
+    McpSseMissingOriginValidation,
+    RigAgentUnboundedMultiTurn,
+    RagVectorSearchUnscopedTenant,
+    MaybeUninitSliceAssumeInitUb,
+    PinNewUncheckedStackMoveUb,
+    SliceFromRawPartsNullPtrUb,
+    CStringFromRawForeignPtrUb,
+    TransmuteLifetimeExtensionUb,
+    TransmuteRawPtrToRefUb,
+    UnsafeSendSyncRawPtrStruct,
+    TransmuteCopySizeMismatchUb,
+    BuildScriptShellOrExecDownload,
+    ProcMacroHostFsWriteOrSecretRead,
+    CargoPatchUnpinnedOrHttpHijack,
+    AiSdkHardcodedApiKeyLiteral,
+    EnvSetVarMultithreadedUb,
 }
 
 impl RuleId {
@@ -534,6 +575,47 @@ impl RuleId {
         Self::SetUidRootOrDropFail,
         Self::SensitivePiiInLogs,
         Self::InsecureReleaseProfileConfig,
+        Self::SeaOrmRawExprInjection,
+        Self::WebFrameworkBodyLimitDisabled,
+        Self::WebFrameworkWildcardCors,
+        Self::WebFrameworkInsecureProxyTrust,
+        Self::WebStaticDirRootExposure,
+        Self::UnboundedPaginationLimit,
+        Self::UnboundedMultipartUploadLoop,
+        Self::UnprotectedSessionCookieJar,
+        Self::RedisLuaEvalInjection,
+        Self::RedisRawRespInjection,
+        Self::MongoDbOperatorInjection,
+        Self::LdapDnInjection,
+        Self::KafkaUnencryptedBrokerConfig,
+        Self::KafkaUnauthenticatedBrokerConfig,
+        Self::AmqpUnencryptedBrokerConnection,
+        Self::RedisCleartextRemoteConnection,
+        Self::MiniJinjaMacroSsti,
+        Self::AskamaRawSafeFilterXss,
+        Self::TemplateAutoEscapeDisabled,
+        Self::HandlebarsTripleStacheRawXss,
+        Self::LlmOutputToSqlInjection,
+        Self::LlmOutputToSsrf,
+        Self::OnnxCustomOpsLibraryExec,
+        Self::McpStdioTransportCommandInjection,
+        Self::McpResourceReadUnvalidatedUri,
+        Self::McpSseMissingOriginValidation,
+        Self::RigAgentUnboundedMultiTurn,
+        Self::RagVectorSearchUnscopedTenant,
+        Self::MaybeUninitSliceAssumeInitUb,
+        Self::PinNewUncheckedStackMoveUb,
+        Self::SliceFromRawPartsNullPtrUb,
+        Self::CStringFromRawForeignPtrUb,
+        Self::TransmuteLifetimeExtensionUb,
+        Self::TransmuteRawPtrToRefUb,
+        Self::UnsafeSendSyncRawPtrStruct,
+        Self::TransmuteCopySizeMismatchUb,
+        Self::BuildScriptShellOrExecDownload,
+        Self::ProcMacroHostFsWriteOrSecretRead,
+        Self::CargoPatchUnpinnedOrHttpHijack,
+        Self::AiSdkHardcodedApiKeyLiteral,
+        Self::EnvSetVarMultithreadedUb,
     ];
 
     pub fn from_code(input: &str) -> Option<Self> {
@@ -746,6 +828,47 @@ impl RuleId {
             Self::SetUidRootOrDropFail => "WARD-SETUID-198",
             Self::SensitivePiiInLogs => "WARD-PIILOG-199",
             Self::InsecureReleaseProfileConfig => "WARD-RELPROFILE-200",
+            Self::SeaOrmRawExprInjection => "WARD-SEAORM-201",
+            Self::WebFrameworkBodyLimitDisabled => "WARD-WEBLIMIT-202",
+            Self::WebFrameworkWildcardCors => "WARD-WEBCORS-203",
+            Self::WebFrameworkInsecureProxyTrust => "WARD-TRUSTPROXY-204",
+            Self::WebStaticDirRootExposure => "WARD-STATICROOT-205",
+            Self::UnboundedPaginationLimit => "WARD-PAGINATION-206",
+            Self::UnboundedMultipartUploadLoop => "WARD-MULTIPART-207",
+            Self::UnprotectedSessionCookieJar => "WARD-COOKIESEC-208",
+            Self::RedisLuaEvalInjection => "WARD-REDISEVAL-209",
+            Self::RedisRawRespInjection => "WARD-REDISRESP-210",
+            Self::MongoDbOperatorInjection => "WARD-MONGOOP-211",
+            Self::LdapDnInjection => "WARD-LDAPDN-212",
+            Self::KafkaUnencryptedBrokerConfig => "WARD-KAFKATLS-213",
+            Self::KafkaUnauthenticatedBrokerConfig => "WARD-KAFKAAUTH-214",
+            Self::AmqpUnencryptedBrokerConnection => "WARD-AMQPTLS-215",
+            Self::RedisCleartextRemoteConnection => "WARD-REDISTLS-216",
+            Self::MiniJinjaMacroSsti => "WARD-MINIJINJA-217",
+            Self::AskamaRawSafeFilterXss => "WARD-ASKAMA-218",
+            Self::TemplateAutoEscapeDisabled => "WARD-NOAUTOESC-219",
+            Self::HandlebarsTripleStacheRawXss => "WARD-HBSRAW-220",
+            Self::LlmOutputToSqlInjection => "WARD-LLMSQL-221",
+            Self::LlmOutputToSsrf => "WARD-LLMSSRF-222",
+            Self::OnnxCustomOpsLibraryExec => "WARD-ONNXOPS-223",
+            Self::McpStdioTransportCommandInjection => "WARD-MCPSTDIO-224",
+            Self::McpResourceReadUnvalidatedUri => "WARD-MCPRESOURCE-225",
+            Self::McpSseMissingOriginValidation => "WARD-MCPORIGIN-226",
+            Self::RigAgentUnboundedMultiTurn => "WARD-RIGTURN-227",
+            Self::RagVectorSearchUnscopedTenant => "WARD-RAGTENANT-228",
+            Self::MaybeUninitSliceAssumeInitUb => "WARD-UNINITSLICE-229",
+            Self::PinNewUncheckedStackMoveUb => "WARD-PINNEW-230",
+            Self::SliceFromRawPartsNullPtrUb => "WARD-RAWPARTSNULL-231",
+            Self::CStringFromRawForeignPtrUb => "WARD-CSTRRAW-232",
+            Self::TransmuteLifetimeExtensionUb => "WARD-LIFETIMETRANSMUTE-233",
+            Self::TransmuteRawPtrToRefUb => "WARD-PTRTOREF-234",
+            Self::UnsafeSendSyncRawPtrStruct => "WARD-RAWPTRSEND-235",
+            Self::TransmuteCopySizeMismatchUb => "WARD-TRANSMUTECOPY-236",
+            Self::BuildScriptShellOrExecDownload => "WARD-BUILDRSSH-237",
+            Self::ProcMacroHostFsWriteOrSecretRead => "WARD-PROCMACROFS-238",
+            Self::CargoPatchUnpinnedOrHttpHijack => "WARD-CARGOPATCH-239",
+            Self::AiSdkHardcodedApiKeyLiteral => "WARD-AISDKKEY-240",
+            Self::EnvSetVarMultithreadedUb => "WARD-ENVSETVAR-241",
         }
     }
 
@@ -951,6 +1074,47 @@ impl RuleId {
             Self::SetUidRootOrDropFail => "CWE-269",
             Self::SensitivePiiInLogs => "CWE-359",
             Self::InsecureReleaseProfileConfig => "CWE-489",
+            Self::SeaOrmRawExprInjection => "CWE-89",
+            Self::WebFrameworkBodyLimitDisabled => "CWE-770",
+            Self::WebFrameworkWildcardCors => "CWE-942",
+            Self::WebFrameworkInsecureProxyTrust => "CWE-290",
+            Self::WebStaticDirRootExposure => "CWE-538",
+            Self::UnboundedPaginationLimit => "CWE-770",
+            Self::UnboundedMultipartUploadLoop => "CWE-400",
+            Self::UnprotectedSessionCookieJar => "CWE-1004",
+            Self::RedisLuaEvalInjection => "CWE-94",
+            Self::RedisRawRespInjection => "CWE-943",
+            Self::MongoDbOperatorInjection => "CWE-943",
+            Self::LdapDnInjection => "CWE-90",
+            Self::KafkaUnencryptedBrokerConfig => "CWE-319",
+            Self::KafkaUnauthenticatedBrokerConfig => "CWE-306",
+            Self::AmqpUnencryptedBrokerConnection => "CWE-319",
+            Self::RedisCleartextRemoteConnection => "CWE-319",
+            Self::MiniJinjaMacroSsti => "CWE-1336",
+            Self::AskamaRawSafeFilterXss => "CWE-79",
+            Self::TemplateAutoEscapeDisabled => "CWE-79",
+            Self::HandlebarsTripleStacheRawXss => "CWE-79",
+            Self::LlmOutputToSqlInjection => "CWE-89",
+            Self::LlmOutputToSsrf => "CWE-918",
+            Self::OnnxCustomOpsLibraryExec => "CWE-427",
+            Self::McpStdioTransportCommandInjection => "CWE-78",
+            Self::McpResourceReadUnvalidatedUri => "CWE-918",
+            Self::McpSseMissingOriginValidation => "CWE-346",
+            Self::RigAgentUnboundedMultiTurn => "CWE-400",
+            Self::RagVectorSearchUnscopedTenant => "CWE-639",
+            Self::MaybeUninitSliceAssumeInitUb => "CWE-908",
+            Self::PinNewUncheckedStackMoveUb => "CWE-758",
+            Self::SliceFromRawPartsNullPtrUb => "CWE-476",
+            Self::CStringFromRawForeignPtrUb => "CWE-415",
+            Self::TransmuteLifetimeExtensionUb => "CWE-416",
+            Self::TransmuteRawPtrToRefUb => "CWE-704",
+            Self::UnsafeSendSyncRawPtrStruct => "CWE-362",
+            Self::TransmuteCopySizeMismatchUb => "CWE-125",
+            Self::BuildScriptShellOrExecDownload => "CWE-494",
+            Self::ProcMacroHostFsWriteOrSecretRead => "CWE-200",
+            Self::CargoPatchUnpinnedOrHttpHijack => "CWE-829",
+            Self::AiSdkHardcodedApiKeyLiteral => "CWE-798",
+            Self::EnvSetVarMultithreadedUb => "CWE-362",
         }
     }
 
@@ -979,7 +1143,16 @@ impl RuleId {
             | Self::UntrustedSvgHtmlRender
             | Self::DynamicSqlWhereFormat
             | Self::UnescapedSqlLikeWildcard
-            | Self::ManualJsonStringFormat => "Injection",
+            | Self::ManualJsonStringFormat
+            | Self::SeaOrmRawExprInjection
+            | Self::RedisLuaEvalInjection
+            | Self::RedisRawRespInjection
+            | Self::MongoDbOperatorInjection
+            | Self::LdapDnInjection
+            | Self::MiniJinjaMacroSsti
+            | Self::AskamaRawSafeFilterXss
+            | Self::TemplateAutoEscapeDisabled
+            | Self::HandlebarsTripleStacheRawXss => "Injection",
             Self::MissingRouteAuth
             | Self::JwtSignatureBypass
             | Self::JwtExpirationDisabled
@@ -999,7 +1172,10 @@ impl RuleId {
             | Self::SwallowedSecurityVerifyErr
             | Self::JwtMultiAlgorithmConfusion
             | Self::SessionNotRegeneratedOnLogin
-            | Self::JwtUnverifiedHeaderTrust => "Auth & Session",
+            | Self::JwtUnverifiedHeaderTrust
+            | Self::WebFrameworkInsecureProxyTrust
+            | Self::UnprotectedSessionCookieJar
+            | Self::KafkaUnauthenticatedBrokerConfig => "Auth & Session",
             Self::TimingSideChannel
             | Self::DisabledTlsVerification
             | Self::WeakCryptoHash
@@ -1023,7 +1199,10 @@ impl RuleId {
             | Self::ShortCryptoKeyMaterial
             | Self::StreamCipherNonceReuse
             | Self::WeakEcdsaOrDhGroup
-            | Self::InsecureTlsSkipHostname => "Crypto & TLS",
+            | Self::InsecureTlsSkipHostname
+            | Self::KafkaUnencryptedBrokerConfig
+            | Self::AmqpUnencryptedBrokerConnection
+            | Self::RedisCleartextRemoteConnection => "Crypto & TLS",
             Self::UnsafeTaintedReach
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
@@ -1059,7 +1238,16 @@ impl RuleId {
             | Self::UnsafePinGetUncheckedMut
             | Self::AtomicPtrDerefWithoutSync
             | Self::UnsafeMmapExternalFile
-            | Self::SetUidRootOrDropFail => "Unsafe & FFI",
+            | Self::SetUidRootOrDropFail
+            | Self::MaybeUninitSliceAssumeInitUb
+            | Self::PinNewUncheckedStackMoveUb
+            | Self::SliceFromRawPartsNullPtrUb
+            | Self::CStringFromRawForeignPtrUb
+            | Self::TransmuteLifetimeExtensionUb
+            | Self::TransmuteRawPtrToRefUb
+            | Self::UnsafeSendSyncRawPtrStruct
+            | Self::TransmuteCopySizeMismatchUb
+            | Self::EnvSetVarMultithreadedUb => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
@@ -1097,7 +1285,9 @@ impl RuleId {
             | Self::DisabledFrameProtection
             | Self::WildcardPostMessageOrigin
             | Self::IncompleteIpv4OnlySsrfCheck
-            | Self::DirectoryListingEnabled => "Web & Network",
+            | Self::DirectoryListingEnabled
+            | Self::WebFrameworkWildcardCors
+            | Self::WebStaticDirRootExposure => "Web & Network",
             Self::KubernetesPrivilegedContainer
             | Self::DockerPrivilegedOrSockMount
             | Self::S3PublicBucketAcl
@@ -1125,7 +1315,10 @@ impl RuleId {
             | Self::UntrustedUnsignedUnderflow
             | Self::ProcessExitInHandler
             | Self::WasmUnboundedExecution
-            | Self::CatastrophicRegexLiteral => "Async & DoS",
+            | Self::CatastrophicRegexLiteral
+            | Self::WebFrameworkBodyLimitDisabled
+            | Self::UnboundedPaginationLimit
+            | Self::UnboundedMultipartUploadLoop => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
@@ -1148,14 +1341,26 @@ impl RuleId {
             | Self::McpUnvalidatedToolDispatch
             | Self::RagUntrustedContextInSystemPrompt
             | Self::UnboundedLlmMaxTokens
-            | Self::AutonomousDestructiveAgentTool => "AI & MCP",
+            | Self::AutonomousDestructiveAgentTool
+            | Self::LlmOutputToSqlInjection
+            | Self::LlmOutputToSsrf
+            | Self::OnnxCustomOpsLibraryExec
+            | Self::McpStdioTransportCommandInjection
+            | Self::McpResourceReadUnvalidatedUri
+            | Self::McpSseMissingOriginValidation
+            | Self::RigAgentUnboundedMultiTurn
+            | Self::RagVectorSearchUnscopedTenant
+            | Self::AiSdkHardcodedApiKeyLiteral => "AI & MCP",
             Self::BuildScriptSupplyChain
             | Self::UnpinnedCargoDependency
             | Self::BuildScriptSecretExfil
             | Self::ProcMacroSupplyChainExec
             | Self::InsecureHttpCargoDependency
             | Self::SuspiciousCargoPathTraversal
-            | Self::InsecureReleaseProfileConfig => "Supply Chain",
+            | Self::InsecureReleaseProfileConfig
+            | Self::BuildScriptShellOrExecDownload
+            | Self::ProcMacroHostFsWriteOrSecretRead
+            | Self::CargoPatchUnpinnedOrHttpHijack => "Supply Chain",
         }
     }
 
@@ -1361,6 +1566,47 @@ impl RuleId {
             Self::SetUidRootOrDropFail => "Privileged `setuid(0)` escalation or ignored return value of `libc::setuid`/`setgid`",
             Self::SensitivePiiInLogs => "Sensitive PII (`ssn`, `credit_card`, `cvv`, `iban`) logged directly in cleartext",
             Self::InsecureReleaseProfileConfig => "`Cargo.toml` `[profile.release]` enables `debug-assertions = true` or `opt-level = 0`",
+            Self::SeaOrmRawExprInjection => "SeaORM / SeaQuery raw custom SQL expression (`Expr::cust`) constructed from untrusted input",
+            Self::WebFrameworkBodyLimitDisabled => "Web framework request body limit disabled or set to unbounded maximum (`u64::MAX`/`usize::MAX`)",
+            Self::WebFrameworkWildcardCors => "Web framework CORS allows wildcard origin together with credentials",
+            Self::WebFrameworkInsecureProxyTrust => "Handler trusts spoofable unverified proxy IP extractor (`InsecureClientIp` / `realip_remote_addr`)",
+            Self::WebStaticDirRootExposure => "Static file middleware mounts workspace root, parent directory or `/` exposing source and dotfiles",
+            Self::UnboundedPaginationLimit => "Untrusted HTTP pagination `limit`/`per_page` flows into ORM query without `.min()` or `.clamp()` cap",
+            Self::UnboundedMultipartUploadLoop => "Multipart upload handler buffers `.bytes()`/`.text()` in loop without field count or byte budget",
+            Self::UnprotectedSessionCookieJar => "Session or auth cookie added to raw `CookieJar` without `http_only(true)` and `secure(true)`",
+            Self::RedisLuaEvalInjection => "Untrusted input flows into Redis `EVAL` / `EVAL_RO` / `Script::new` Lua execution sink",
+            Self::RedisRawRespInjection => "Untrusted input interpolated into raw Redis command name or RESP wire frame",
+            Self::MongoDbOperatorInjection => "Untrusted input flows into MongoDB `$where`/`$regex`/`$expr`/`$function` BSON operator",
+            Self::LdapDnInjection => "Untrusted input interpolated into LDAP Distinguished Name (DN) without `dn_escape`",
+            Self::KafkaUnencryptedBrokerConfig => "Kafka client configured with `PLAINTEXT` protocol or disabled TLS certificate verification",
+            Self::KafkaUnauthenticatedBrokerConfig => "Remote Kafka broker configured without SASL credentials or mTLS client certificate",
+            Self::AmqpUnencryptedBrokerConnection => "AMQP / RabbitMQ client connects over cleartext `amqp://` to remote broker",
+            Self::RedisCleartextRemoteConnection => "Redis client connects over cleartext `redis://` to remote host instead of `rediss://`",
+            Self::MiniJinjaMacroSsti => "Untrusted template source passed to `minijinja::render!` macro or `render_str` (SSTI)",
+            Self::AskamaRawSafeFilterXss => "Askama template `|safe` filter or `escape = \"none\"` bypasses HTML escaping on untrusted input",
+            Self::TemplateAutoEscapeDisabled => "Template engine explicitly disables HTML auto-escaping (`no_escape` / `AutoEscape::None` / empty `autoescape_on`)",
+            Self::HandlebarsTripleStacheRawXss => "Handlebars template uses unescaped triple-stache `{{{ ... }}}` raw HTML output without sanitization",
+            Self::LlmOutputToSqlInjection => "LLM or agent completion output executed directly in SQL query without parameterization or AST validation",
+            Self::LlmOutputToSsrf => "LLM or agent completion output passed directly into outbound HTTP request without SSRF validation",
+            Self::OnnxCustomOpsLibraryExec => "ONNX Runtime loads untrusted custom operator shared library or remote model without digest verification",
+            Self::McpStdioTransportCommandInjection => "MCP stdio transport spawns child process command or binary path controlled by untrusted input",
+            Self::McpResourceReadUnvalidatedUri => "MCP `read_resource` handler fetches untrusted resource URI without workspace or SSRF allowlist",
+            Self::McpSseMissingOriginValidation => "MCP Streamable HTTP / SSE handler lacks `Origin` header validation against DNS rebinding",
+            Self::RigAgentUnboundedMultiTurn => "Rig AI agent `.multi_turn()` depth driven by untrusted or excessive turn count without cap",
+            Self::RagVectorSearchUnscopedTenant => "Vector database RAG search inside handler lacks tenant, org or namespace isolation filter",
+            Self::MaybeUninitSliceAssumeInitUb => "`MaybeUninit` slice or array promoted via `assume_init` / `slice_assume_init` without initialization",
+            Self::PinNewUncheckedStackMoveUb => "`Pin::new_unchecked(&mut local)` used on unshadowed stack variable that is later moved or dropped",
+            Self::SliceFromRawPartsNullPtrUb => "`slice::from_raw_parts` invoked with null pointer or unvalidated raw pointer (instant UB even at len 0)",
+            Self::CStringFromRawForeignPtrUb => "`CString::from_raw` called on borrowed `.as_ptr()`, literal or foreign `libc::malloc` pointer (heap corruption)",
+            Self::TransmuteLifetimeExtensionUb => "`mem::transmute` extends borrowed reference lifetime to `'static` (use-after-free UB)",
+            Self::TransmuteRawPtrToRefUb => "`mem::transmute` casts raw pointer or `usize` directly to Rust reference without null/alignment check",
+            Self::UnsafeSendSyncRawPtrStruct => "`unsafe impl Send`/`Sync` declared on struct holding unsynchronized `Rc`/`RefCell`/`Cell` or raw `*mut` pointer",
+            Self::TransmuteCopySizeMismatchUb => "`mem::transmute_copy` widens smaller primitive into larger type, reading uninitialized stack bytes (UB)",
+            Self::BuildScriptShellOrExecDownload => "`build.rs` executes shell download or piped script (`sh -c` / `bash` / `powershell`)",
+            Self::ProcMacroHostFsWriteOrSecretRead => "Proc-macro writes host filesystem or reads host credential files during compilation",
+            Self::CargoPatchUnpinnedOrHttpHijack => "`Cargo.toml` `[patch]` or `[replace]` redirects dependency to unpinned git, `http://` or `/tmp/` source",
+            Self::AiSdkHardcodedApiKeyLiteral => "Hardcoded live API key literal passed directly to AI/LLM SDK constructor",
+            Self::EnvSetVarMultithreadedUb => "`std::env::set_var` / `remove_var` mutates process environment in multithreaded/async runtime (CVE-2020-26235 UB)",
         }
     }
 
@@ -1423,7 +1669,24 @@ impl RuleId {
             | Self::UntrustedPickleDeser
             | Self::StreamCipherNonceReuse
             | Self::InsecureTlsSkipHostname
-            | Self::SetUidRootOrDropFail => Severity::Critical,
+            | Self::SetUidRootOrDropFail
+            | Self::SeaOrmRawExprInjection
+            | Self::RedisLuaEvalInjection
+            | Self::MongoDbOperatorInjection
+            | Self::MiniJinjaMacroSsti
+            | Self::LlmOutputToSqlInjection
+            | Self::OnnxCustomOpsLibraryExec
+            | Self::McpStdioTransportCommandInjection
+            | Self::MaybeUninitSliceAssumeInitUb
+            | Self::SliceFromRawPartsNullPtrUb
+            | Self::CStringFromRawForeignPtrUb
+            | Self::TransmuteLifetimeExtensionUb
+            | Self::TransmuteRawPtrToRefUb
+            | Self::TransmuteCopySizeMismatchUb
+            | Self::BuildScriptShellOrExecDownload
+            | Self::ProcMacroHostFsWriteOrSecretRead
+            | Self::AiSdkHardcodedApiKeyLiteral
+            | Self::EnvSetVarMultithreadedUb => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -1528,7 +1791,27 @@ impl RuleId {
             | Self::ShortCryptoKeyMaterial
             | Self::WeakEcdsaOrDhGroup
             | Self::SessionNotRegeneratedOnLogin
-            | Self::JwtUnverifiedHeaderTrust => Severity::High,
+            | Self::JwtUnverifiedHeaderTrust
+            | Self::WebFrameworkBodyLimitDisabled
+            | Self::WebFrameworkWildcardCors
+            | Self::WebFrameworkInsecureProxyTrust
+            | Self::WebStaticDirRootExposure
+            | Self::UnprotectedSessionCookieJar
+            | Self::RedisRawRespInjection
+            | Self::LdapDnInjection
+            | Self::KafkaUnencryptedBrokerConfig
+            | Self::KafkaUnauthenticatedBrokerConfig
+            | Self::AmqpUnencryptedBrokerConnection
+            | Self::AskamaRawSafeFilterXss
+            | Self::TemplateAutoEscapeDisabled
+            | Self::HandlebarsTripleStacheRawXss
+            | Self::LlmOutputToSsrf
+            | Self::McpResourceReadUnvalidatedUri
+            | Self::McpSseMissingOriginValidation
+            | Self::RagVectorSearchUnscopedTenant
+            | Self::PinNewUncheckedStackMoveUb
+            | Self::UnsafeSendSyncRawPtrStruct
+            | Self::CargoPatchUnpinnedOrHttpHijack => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
@@ -1565,7 +1848,11 @@ impl RuleId {
             | Self::BoxIntoRawWithoutReclaim
             | Self::DirectoryListingEnabled
             | Self::SensitivePiiInLogs
-            | Self::InsecureReleaseProfileConfig => Severity::Medium,
+            | Self::InsecureReleaseProfileConfig
+            | Self::UnboundedPaginationLimit
+            | Self::UnboundedMultipartUploadLoop
+            | Self::RedisCleartextRemoteConnection
+            | Self::RigAgentUnboundedMultiTurn => Severity::Medium,
         }
     }
 
@@ -1632,6 +1919,17 @@ impl RuleId {
             Self::UnsafePtrOffsetTainted | Self::UnsafeVecFromRawParts => TaintMask::UNSAFE_MEM,
             Self::PathNullByteInjection | Self::UnsafeMmapExternalFile => TaintMask::PATH,
             Self::JwtUnverifiedHeaderTrust => TaintMask::KID,
+            Self::SeaOrmRawExprInjection => TaintMask::SQLI,
+            Self::UnboundedPaginationLimit | Self::RigAgentUnboundedMultiTurn => TaintMask::ALLOC,
+            Self::RedisLuaEvalInjection => TaintMask::SCRIPT.union(TaintMask::NOSQL),
+            Self::RedisRawRespInjection | Self::MongoDbOperatorInjection => TaintMask::NOSQL,
+            Self::LdapDnInjection => TaintMask::LDAP,
+            Self::MiniJinjaMacroSsti => TaintMask::SSTI,
+            Self::AskamaRawSafeFilterXss => TaintMask::XSS,
+            Self::LlmOutputToSqlInjection | Self::LlmOutputToSsrf => TaintMask::LLM_OUT,
+            Self::OnnxCustomOpsLibraryExec => TaintMask::MODEL.union(TaintMask::PATH),
+            Self::McpStdioTransportCommandInjection => TaintMask::CMD.union(TaintMask::MCP_TOOL),
+            Self::McpResourceReadUnvalidatedUri => TaintMask::MCP_TOOL,
             _ => TaintMask::EMPTY,
         }
     }
@@ -1716,6 +2014,12 @@ pub enum IrStmt {
     Call {
         callee: String,
         args: Vec<String>,
+        /// Exact per-argument identifier lists preserving positional parameter indices.
+        #[serde(default)]
+        arg_slots: Vec<Vec<String>>,
+        /// True when lowered from a method call (`recv.method(...)`) rather than a free/associated call.
+        #[serde(default)]
+        is_method_call: bool,
         /// True when the call is followed by `?` or an early-return check on failure.
         checked_error: bool,
         span: SourceSpan,
@@ -1777,6 +2081,10 @@ pub struct FunctionIr {
     pub file: PathBuf,
     pub span: SourceSpan,
     pub params: Vec<String>,
+    #[serde(default)]
+    pub param_types: Vec<String>,
+    #[serde(default)]
+    pub has_self: bool,
     pub is_handler_like: bool,
     pub is_test: bool,
     pub has_auth_extractor: bool,
@@ -1816,6 +2124,8 @@ pub struct ProgramIr {
     pub module_findings: Vec<ModuleFindingIr>,
     #[serde(skip)]
     pub inline_suppressions: HashMap<PathBuf, HashMap<usize, HashSet<String>>>,
+    #[serde(skip)]
+    pub redacted_debug_types: HashSet<String>,
     pub parse_errors: Vec<String>,
     pub file_hashes: BTreeSet<(String, String)>,
 }
@@ -1826,6 +2136,8 @@ pub struct ModuleFindingIr {
     pub subject: String,
     pub detail: String,
     pub witness: String,
+    #[serde(default)]
+    pub field_type: Option<String>,
     pub span: SourceSpan,
 }
 

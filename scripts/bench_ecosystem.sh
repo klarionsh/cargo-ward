@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproducible multi-repository benchmark harness for cargo-ward.
-# Clones (shallow) up to 20 major open-source Rust repositories into /tmp/cargo-ward-bench
+# Clones (shallow) up to 30 major open-source Rust repositories into /tmp/cargo-ward-bench
 # and prints a Markdown benchmark table of LoC, files, functions, sinks, proofs, findings and latency.
 set -euo pipefail
 
@@ -30,6 +30,16 @@ REPOS=(
   "wasmtime|https://github.com/bytecodealliance/wasmtime.git"
   "uv|https://github.com/astral-sh/uv.git"
   "mdBook|https://github.com/rust-lang/mdBook.git"
+  "sea-orm|https://github.com/SeaQL/sea-orm.git"
+  "rocket|https://github.com/rwf2/Rocket.git"
+  "salvo|https://github.com/salvo-rs/salvo.git"
+  "poem|https://github.com/poem-web/poem.git"
+  "qdrant|https://github.com/qdrant/qdrant.git"
+  "meilisearch|https://github.com/meilisearch/meilisearch.git"
+  "candle|https://github.com/huggingface/candle.git"
+  "ruff|https://github.com/astral-sh/ruff.git"
+  "deno|https://github.com/denoland/deno.git"
+  "alloy|https://github.com/alloy-rs/alloy.git"
 )
 
 echo "Cloning missing repositories into $BENCH_DIR..."
@@ -50,7 +60,7 @@ ward_bin = sys.argv[2]
 skip_dirs = {
     "target", ".git", "node_modules", ".venv", "dist", "build", "vendor",
     "tests", "test", "benches", "bench", "examples", "example", "fuzz",
-    "test-utils", "test_utils", "testing", "fixtures", "testdata",
+    "test-utils", "test_utils", "testing", "testbench", "fixtures", "testdata",
     "conformance", "filetests", "bench-api",
 }
 
@@ -59,13 +69,13 @@ def count_loc(repo: pathlib.Path) -> int:
     for root, dirs, files in os.walk(repo):
         dirs[:] = [
             d for d in dirs
-            if d not in skip_dirs and not d.endswith(("-test", "-tests", "-test-util", "-benchmark"))
+            if d not in skip_dirs and not d.endswith(("-test", "-tests", "-test-util", "-benchmark", "_testing", "-testing"))
         ]
         for fn in files:
             if (
                 fn.endswith(".rs")
-                and not fn.endswith(("_test.rs", "_tests.rs", ".pb.rs"))
-                and fn not in ("tests.rs", "test.rs", "test_helpers.rs", "test_utils.rs")
+                and not fn.endswith(("_test.rs", "_tests.rs", "_fixture.rs", "_fixtures.rs", ".pb.rs"))
+                and fn not in ("tests.rs", "test.rs", "test_helpers.rs", "test_utils.rs", "test_fixture.rs", "insta_snapshot.rs")
             ):
                 p = os.path.join(root, fn)
                 if os.path.getsize(p) <= 8 * 1024 * 1024:
@@ -77,7 +87,8 @@ print("| Repository | Prod LoC | Files | Functions | Sinks | Proved Safe | Findi
 print("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 
 tot_loc = tot_files = tot_fns = tot_sinks = tot_proofs = tot_find = tot_ms = 0
-for repo in sorted(p for p in bench_dir.iterdir() if p.is_dir()):
+repo_dirs = sorted(p for p in bench_dir.iterdir() if p.is_dir())
+for repo in repo_dirs:
     loc = count_loc(repo)
     res = subprocess.run([ward_bin, str(repo), "--format", "json"], capture_output=True, text=True)
     data = json.loads(res.stdout)
@@ -98,5 +109,5 @@ for repo in sorted(p for p in bench_dir.iterdir() if p.is_dir()):
     print(f"| `{repo.name}` | {loc:,} | {f_cnt:,} | {fn_cnt:,} | {s_cnt:,} | {p_cnt:,} | {find_cnt} | {ms} ms | {lps:,} LoC/s |")
 
 tot_lps = int(tot_loc / max(tot_ms / 1000.0, 0.001))
-print(f"| **Total (20 repos)** | **{tot_loc:,}** | **{tot_files:,}** | **{tot_fns:,}** | **{tot_sinks:,}** | **{tot_proofs:,}** | **{tot_find}** | **{tot_ms:,} ms** | **{tot_lps:,} LoC/s** |")
+print(f"| **Total ({len(repo_dirs)} repos)** | **{tot_loc:,}** | **{tot_files:,}** | **{tot_fns:,}** | **{tot_sinks:,}** | **{tot_proofs:,}** | **{tot_find}** | **{tot_ms:,} ms** | **{tot_lps:,} LoC/s** |")
 PY

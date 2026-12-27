@@ -6,7 +6,11 @@ use cargo_ward::cert::{issue_certificate, verify_certificate, SignedProofCertifi
 use cargo_ward::config::WardConfig;
 use cargo_ward::ir::{RuleId, Severity};
 use cargo_ward::klarion_export::build_klarion_policy;
-use cargo_ward::prover::{concrete_witness, remediation_for, VerificationReport};
+use cargo_ward::prover::{
+    attack_surface_summary, concrete_witness, cwe_help_uri, proof_guard_hints, remediation_for,
+    rule_precision, rules_matching_explain_query, safe_rust_idiom, security_severity_score,
+    VerificationReport,
+};
 use cargo_ward::registry::RuleRegistry;
 use cargo_ward::sarif::to_sarif;
 use clap::{Parser, ValueEnum};
@@ -28,6 +32,7 @@ enum OutputFormat {
     Json,
     Markdown,
     Github,
+    Sarif,
 }
 
 #[derive(Debug, Parser)]
@@ -101,8 +106,8 @@ struct Cli {
     #[arg(long)]
     list_rules: bool,
 
-    /// Explain a specific rule code or CWE (e.g. --explain WARD-CSTRUAF-038) and exit
-    #[arg(long, value_name = "CODE")]
+    /// Explain a specific rule code or CWE (e.g. --explain CWE-89 or --explain WARD-SQLI-001) and exit
+    #[arg(long, value_name = "CODE_OR_CWE")]
     explain: Option<String>,
 
     /// Load additional custom JSON rulepack file(s) or directory(ies)
@@ -121,9 +126,9 @@ struct Cli {
     #[arg(long = "ignore-rule", value_name = "CODE")]
     ignore_rules: Vec<String>,
 
-    /// Minimum severity that causes a non-zero exit code
-    #[arg(long, value_enum, default_value = "high")]
-    fail_on: FailOn,
+    /// Minimum severity that causes a non-zero exit code (defaults to ward.toml `fail_on` or `high`)
+    #[arg(long, value_enum)]
+    fail_on: Option<FailOn>,
 }
 
 fn main() -> ExitCode {
@@ -197,25 +202,54 @@ fn main() -> ExitCode {
     }
 
     if let Some(ref code) = cli.explain {
-        let Some(rule) = RuleId::from_code(code) else {
+        let matched = rules_matching_explain_query(code);
+        let Some(&rule) = matched.first() else {
             eprintln!("error: unknown rule code or CWE `{code}` (run `cargo ward --list-rules`)");
             return ExitCode::from(2);
         };
         let reg = RuleRegistry::builtin();
         let sinks = reg.sinks_for_rule(rule);
-        println!("Rule:        {} ({})", rule.code(), rule.cwe());
-        println!("Severity:    {}", rule.severity().as_str());
-        println!("Domain:      {}", rule.domain());
-        println!("Title:       {}", rule.title());
-        println!("Witness:     {}", concrete_witness(rule, "input", "sink"));
-        println!("Remediation: {}", remediation_for(rule));
+        println!("Rule:           {} ({})", rule.code(), rule.cwe());
+        println!("Reference:      {}", cwe_help_uri(rule.cwe()));
+        println!(
+            "Severity:       {} (security-severity {}, precision {})",
+            rule.severity().as_str(),
+            security_severity_score(rule.severity()),
+            rule_precision(rule)
+        );
+        println!("Domain:         {}", rule.domain());
+        println!("Title:          {}", rule.title());
+        println!("\nAttack Surface:");
+        println!("  {}", attack_surface_summary(rule));
+        println!("  Witness: {}", concrete_witness(rule, "input", "sink"));
+        println!("\nRemediation:");
+        println!("  {}", remediation_for(rule));
+        println!("\nSafe Rust Idiom:");
+        for line in safe_rust_idiom(rule).lines() {
+            println!("  {line}");
+        }
+        println!("\nProof Guard Hints (PROVED SAFE certificates):");
+        for hint in proof_guard_hints(rule) {
+            println!("  - {hint}");
+        }
         if !sinks.is_empty() {
-            println!("Registered crate sinks ({}):", sinks.len());
+            println!("\nRegistered Crate Sinks ({}):", sinks.len());
             for s in sinks.iter().take(25) {
                 println!("  - {s}");
             }
             if sinks.len() > 25 {
                 println!("  ... and {} more in rules/*.json", sinks.len() - 25);
+            }
+        }
+        if matched.len() > 1 {
+            println!("\nAdditional Rules Mapped to {} ({}):", rule.cwe(), matched.len() - 1);
+            for sibling in matched.iter().skip(1) {
+                println!(
+                    "  - {:<20} [{:<8}] {}",
+                    sibling.code(),
+                    sibling.severity().as_str(),
+                    sibling.title()
+                );
             }
         }
         return ExitCode::SUCCESS;
@@ -411,6 +445,13 @@ fn main() -> ExitCode {
         OutputFormat::Markdown => {
             print!("{}", render_markdown_report(&report, &root));
         }
+        OutputFormat::Sarif => {
+            let sarif = to_sarif(&report, &root);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".into())
+            );
+        }
         OutputFormat::Terminal => {
             let suppress_hint = cli.quiet
                 || cli.emit_klarion_policy.is_some()
@@ -419,7 +460,26 @@ fn main() -> ExitCode {
         }
     }
 
-    let should_fail = report.findings.iter().any(|f| match cli.fail_on {
+    let effective_fail_on = match cli.fail_on {
+        Some(v) => v,
+        None => match config.fail_on.as_deref() {
+            None => FailOn::High,
+            Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+                "none" => FailOn::None,
+                "critical" => FailOn::Critical,
+                "high" => FailOn::High,
+                "medium" => FailOn::Medium,
+                other => {
+                    eprintln!(
+                        "error: invalid `fail_on = \"{other}\"` in ward.toml (expected none, critical, high or medium)"
+                    );
+                    return ExitCode::from(2);
+                }
+            },
+        },
+    };
+
+    let should_fail = report.findings.iter().any(|f| match effective_fail_on {
         FailOn::None => false,
         FailOn::Critical => f.severity == Severity::Critical,
         FailOn::High => matches!(f.severity, Severity::Critical | Severity::High),

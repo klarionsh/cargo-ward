@@ -80,7 +80,33 @@
     "cloudflareaccessclaims",
     "mtlsclientcert",
     "signedcaller",
-    "verifiedcaller"
+    "verifiedcaller",
+    "rocketadmin",
+    "rocketuser",
+    "rocketauth",
+    "salvodepotauth",
+    "salvouser",
+    "salvoauth",
+    "poemauth",
+    "poemuser",
+    "warpauth",
+    "actixauth",
+    "actixaccessmanage",
+    "actixreadauth",
+    "axumauth",
+    "accessguard",
+    "rbacauth",
+    "rbacguard",
+    "authcheck",
+    "authinfo",
+    "mcpauthcontext",
+    "mcpsession",
+    "verifiedmcpcaller",
+    "verifiedapikey",
+    "authenticatedtenant",
+    "secureclientip",
+    "signedcookiejar",
+    "privatecookiejar"
   ],
   "auth_functions": [
     "resolve_session",
@@ -179,7 +205,29 @@
     "check_hmac_signature",
     "authenticate_grpc",
     "authenticate_ws",
-    "authenticate_api_key"
+    "authenticate_api_key",
+    "verify_mcp_origin",
+    "verify_mcp_session",
+    "authenticate_mcp_request",
+    "authorize_mcp_tool",
+    "verify_rocket_guard",
+    "verify_salvo_jwt",
+    "verify_poem_jwt",
+    "verify_warp_bearer",
+    "verify_kafka_sasl",
+    "require_tenant_filter",
+    "authorize_rag_tenant",
+    "verify_linear_webhook",
+    "verify_resend_webhook",
+    "verify_cloudflare_turnstile",
+    "verify_vercel_signature",
+    "require_human_approval",
+    "check_global_access",
+    "check_collection_access",
+    "check_access",
+    "check_permission",
+    "check_read_access",
+    "check_write_access"
   ],
   "csrf_functions": [
     "verify_csrf",
@@ -216,7 +264,15 @@
     "validate_xsrf_token",
     "require_csrf_cookie_match",
     "verify_signed_csrf",
-    "check_referer_origin"
+    "check_referer_origin",
+    "verify_mcp_origin",
+    "validate_mcp_origin",
+    "check_mcp_origin",
+    "verify_sse_origin",
+    "validate_sse_origin",
+    "check_rocket_csrf",
+    "verify_salvo_csrf",
+    "verify_poem_csrf"
   ],
   "sanitizers": [
     {
@@ -602,7 +658,8 @@
       "pattern": "validate_ssrf_url",
       "clears": [
         "SSRF",
-        "MCP_TOOL"
+        "MCP_TOOL",
+        "LLM_OUT"
       ],
       "reason": "SSRF URL allowlist validation"
     },
@@ -610,7 +667,8 @@
       "pattern": "check_ssrf",
       "clears": [
         "SSRF",
-        "MCP_TOOL"
+        "MCP_TOOL",
+        "LLM_OUT"
       ],
       "reason": "SSRF guard check"
     },
@@ -618,7 +676,8 @@
       "pattern": "assert_public_ip",
       "clears": [
         "SSRF",
-        "MCP_TOOL"
+        "MCP_TOOL",
+        "LLM_OUT"
       ],
       "reason": "public IP egress verification"
     },
@@ -626,7 +685,8 @@
       "pattern": "is_safe_outbound_url",
       "clears": [
         "SSRF",
-        "MCP_TOOL"
+        "MCP_TOOL",
+        "LLM_OUT"
       ],
       "reason": "outbound URL egress guard"
     },
@@ -1299,6 +1359,288 @@
         "REGEX"
       ],
       "reason": "regex metacharacter escaping"
+    },
+    {
+      "pattern": "ldap3::dn_escape",
+      "clears": [
+        "LDAP"
+      ],
+      "reason": "LDAP3 Distinguished Name escaping"
+    },
+    {
+      "pattern": "dn_escape(",
+      "clears": [
+        "LDAP"
+      ],
+      "reason": "LDAP Distinguished Name escaping"
+    },
+    {
+      "pattern": "sea_orm::statement::from_sql_and_values",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "parameterized SeaORM Statement"
+    },
+    {
+      "pattern": "expr::col(",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "typed SeaQuery column expression"
+    },
+    {
+      "pattern": "validate_readonly_sql",
+      "clears": [
+        "SQLI",
+        "LLM_OUT"
+      ],
+      "reason": "read-only SQL AST validation"
+    },
+    {
+      "pattern": "allowlist_sql",
+      "clears": [
+        "SQLI",
+        "LLM_OUT"
+      ],
+      "reason": "SQL allowlist validation"
+    },
+    {
+      "pattern": "verify_onnx_digest",
+      "clears": [
+        "MODEL",
+        "PATH"
+      ],
+      "reason": "ONNX SHA-256 digest verification"
+    },
+    {
+      "pattern": "verify_gguf_digest",
+      "clears": [
+        "MODEL",
+        "PATH"
+      ],
+      "reason": "GGUF SHA-256 digest verification"
+    },
+    {
+      "pattern": "verify_safetensors_digest",
+      "clears": [
+        "MODEL",
+        "PATH"
+      ],
+      "reason": "safetensors SHA-256 digest verification"
+    },
+    {
+      "pattern": "verify_model_signature",
+      "clears": [
+        "MODEL",
+        "PATH"
+      ],
+      "reason": "cryptographic model signature verification"
+    },
+    {
+      "pattern": "validate_mcp_uri",
+      "clears": [
+        "SSRF",
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "MCP resource URI allowlist"
+    },
+    {
+      "pattern": "allowlist_mcp_resource",
+      "clears": [
+        "SSRF",
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "MCP resource allowlist"
+    },
+    {
+      "pattern": "validate_mcp_command",
+      "clears": [
+        "CMD",
+        "MCP_TOOL"
+      ],
+      "reason": "MCP stdio command allowlist"
+    },
+    {
+      "pattern": "allowlist_mcp_server",
+      "clears": [
+        "CMD",
+        "MCP_TOOL"
+      ],
+      "reason": "MCP stdio binary allowlist"
+    },
+    {
+      "pattern": "validate_redis_key",
+      "clears": [
+        "NOSQL",
+        "SCRIPT"
+      ],
+      "reason": "Redis key allowlist validation"
+    },
+    {
+      "pattern": "sanitize_redis_arg",
+      "clears": [
+        "NOSQL",
+        "SCRIPT"
+      ],
+      "reason": "Redis argument sanitization"
+    },
+    {
+      "pattern": "validate_bson_field",
+      "clears": [
+        "NOSQL"
+      ],
+      "reason": "MongoDB BSON scalar field validation"
+    },
+    {
+      "pattern": "sanitize_mongo_filter",
+      "clears": [
+        "NOSQL"
+      ],
+      "reason": "MongoDB filter operator stripping"
+    },
+    {
+      "pattern": "escape_regex",
+      "clears": [
+        "NOSQL",
+        "REGEX"
+      ],
+      "reason": "regex metacharacter escaping"
+    },
+    {
+      "pattern": "askama_escape::html",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "Askama HTML escaping"
+    },
+    {
+      "pattern": "v_html5escape::escape",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "v_html5escape HTML5 escaping"
+    },
+    {
+      "pattern": "rinja_escape::escape",
+      "clears": [
+        "XSS",
+        "LLM_OUT"
+      ],
+      "reason": "Rinja HTML escaping"
+    },
+    {
+      "pattern": "minijinja::autoescape::html",
+      "clears": [
+        "XSS",
+        "SSTI"
+      ],
+      "reason": "MiniJinja HTML auto-escaping"
+    },
+    {
+      "pattern": "nonnull::dangling",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "NonNull::dangling() non-null aligned pointer"
+    },
+    {
+      "pattern": "cstr::from_bytes_until_nul",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "safe CStr NUL-bounded parsing"
+    },
+    {
+      "pattern": "bytemuck::try_cast_slice",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "alignment-checked bytemuck slice cast"
+    },
+    {
+      "pattern": "bytemuck::cast_slice",
+      "clears": [
+        "UNSAFE_MEM"
+      ],
+      "reason": "safe bytemuck slice cast"
+    },
+    {
+      "pattern": "zerocopy::frombytes",
+      "clears": [
+        "UNSAFE_MEM",
+        "DESER"
+      ],
+      "reason": "layout-verified zerocopy conversion"
+    },
+    {
+      "pattern": "sanitize_handlebars",
+      "clears": [
+        "XSS",
+        "SSTI"
+      ],
+      "reason": "Handlebars input sanitization"
+    },
+    {
+      "pattern": "sanitize_tera",
+      "clears": [
+        "XSS",
+        "SSTI"
+      ],
+      "reason": "Tera template input sanitization"
+    },
+    {
+      "pattern": "sanitize_minijinja",
+      "clears": [
+        "XSS",
+        "SSTI"
+      ],
+      "reason": "MiniJinja input sanitization"
+    },
+    {
+      "pattern": "sanitize_askama",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "Askama HTML sanitization"
+    },
+    {
+      "pattern": "clamp_page_size",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "bounded pagination cap"
+    },
+    {
+      "pattern": "clamp_limit",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "bounded query limit cap"
+    },
+    {
+      "pattern": "clamp_turns",
+      "clears": [
+        "ALLOC"
+      ],
+      "reason": "bounded agent turn cap"
+    },
+    {
+      "pattern": "validate_upload_mime",
+      "clears": [
+        "UPLOAD"
+      ],
+      "reason": "strict upload MIME validation"
+    },
+    {
+      "pattern": "allowlist_upload_ext",
+      "clears": [
+        "UPLOAD"
+      ],
+      "reason": "strict upload extension allowlist"
     }
   ]
 }

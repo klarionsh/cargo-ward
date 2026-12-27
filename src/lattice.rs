@@ -1,13 +1,15 @@
-//! Path-sensitive monotone dataflow lattice (Kildall worklist fixed-point solver).
+//! Path-sensitive, field-sensitive monotone dataflow lattice (Kildall worklist fixed-point solver).
 //!
 //! Abstract domain per CFG program point:
-//!   - `vars[x] = AbstractVar { taint: TaintMask, dynamic_format: bool, secret: bool, trace: Vec<TraceStep>, guards: Vec<String> }`
+//!   - `vars[x] = AbstractVar { taint: TaintMask, dynamic_format: bool, secret: bool, canonicalized: bool, container_alias: Option<String>, trace: Vec<TraceStep>, applied_guards: Vec<String> }`
+//!   - Supports field-qualified symbolic paths (`req.sql`, `req.safe_table`, `pair.0`, `pair.1`)
+//!     with sound parent-fallback resolution and sound merge-point joins.
 //!   - `auth_established: bool` (must-analysis: intersects `&&` across join edges!)
 //!   - `csrf_established: bool` (must-analysis: intersects `&&` across join edges!)
 //!
 //! Key soundness property:
 //!   - Taint is a MAY-analysis (`⊔ = bitwise OR`): a variable is safe at a sink only if NO feasible path carries taint.
-//!   - Auth/CSRF is a MUST-analysis (`⊓ = boolean AND`): a route is proved auth-guarded only if EVERY feasible path from entry establishes auth.
+//!   - Auth/CSRF/canonicalization/guards are MUST-analyses (`⊓ = intersection`): valid at a merge only if EVERY feasible incoming path proves them.
 //!   - Guard refinement edges (`RefineTrue` / `RefineFalse`) mathematically narrow taint on guarded branches (`T' = T \ G`).
 
 use crate::cfg::FunctionCfg;
@@ -15,7 +17,8 @@ use crate::interproc::WorkspaceSummaries;
 use crate::ir::{BlockId, EdgeKind, FunctionIr, GuardFact, IrStmt, SourceSpan, TaintMask};
 use petgraph::visit::EdgeRef;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraceStep {
@@ -30,6 +33,8 @@ pub struct AbstractVar {
     pub taint: TaintMask,
     pub dynamic_format: bool,
     pub secret: bool,
+    pub canonicalized: bool,
+    pub container_alias: Option<String>,
     pub trace: Vec<TraceStep>,
     pub applied_guards: Vec<String>,
 }
@@ -54,14 +59,110 @@ impl AbstractVar {
                 .cloned()
                 .collect()
         };
+        let container_alias = if self.container_alias == other.container_alias {
+            self.container_alias.clone()
+        } else {
+            None
+        };
         Self {
             taint: self.taint.union(other.taint),
             dynamic_format: self.dynamic_format || other.dynamic_format,
             secret: self.secret || other.secret,
+            canonicalized: self.canonicalized && other.canonicalized,
+            container_alias,
             trace,
             applied_guards,
         }
     }
+}
+
+/// Splits a positional argument slot encoded by the frontend (`"a|b"` -> `["a", "b"]`, `""` -> `[]`).
+pub fn split_arg_slot(slot: &str) -> impl Iterator<Item = &str> {
+    slot.split('|').filter(|s| !s.is_empty())
+}
+
+fn is_field_preserving_wrapper(callee: &str) -> bool {
+    let short = callee.rsplit("::").next().unwrap_or(callee);
+    matches!(
+        short,
+        "clone"
+            | "to_owned"
+            | "into"
+            | "from"
+            | "as_ref"
+            | "as_mut"
+            | "deref"
+            | "deref_mut"
+            | "lock"
+            | "read"
+            | "write"
+            | "try_lock"
+            | "try_read"
+            | "try_write"
+            | "borrow"
+            | "borrow_mut"
+            | "unwrap"
+            | "expect"
+            | "ok"
+            | "context"
+            | "with_context"
+            | "map_err"
+            | "ok_or"
+            | "ok_or_else"
+            | "Some"
+            | "Ok"
+    ) || matches!(
+        callee,
+        "Arc::new"
+            | "std::sync::Arc::new"
+            | "alloc::sync::Arc::new"
+            | "Arc::clone"
+            | "std::sync::Arc::clone"
+            | "Rc::new"
+            | "std::rc::Rc::new"
+            | "Box::new"
+            | "std::boxed::Box::new"
+            | "Mutex::new"
+            | "std::sync::Mutex::new"
+            | "tokio::sync::Mutex::new"
+            | "parking_lot::Mutex::new"
+            | "RwLock::new"
+            | "std::sync::RwLock::new"
+            | "tokio::sync::RwLock::new"
+            | "parking_lot::RwLock::new"
+            | "RefCell::new"
+            | "std::cell::RefCell::new"
+            | "Some"
+            | "Ok"
+    )
+}
+
+fn is_lock_guard_callee(callee: &str) -> bool {
+    let short = callee.rsplit("::").next().unwrap_or(callee);
+    matches!(
+        short,
+        "lock" | "read" | "write" | "try_lock" | "try_read" | "try_write" | "borrow_mut"
+    )
+}
+
+fn is_arc_clone_callee(callee: &str) -> bool {
+    matches!(
+        callee,
+        "Arc::clone" | "std::sync::Arc::clone" | "alloc::sync::Arc::clone"
+    )
+}
+
+fn is_canonicalize_callee(callee: &str) -> bool {
+    let short = callee.rsplit("::").next().unwrap_or(callee);
+    short == "canonicalize"
+}
+
+fn is_constant_time_eq_callee(callee: &str) -> bool {
+    let short = callee.rsplit("::").next().unwrap_or(callee);
+    matches!(
+        short,
+        "ct_eq" | "ct_ne" | "verify_slices_are_equal" | "verify_slice"
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,15 +187,122 @@ impl AbstractState {
         }
     }
 
+    /// Returns true if any field-qualified entries (`"{base}.*"`) exist in this state.
+    pub fn has_field_entries(&self, base: &str) -> bool {
+        let prefix = format!("{base}.");
+        self.vars
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(k, _)| k.starts_with(&prefix))
+    }
+
+    /// Resolves `name` with field-sensitive exact lookup and parent-struct fallback.
+    ///
+    /// - If `req.safe_table` is explicitly tracked (e.g. from `let req = Req { sql: tainted, safe_table: "users" }`),
+    ///   returns the exact entry for `req.safe_table` (untainted) without over-tainting from sibling fields.
+    /// - If `q.email` is not explicitly tracked (e.g. `Query(q)` extractor), walks parent prefix `q`
+    ///   and inherits `q`'s taint cleanly.
+    pub fn resolve_var(&self, name: &str) -> Option<AbstractVar> {
+        if let Some(v) = self.vars.get(name) {
+            return Some(v.clone());
+        }
+        let mut cur = name;
+        while let Some((parent, _)) = cur.rsplit_once('.') {
+            if let Some(v) = self.vars.get(parent) {
+                return Some(v.clone());
+            }
+            cur = parent;
+        }
+        None
+    }
+
+    /// Resolves `name` at a sink or dynamic formatting site:
+    /// - If `name` is a field projection (e.g. `req.safe_table`), resolves ONLY that field (plus its nested subfields if any).
+    /// - If `name` is a whole struct/tuple (`req`) that has tainted subfields (`req.sql`), aggregates its subfields
+    ///   so passing an entire struct into `format!("{req:?}")` or a sink preserves soundness.
+    pub fn resolve_var_for_sink(&self, name: &str) -> Option<AbstractVar> {
+        let mut acc = self.resolve_var(name);
+        let prefix = format!("{name}.");
+        for (k, v) in self.vars.range(prefix.clone()..) {
+            if !k.starts_with(&prefix) {
+                break;
+            }
+            acc = Some(match acc {
+                Some(prev) => prev.join(v),
+                None => v.clone(),
+            });
+        }
+        acc
+    }
+
+    fn collect_subfields(&self, base: &str) -> Vec<(String, AbstractVar)> {
+        let prefix = format!("{base}.");
+        self.vars
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, v)| (k[prefix.len()..].to_string(), v.clone()))
+            .collect()
+    }
+
+    fn clear_subfields(&mut self, base: &str) {
+        let prefix = format!("{base}.");
+        let keys: Vec<String> = self
+            .vars
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in keys {
+            self.vars.remove(&k);
+        }
+    }
+
+    fn resolve_alias_root(&self, var: &str) -> String {
+        let mut cur = var.to_string();
+        for _ in 0..4 {
+            if let Some(next) = self
+                .vars
+                .get(&cur)
+                .and_then(|v| v.container_alias.as_ref())
+            {
+                if next == &cur {
+                    break;
+                }
+                cur = next.clone();
+            } else {
+                break;
+            }
+        }
+        cur
+    }
+
     /// Join two reachable states at a CFG merge point:
-    /// - Taint/secret: union (may-analysis)
-    /// - Auth/CSRF: intersection (must-analysis)
+    /// - Taint/secret: union (may-analysis), soundly reconciling field-qualified entries against parent bindings
+    /// - Auth/CSRF/canonicalization/guards: intersection (must-analysis)
     pub fn join(&self, other: &Self) -> Self {
-        let mut vars = self.vars.clone();
+        if self == other {
+            return self.clone();
+        }
+        let mut vars = BTreeMap::new();
+        for (k, sv) in &self.vars {
+            let merged = match other.vars.get(k) {
+                Some(ov) => sv.join(ov),
+                None => match other.resolve_var(k) {
+                    Some(inherited) => sv.join(&inherited),
+                    None => sv.clone(),
+                },
+            };
+            vars.insert(k.clone(), merged);
+        }
         for (k, ov) in &other.vars {
-            vars.entry(k.clone())
-                .and_modify(|sv| *sv = sv.join(ov))
-                .or_insert_with(|| ov.clone());
+            if vars.contains_key(k) {
+                continue;
+            }
+            let merged = match self.resolve_var(k) {
+                Some(inherited) => inherited.join(ov),
+                None => ov.clone(),
+            };
+            vars.insert(k.clone(), merged);
         }
         let auth_established = self.auth_established && other.auth_established;
         let csrf_established = self.csrf_established && other.csrf_established;
@@ -125,14 +333,41 @@ impl AbstractState {
         if fact.establishes_csrf {
             self.csrf_established = true;
         }
-        if !fact.sanitizes.is_empty() {
+        let is_canon_starts_with = fact.reason.contains("starts_with");
+        if !fact.sanitizes.is_empty() || is_canon_starts_with {
             if let Some(ref var) = fact.target_var {
-                let entry = self.vars.entry(var.clone()).or_default();
-                entry.taint = entry.taint.difference(fact.sanitizes);
-                if !entry.applied_guards.contains(&fact.reason) {
-                    entry.applied_guards.push(fact.reason.clone());
+                let mut entry = self.resolve_var(var).unwrap_or_default();
+                let mut eff_san = fact.sanitizes;
+                let mut eff_reason = fact.reason.clone();
+                if entry.canonicalized && is_canon_starts_with {
+                    eff_san = eff_san.union(TaintMask::PATH.union(TaintMask::ZIP));
+                    eff_reason = "canonicalize() + starts_with() containment guard".into();
                 }
-            } else {
+                if !eff_san.is_empty() {
+                    entry.taint = entry.taint.difference(eff_san);
+                    if !entry.applied_guards.contains(&eff_reason) {
+                        entry.applied_guards.push(eff_reason.clone());
+                    }
+                    self.vars.insert(var.clone(), entry);
+
+                    // Propagate guard to any already-materialized subfields `var.*`
+                    let prefix = format!("{var}.");
+                    let sub_keys: Vec<String> = self
+                        .vars
+                        .range(prefix.clone()..)
+                        .take_while(|(k, _)| k.starts_with(&prefix))
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for sk in sub_keys {
+                        if let Some(sv) = self.vars.get_mut(&sk) {
+                            sv.taint = sv.taint.difference(eff_san);
+                            if !sv.applied_guards.contains(&eff_reason) {
+                                sv.applied_guards.push(eff_reason.clone());
+                            }
+                        }
+                    }
+                }
+            } else if !fact.sanitizes.is_empty() {
                 for entry in self.vars.values_mut() {
                     entry.taint = entry.taint.difference(fact.sanitizes);
                     if !entry.applied_guards.contains(&fact.reason) {
@@ -144,6 +379,15 @@ impl AbstractState {
     }
 
     pub fn apply_stmt(&mut self, stmt: &IrStmt, summaries: &WorkspaceSummaries) {
+        self.apply_stmt_opts(stmt, summaries, true);
+    }
+
+    pub fn apply_stmt_opts(
+        &mut self,
+        stmt: &IrStmt,
+        summaries: &WorkspaceSummaries,
+        record_trace: bool,
+    ) {
         match stmt {
             IrStmt::TaintSource {
                 var,
@@ -153,7 +397,7 @@ impl AbstractState {
             } => {
                 let entry = self.vars.entry(var.clone()).or_default();
                 entry.taint = entry.taint.union(*mask);
-                if entry.trace.len() < 8 {
+                if record_trace && entry.trace.len() < 8 {
                     entry.trace.push(TraceStep {
                         kind: "source".into(),
                         symbol: var.clone(),
@@ -165,7 +409,7 @@ impl AbstractState {
             IrStmt::SecretSource { var, label, span } => {
                 let entry = self.vars.entry(var.clone()).or_default();
                 entry.secret = true;
-                if entry.trace.len() < 8 {
+                if record_trace && entry.trace.len() < 8 {
                     entry.trace.push(TraceStep {
                         kind: "secret".into(),
                         symbol: var.clone(),
@@ -183,24 +427,85 @@ impl AbstractState {
                 guard_note,
                 span,
             } => {
+                // Determine whether this assignment preserves field structure (e.g. `let b = a;`,
+                // `let g = shared.lock().unwrap();`, `let s = Arc::new(Mutex::new(req));`).
+                let preserves_fields = !*is_dynamic_format
+                    && rhs_vars.len() == 1
+                    && callee
+                        .as_deref()
+                        .map(is_field_preserving_wrapper)
+                        .unwrap_or(true);
+                let copied_subfields = if preserves_fields {
+                    self.collect_subfields(&rhs_vars[0])
+                } else {
+                    Vec::new()
+                };
+
+                // Preserve existing container alias when mutating a lock guard in place (`g.push_str(...)`)
+                let prev_alias = self
+                    .vars
+                    .get(lhs)
+                    .and_then(|v| v.container_alias.clone());
+
                 let mut combined_taint = TaintMask::EMPTY;
                 let mut combined_dyn = *is_dynamic_format;
                 let mut combined_secret = false;
+                let mut combined_canon = false;
                 let mut trace = Vec::new();
                 let mut guards = Vec::new();
 
                 for rv in rhs_vars {
-                    if let Some(v) = self.vars.get(rv) {
+                    let resolved = if preserves_fields && !copied_subfields.is_empty() {
+                        self.resolve_var(rv)
+                    } else {
+                        self.resolve_var_for_sink(rv)
+                    };
+                    if let Some(v) = resolved {
                         combined_taint = combined_taint.union(v.taint);
                         combined_dyn |= v.dynamic_format;
                         combined_secret |= v.secret;
-                        if trace.is_empty() && !v.trace.is_empty() {
+                        combined_canon |= v.canonicalized;
+                        if record_trace && trace.is_empty() && !v.trace.is_empty() {
                             trace = v.trace.clone();
                         }
                         for g in &v.applied_guards {
                             if !guards.contains(g) {
                                 guards.push(g.clone());
                             }
+                        }
+                    }
+                }
+
+                // Track canonicalize() and constant-time equality return semantics
+                if let Some(ref callee_name) = callee {
+                    if is_canonicalize_callee(callee_name) {
+                        combined_canon = true;
+                    }
+                    if is_constant_time_eq_callee(callee_name) {
+                        combined_secret = false;
+                    }
+                }
+                if guard_note
+                    .as_deref()
+                    .is_some_and(|n| n.contains("ConstantTimeEq"))
+                {
+                    combined_secret = false;
+                }
+
+                // Track Arc/Mutex/RwLock guard aliasing so mutations through `guard` flow back to `shared`
+                let is_deref_write = guard_note.as_deref() == Some("deref-write");
+                let mut next_alias = if is_deref_write || rhs_vars.iter().any(|r| r == lhs) {
+                    prev_alias
+                } else {
+                    None
+                };
+                if let Some(ref callee_name) = callee {
+                    if (is_lock_guard_callee(callee_name) || is_arc_clone_callee(callee_name))
+                        && rhs_vars.len() == 1
+                    {
+                        let target = self.resolve_alias_root(&rhs_vars[0]);
+                        if target != *lhs {
+                            next_alias = Some(target);
                         }
                     }
                 }
@@ -224,7 +529,10 @@ impl AbstractState {
                         }
                         if !sum.sanitizes_return.is_empty() {
                             eff_sanitizes = eff_sanitizes.union(sum.sanitizes_return);
-                            let note = format!("validated via `{callee_name}()`");
+                            let note = match &sum.return_proof_basis {
+                                Some(basis) => format!("validated via `{callee_name}()` ({basis})"),
+                                None => format!("validated via `{callee_name}()`"),
+                            };
                             if !guards.contains(&note) {
                                 guards.push(note);
                             }
@@ -238,11 +546,11 @@ impl AbstractState {
 
                 let final_taint = combined_taint.difference(eff_sanitizes);
                 if let Some(note) = guard_note {
-                    if !guards.contains(note) {
+                    if !is_deref_write && !guards.contains(note) {
                         guards.push(note.clone());
                     }
                 }
-                if !final_taint.is_empty() && trace.len() < 8 {
+                if record_trace && !final_taint.is_empty() && trace.len() < 8 {
                     let detail = if *is_dynamic_format {
                         format!("dynamic format/concat into `{lhs}`")
                     } else if let Some(ref c) = callee {
@@ -258,16 +566,54 @@ impl AbstractState {
                     });
                 }
 
-                self.vars.insert(
-                    lhs.clone(),
-                    AbstractVar {
-                        taint: final_taint,
-                        dynamic_format: combined_dyn && !final_taint.is_empty(),
-                        secret: combined_secret,
-                        trace,
-                        applied_guards: guards,
-                    },
-                );
+                // When overwriting a base variable (not a field write), clear stale subfields first
+                // before re-populating any preserved subfields from the RHS struct/tuple/container.
+                if !lhs.contains('.') {
+                    self.clear_subfields(lhs);
+                }
+
+                let assigned = AbstractVar {
+                    taint: final_taint,
+                    dynamic_format: combined_dyn && !final_taint.is_empty(),
+                    secret: combined_secret,
+                    canonicalized: combined_canon,
+                    container_alias: next_alias.clone(),
+                    trace,
+                    applied_guards: guards,
+                };
+                self.vars.insert(lhs.clone(), assigned.clone());
+
+                for (suffix, mut sub_val) in copied_subfields {
+                    if !eff_sanitizes.is_empty() {
+                        sub_val.taint = sub_val.taint.difference(eff_sanitizes);
+                    }
+                    self.vars.insert(format!("{lhs}.{suffix}"), sub_val);
+                }
+
+                // Back-propagate mutations made through a Mutex/RwLock guard (or its fields)
+                // into the underlying shared container (`*g = tainted`, `g.push_str(&tainted)`, `g.sql = tainted`).
+                if let Some((base, field_suffix)) = lhs.split_once('.') {
+                    if let Some(alias) = self
+                        .vars
+                        .get(base)
+                        .and_then(|v| v.container_alias.clone())
+                    {
+                        let aliased_field = format!("{alias}.{field_suffix}");
+                        let mut mirror = assigned.clone();
+                        mirror.container_alias = None;
+                        self.vars.insert(aliased_field, mirror);
+                    }
+                } else if let Some(ref alias) = next_alias {
+                    // Only propagate back when mutating `lhs` through deref or in-place mutation (`*g = x`, `g.push_str(&x)`)
+                    if is_deref_write || rhs_vars.iter().any(|r| r == lhs) || rhs_vars.len() > 1 {
+                        let mut mirror = assigned;
+                        mirror.container_alias = None;
+                        self.vars
+                            .entry(alias.clone())
+                            .and_modify(|existing| *existing = existing.join(&mirror))
+                            .or_insert(mirror);
+                    }
+                }
             }
             IrStmt::Call {
                 callee,
@@ -286,13 +632,35 @@ impl AbstractState {
                     if sum.establishes_csrf {
                         self.csrf_established = true;
                     }
-                    if *checked_error && !sum.sanitizes_return.is_empty() {
-                        for arg in args {
-                            if let Some(v) = self.vars.get_mut(arg) {
-                                v.taint = v.taint.difference(sum.sanitizes_return);
-                                let note = format!("checked call `{callee}()`");
-                                if !v.applied_guards.contains(&note) {
-                                    v.applied_guards.push(note);
+                    if *checked_error {
+                        if !sum.sanitizes_params.is_empty() {
+                            for ps in &sum.sanitizes_params {
+                                if let Some(slot) = args.get(ps.param_index) {
+                                    for arg in split_arg_slot(slot) {
+                                        let mut entry =
+                                            self.resolve_var(arg).unwrap_or_default();
+                                        entry.taint = entry.taint.difference(ps.clears);
+                                        let note = format!(
+                                            "checked call `{callee}()` ({})",
+                                            ps.reason
+                                        );
+                                        if !entry.applied_guards.contains(&note) {
+                                            entry.applied_guards.push(note);
+                                        }
+                                        self.vars.insert(arg.to_string(), entry);
+                                    }
+                                }
+                            }
+                        } else if !sum.sanitizes_return.is_empty() {
+                            for slot in args {
+                                for arg in split_arg_slot(slot) {
+                                    let mut entry = self.resolve_var(arg).unwrap_or_default();
+                                    entry.taint = entry.taint.difference(sum.sanitizes_return);
+                                    let note = format!("checked call `{callee}()`");
+                                    if !entry.applied_guards.contains(&note) {
+                                        entry.applied_guards.push(note);
+                                    }
+                                    self.vars.insert(arg.to_string(), entry);
                                 }
                             }
                         }
@@ -322,24 +690,61 @@ pub fn solve_function_lattice(
     cfg: &FunctionCfg,
     summaries: &WorkspaceSummaries,
 ) -> LatticeSolution {
+    solve_function_lattice_with_seed(func, cfg, summaries, AbstractState::entry_for(func))
+}
+
+/// Solves the monotone dataflow equations starting from a custom entry `AbstractState`
+/// using a topological priority worklist (`BinaryHeap<Reverse<BlockId>>`) with in-queue
+/// deduplication, avoiding exponential wave re-evaluation on long sequential `if/else` chains.
+pub fn solve_function_lattice_with_seed(
+    func: &FunctionIr,
+    cfg: &FunctionCfg,
+    summaries: &WorkspaceSummaries,
+    entry_state: AbstractState,
+) -> LatticeSolution {
+    solve_function_lattice_with_seed_opts(func, cfg, summaries, entry_state, true)
+}
+
+pub fn solve_function_lattice_with_seed_opts(
+    func: &FunctionIr,
+    cfg: &FunctionCfg,
+    summaries: &WorkspaceSummaries,
+    entry_state: AbstractState,
+    record_trace: bool,
+) -> LatticeSolution {
     let mut in_states: BTreeMap<BlockId, AbstractState> = BTreeMap::new();
     let mut out_states: BTreeMap<BlockId, AbstractState> = BTreeMap::new();
-    let mut worklist: VecDeque<BlockId> = VecDeque::new();
+    let mut worklist: BinaryHeap<Reverse<BlockId>> = BinaryHeap::new();
+    let mut in_queue: Vec<bool> = vec![false; func.blocks.len()];
 
-    in_states.insert(func.entry, AbstractState::entry_for(func));
-    worklist.push_back(func.entry);
+    in_states.insert(func.entry, entry_state);
+    worklist.push(Reverse(func.entry));
+    if func.entry < in_queue.len() {
+        in_queue[func.entry] = true;
+    }
 
-    let block_map: BTreeMap<BlockId, usize> = func
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id, i))
-        .collect();
+    let dense_ids = func.blocks.iter().enumerate().all(|(i, b)| b.id == i);
+    let block_map: BTreeMap<BlockId, usize> = if dense_ids {
+        BTreeMap::new()
+    } else {
+        func.blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect()
+    };
 
     let mut iterations = 0usize;
-    let max_iterations = (func.blocks.len().max(1) * 16).max(64);
+    let max_iterations = if record_trace {
+        (func.blocks.len().max(1) * 16).max(64)
+    } else {
+        (func.blocks.len().max(1) * 4).clamp(32, 1024)
+    };
 
-    while let Some(bid) = worklist.pop_front() {
+    while let Some(Reverse(bid)) = worklist.pop() {
+        if bid < in_queue.len() {
+            in_queue[bid] = false;
+        }
         iterations += 1;
         if iterations > max_iterations {
             break;
@@ -347,13 +752,22 @@ pub fn solve_function_lattice(
         let Some(cur_in) = in_states.get(&bid).cloned() else {
             continue;
         };
-        let Some(&b_idx) = block_map.get(&bid) else {
-            continue;
+        let b_idx = if dense_ids {
+            if bid < func.blocks.len() {
+                bid
+            } else {
+                continue;
+            }
+        } else {
+            let Some(&idx) = block_map.get(&bid) else {
+                continue;
+            };
+            idx
         };
         let block = &func.blocks[b_idx];
         let mut state = cur_in;
         for stmt in &block.stmts {
-            state.apply_stmt(stmt, summaries);
+            state.apply_stmt_opts(stmt, summaries, record_trace);
         }
 
         let changed_out = out_states.get(&bid) != Some(&state);
@@ -385,7 +799,12 @@ pub fn solve_function_lattice(
             };
             if in_states.get(&succ_bid) != Some(&merged) {
                 in_states.insert(succ_bid, merged);
-                worklist.push_back(succ_bid);
+                if succ_bid >= in_queue.len() || !in_queue[succ_bid] {
+                    if succ_bid < in_queue.len() {
+                        in_queue[succ_bid] = true;
+                    }
+                    worklist.push(Reverse(succ_bid));
+                }
             }
         }
     }

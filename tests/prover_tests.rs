@@ -380,7 +380,7 @@ fn proves_tls_jwt_xss_hash_prng_zip_cookie_regex_log_and_header_rules() {
     assert!(rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("vuln_header_injection")));
     assert!(!rep.findings.iter().any(|f| f.rule == RuleId::HttpHeaderInjection && f.function.contains("safe_header_injection")));
 
-    assert_eq!(RuleId::ALL.len(), 200);
+    assert_eq!(RuleId::ALL.len(), 241);
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn proves_smart_registry_custom_rulepacks_ward_toml_suppressions_and_phase2_rule
     // 1. Verify built-in JSON registry loads cleanly with 3,600+ matchers
     let builtin = RuleRegistry::builtin();
     let st = builtin.stats();
-    assert_eq!(st.cwe_rules, 200);
+    assert_eq!(st.cwe_rules, 241);
     assert!(
         st.total_concrete_rules() >= 3500,
         "expected >= 3500 concrete matchers, got {}",

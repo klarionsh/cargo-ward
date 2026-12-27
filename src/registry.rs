@@ -330,7 +330,7 @@ impl RuleRegistry {
                 + self.auth_functions.len()
                 + self.csrf_functions.len()
                 + self.sanitizers.len(),
-            structural_matchers: 340,
+            structural_matchers: 381,
         }
     }
 
@@ -406,7 +406,7 @@ impl RuleRegistry {
         out
     }
 
-    /// Smart secret detector using first-2-byte O(1) prefix buckets + Shannon entropy filtering.
+    /// Smart secret detector using first-2-byte O(1) prefix buckets + strict suffix entropy/placeholder filtering.
     pub fn detect_secret_literal(&self, ident: &str, val: &str) -> Option<String> {
         if val.len() < 16 {
             return None;
@@ -420,6 +420,32 @@ impl RuleRegistry {
                     && val.len() <= pat.max_len
                     && (!pat.ascii_alnum_only || val.chars().all(|c| c.is_ascii_alphanumeric()))
                 {
+                    let is_pem_or_header = pat.prefix.starts_with("-----BEGIN ")
+                        || pat.prefix.starts_with("PuTTY-User-Key-File-")
+                        || pat.prefix.contains(' ');
+                    if is_pem_or_header {
+                        return Some(pat.provider.clone());
+                    }
+                    if val.bytes().any(|b| b.is_ascii_whitespace()) {
+                        continue;
+                    }
+                    let suffix = &val[pat.prefix.len()..];
+                    let suffix_l = suffix.to_ascii_lowercase();
+                    if suffix.is_empty() || is_placeholder_secret(&suffix_l) {
+                        continue;
+                    }
+                    if suffix.len() >= 8 && shannon_entropy(suffix) < 2.5 {
+                        continue;
+                    }
+                    if pat.prefix.len() <= 3 {
+                        let is_snake_ident = suffix.contains('_')
+                            && suffix
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b == b'_');
+                        if is_snake_ident || shannon_entropy(suffix) < 3.0 {
+                            continue;
+                        }
+                    }
                     return Some(pat.provider.clone());
                 }
             }
@@ -428,12 +454,25 @@ impl RuleRegistry {
         let lower_val = val.to_ascii_lowercase();
         if self.secret_keywords.iter().any(|kw| lower.contains(kw))
             && val.len() >= 24
+            && !val.bytes().any(|b| b.is_ascii_whitespace())
             && !is_placeholder_secret(&lower_val)
             && shannon_entropy(val) >= 3.2
         {
             return Some("Hardcoded high-entropy API/service secret".into());
         }
         None
+    }
+
+    /// Strict validator for string literals passed directly into AI SDK API-key arguments.
+    pub fn is_likely_live_api_key_literal(&self, val: &str) -> bool {
+        if val.len() < 16 || val.bytes().any(|b| b.is_ascii_whitespace()) {
+            return false;
+        }
+        if self.detect_secret_literal("api_key", val).is_some() {
+            return true;
+        }
+        let lower = val.to_ascii_lowercase();
+        val.len() >= 20 && !is_placeholder_secret(&lower) && shannon_entropy(val) >= 3.2
     }
 
     pub fn detect_db_uri_password(&self, val: &str) -> Option<&str> {
@@ -465,12 +504,16 @@ fn is_placeholder_secret(lower: &str) -> bool {
     lower.contains("example")
         || lower.contains("dummy")
         || lower.contains("test")
+        || lower.contains("fake")
+        || lower.contains("mock")
         || lower.contains("placeholder")
         || lower.contains("changeme")
         || lower.contains("your_")
         || lower.contains("replace_me")
+        || lower.contains("redacted")
+        || lower.contains("not_a_real")
         || lower == "password"
-        || lower.chars().all(|c| c == 'x' || c == '0' || c == '*')
+        || lower.chars().all(|c| c == 'x' || c == '0' || c == '*' || c == '1' || c == 'a')
 }
 
 /// Computes Shannon entropy in bits/character to suppress low-entropy placeholder strings.
