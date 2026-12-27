@@ -2293,6 +2293,9 @@ pub enum IrStmt {
         rhs_vars: Vec<String>,
         /// Optional callee symbol whose return value produces `lhs`.
         callee: Option<String>,
+        /// Optional positional argument identifier lists for `callee` (`[receiver?, arg0, arg1, ...]`),
+        /// enabling exact per-parameter return-flow filtering via `FunctionSummary::return_param_mask`.
+        callee_arg_slots: Vec<Vec<String>>,
         /// True when `lhs` is constructed via dynamic string formatting (`format!`, `+`, `push_str`).
         is_dynamic_format: bool,
         /// Explicit sanitization cleared on assignment (e.g. `Uuid::parse_str`, `parse::<u64>`, `safe_return_to`).

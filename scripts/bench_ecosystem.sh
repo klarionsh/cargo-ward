@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproducible multi-repository benchmark harness for cargo-ward.
-# Clones (shallow) up to 30 major open-source Rust repositories into /tmp/cargo-ward-bench
+# Clones (shallow) 40 major open-source Rust repositories into /tmp/cargo-ward-bench
 # and prints a Markdown benchmark table of LoC, files, functions, sinks, proofs, findings and latency.
 set -euo pipefail
 
@@ -40,6 +40,16 @@ REPOS=(
   "ruff|https://github.com/astral-sh/ruff.git"
   "deno|https://github.com/denoland/deno.git"
   "alloy|https://github.com/alloy-rs/alloy.git"
+  "alacritty|https://github.com/alacritty/alacritty.git"
+  "burn|https://github.com/tracel-ai/burn.git"
+  "helix|https://github.com/helix-editor/helix.git"
+  "nushell|https://github.com/nushell/nushell.git"
+  "pingora|https://github.com/cloudflare/pingora.git"
+  "starship|https://github.com/starship/starship.git"
+  "surrealdb|https://github.com/surrealdb/surrealdb.git"
+  "tantivy|https://github.com/quickwit-oss/tantivy.git"
+  "vector|https://github.com/vectordotdev/vector.git"
+  "zellij|https://github.com/zellij-org/zellij.git"
 )
 
 echo "Cloning missing repositories into $BENCH_DIR..."
@@ -60,7 +70,7 @@ ward_bin = sys.argv[2]
 skip_dirs = {
     "target", ".git", "node_modules", ".venv", "dist", "build", "vendor",
     "tests", "test", "benches", "bench", "examples", "example", "fuzz",
-    "test-utils", "test_utils", "testing", "testbench", "fixtures", "testdata",
+    "test-utils", "test_utils", "test_util", "testing", "testbench", "fixtures", "testdata",
     "conformance", "filetests", "bench-api",
 }
 
@@ -69,7 +79,10 @@ def count_loc(repo: pathlib.Path) -> int:
     for root, dirs, files in os.walk(repo):
         dirs[:] = [
             d for d in dirs
-            if d not in skip_dirs and not d.endswith(("-test", "-tests", "-test-util", "-benchmark", "_testing", "-testing"))
+            if d not in skip_dirs and not d.endswith((
+                "-test", "-tests", "_test", "_tests", "-test-util", "_test_util",
+                "-test-framework", "-benchmark", "_testing", "-testing",
+            ))
         ]
         for fn in files:
             if (

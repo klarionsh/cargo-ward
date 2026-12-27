@@ -52,6 +52,9 @@ pub struct FunctionSummary {
     pub has_self: bool,
     pub param_count: usize,
     pub param_flows_to_return: bool,
+    /// Exact bitmask of parameter indices (`0..64`, with `0 == self` for methods) whose values can
+    /// flow into the function's return value. `None` falls back conservatively to all arguments.
+    pub return_param_mask: Option<u64>,
     pub sanitizes_return: TaintMask,
     pub return_proof_basis: Option<String>,
     pub sanitizes_params: Vec<ParamSanitizeSummary>,
@@ -67,6 +70,7 @@ impl Default for FunctionSummary {
             has_self: false,
             param_count: 0,
             param_flows_to_return: true,
+            return_param_mask: None,
             sanitizes_return: TaintMask::EMPTY,
             return_proof_basis: None,
             sanitizes_params: Vec::new(),
@@ -481,17 +485,27 @@ impl WorkspaceSummaries {
         let mut fn_callees: Vec<Vec<&str>> = Vec::with_capacity(n_funcs);
         let mut fn_has_local_sink: Vec<bool> = Vec::with_capacity(n_funcs);
         let mut fn_has_local_guard_or_san: Vec<bool> = Vec::with_capacity(n_funcs);
+        let mut fn_has_selective_return: Vec<bool> = Vec::with_capacity(n_funcs);
 
         for (i, f) in funcs.iter().enumerate() {
             if !is_observable[i] {
                 fn_callees.push(Vec::new());
                 fn_has_local_sink.push(false);
                 fn_has_local_guard_or_san.push(false);
+                fn_has_selective_return.push(false);
                 continue;
             }
             let mut callees: Vec<&str> = Vec::new();
             let mut has_sink = false;
             let mut has_guard_or_san = f.has_auth_extractor;
+            let track_selective =
+                f.params.len() >= 2 && f.params.len() <= 8 && f.blocks.len() <= 48;
+            let mut has_return = false;
+            let mut dataflow_roots: FxHashSet<&str> = if track_selective {
+                fx_set_with_capacity(f.params.len() * 2)
+            } else {
+                FxHashSet::default()
+            };
             for (_, _, edge) in &f.edges {
                 if let EdgeKind::RefineTrue(facts) | EdgeKind::RefineFalse(facts) = edge {
                     if !facts.is_empty() {
@@ -507,13 +521,29 @@ impl WorkspaceSummaries {
                             callees.push(callee.as_str());
                         }
                         IrStmt::Assign {
-                            callee, sanitizes, ..
+                            rhs_vars,
+                            callee,
+                            sanitizes,
+                            ..
                         } => {
+                            if track_selective {
+                                for rv in rhs_vars {
+                                    dataflow_roots.insert(rv.split('.').next().unwrap_or(rv));
+                                }
+                            }
                             if !sanitizes.is_empty() {
                                 has_guard_or_san = true;
                             }
                             if let Some(c) = callee {
                                 callees.push(c.as_str());
+                            }
+                        }
+                        IrStmt::Return { vars, .. } => {
+                            if track_selective {
+                                has_return = true;
+                                for rv in vars {
+                                    dataflow_roots.insert(rv.split('.').next().unwrap_or(rv));
+                                }
                             }
                         }
                         IrStmt::Guard { .. } => {
@@ -532,6 +562,11 @@ impl WorkspaceSummaries {
                     }
                 }
             }
+            let selective_ret = track_selective
+                && has_return
+                && f.params
+                    .iter()
+                    .any(|p| !dataflow_roots.contains(p.as_str()));
             for &c in &callees {
                 if let Some(sep) = c.find("::") {
                     let first = &c[..sep];
@@ -563,6 +598,7 @@ impl WorkspaceSummaries {
             fn_callees.push(callees);
             fn_has_local_sink.push(has_sink);
             fn_has_local_guard_or_san.push(has_guard_or_san);
+            fn_has_selective_return.push(selective_ret);
         }
 
         let mut tail2_ambiguous = fx_set_with_capacity(tail2_counts.len() / 8);
@@ -602,6 +638,7 @@ impl WorkspaceSummaries {
                 is_observable[idx]
                     && (fn_has_local_sink[idx]
                         || fn_has_local_guard_or_san[idx]
+                        || fn_has_selective_return[idx]
                         || fn_callees[idx].iter().any(|c| {
                             summaries.lookup(c).is_some_and(|cs| {
                                 cs.establishes_auth
@@ -816,9 +853,15 @@ fn seed_name_summary(f: &FunctionIr, registry: &RuleRegistry) -> FunctionSummary
         sum.establishes_csrf = true;
     }
 
+    let is_hmac_meta = lower.ends_with("_alg")
+        || lower.ends_with("_algorithm")
+        || lower.ends_with("_name")
+        || lower.ends_with("_len")
+        || lower.ends_with("_size");
     if lower.contains("sha256")
-        || lower.contains("hmac")
-        || lower.contains("sign_")
+        || (lower.contains("hmac") && !is_hmac_meta)
+        || lower.starts_with("sign_")
+        || lower.contains("_sign_")
         || lower.contains("hash_password")
         || lower.contains("random_hex")
     {
@@ -889,6 +932,18 @@ fn initial_param_taint_mask(ty_str: Option<&str>) -> TaintMask {
         .and_then(|s| s.strip_suffix('>'))
         .unwrap_or(trimmed);
     let base = inner.rsplit("::").next().unwrap_or(inner);
+    if matches!(
+        base,
+        "Uuid"
+    ) {
+        return TaintMask::PANIC;
+    }
+    if base == "PathAndQuery" {
+        return TaintMask::ALL_INPUT
+            .difference(TaintMask::SSRF)
+            .difference(TaintMask::WS_URL)
+            .difference(TaintMask::DNS);
+    }
     if matches!(
         base,
         "u8" | "u16"
@@ -1000,6 +1055,7 @@ fn summarize_function_lattice(
 
     let mut saw_value_return = false;
     let mut joined_ret_taint = TaintMask::EMPTY;
+    let mut joined_ret_origins: u128 = 0;
     let mut common_ret_guards: Option<Vec<String>> = None;
 
     let mut saw_normal_exit = false;
@@ -1030,6 +1086,9 @@ fn summarize_function_lattice(
                     for v in vars {
                         if let Some(av) = st.resolve_var_for_sink(v) {
                             stmt_taint = stmt_taint.union(av.taint);
+                            if !av.taint.is_empty() {
+                                joined_ret_origins |= av.origin_bits;
+                            }
                             for g in av.applied_guards {
                                 if !stmt_guards.contains(&g) {
                                     stmt_guards.push(g);
@@ -1113,6 +1172,14 @@ fn summarize_function_lattice(
         }
         if joined_ret_taint.is_empty() {
             sum.param_flows_to_return = false;
+            sum.return_param_mask = Some(0);
+        } else if !sol_all.truncated && f.params.len() >= 2 && f.params.len() <= 64 {
+            let all_mask = if f.params.len() == 64 {
+                u64::MAX
+            } else {
+                (1u64 << f.params.len()) - 1
+            };
+            sum.return_param_mask = Some((joined_ret_origins as u64) & all_mask);
         }
     }
 
@@ -1547,6 +1614,7 @@ fn seed_builtin_summaries(map: &mut FxHashMap<String, FunctionSummary>) {
         has_self: false,
         param_count: 1,
         param_flows_to_return: false,
+        return_param_mask: None,
         sanitizes_return: TaintMask::ALL_INPUT,
         return_proof_basis: Some("builtin strict parser/encoder".into()),
         sanitizes_params: Vec::new(),

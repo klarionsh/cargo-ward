@@ -755,22 +755,62 @@ impl AbstractState {
                 lhs,
                 rhs_vars,
                 callee,
+                callee_arg_slots,
                 is_dynamic_format,
                 sanitizes,
                 guard_note,
                 span,
             } => {
+                // If `callee` has an exact positional `return_param_mask` matching the call's argument
+                // arity, only propagate taint/secret from argument slots that actually flow to return.
+                let callee_sum = callee.as_deref().and_then(|c| summaries.lookup(c));
+                let mut filtered_rhs_buf: Vec<&str> = Vec::new();
+                let use_filtered = if let Some(sum) = callee_sum {
+                    if let Some(mask) = sum.return_param_mask {
+                        if !callee_arg_slots.is_empty()
+                            && callee_arg_slots.len() == sum.param_count
+                        {
+                            for (idx, vars) in callee_arg_slots.iter().enumerate() {
+                                if idx < 64 && (mask & (1u64 << idx)) != 0 {
+                                    for v in vars {
+                                        filtered_rhs_buf.push(v.as_str());
+                                    }
+                                }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                let effective_len = if use_filtered {
+                    filtered_rhs_buf.len()
+                } else {
+                    rhs_vars.len()
+                };
+                let first_effective: Option<&str> = if use_filtered {
+                    filtered_rhs_buf.first().copied()
+                } else {
+                    rhs_vars.first().map(|s| s.as_str())
+                };
+
                 // Determine whether this assignment preserves field structure (e.g. `let b = a;`,
                 // `let g = shared.lock().unwrap();`, `let s = Arc::new(Mutex::new(req));`).
                 let preserves_fields = self.has_dotted_vars
                     && !*is_dynamic_format
-                    && rhs_vars.len() == 1
+                    && effective_len == 1
                     && callee
                         .as_deref()
                         .map(is_field_preserving_wrapper)
                         .unwrap_or(true);
                 let copied_subfields = if preserves_fields {
-                    self.collect_subfields(&rhs_vars[0])
+                    first_effective
+                        .map(|rv| self.collect_subfields(rv))
+                        .unwrap_or_default()
                 } else {
                     Vec::new()
                 };
@@ -790,7 +830,7 @@ impl AbstractState {
                 let mut guards: Vec<String> = Vec::new();
 
                 let include_subfields = !(preserves_fields && !copied_subfields.is_empty());
-                for rv in rhs_vars {
+                let mut fold_rv = |rv: &str| {
                     let sink_owned;
                     let resolved_opt = if include_subfields && self.has_field_entries(rv) {
                         sink_owned = self.resolve_var_for_sink(rv);
@@ -815,6 +855,15 @@ impl AbstractState {
                             }
                         }
                     }
+                };
+                if use_filtered {
+                    for &rv in &filtered_rhs_buf {
+                        fold_rv(rv);
+                    }
+                } else {
+                    for rv in rhs_vars {
+                        fold_rv(rv.as_str());
+                    }
                 }
 
                 // Track canonicalize() and constant-time equality return semantics
@@ -826,11 +875,13 @@ impl AbstractState {
                         combined_secret = false;
                     }
                 }
-                if track_guards
+                let is_non_secret_meta = track_guards
                     && guard_note
                         .as_deref()
-                        .is_some_and(|n| n.contains("ConstantTimeEq"))
-                {
+                        .is_some_and(|n| {
+                            n.contains("ConstantTimeEq") || n.contains("non-secret metadata")
+                        });
+                if is_non_secret_meta {
                     combined_secret = false;
                 }
 
@@ -854,42 +905,40 @@ impl AbstractState {
 
                 // Interprocedural callee summary transfer
                 let mut eff_sanitizes = *sanitizes;
-                if let Some(ref callee_name) = callee {
-                    if let Some(sum) = summaries.lookup(callee_name) {
-                        if sum.establishes_auth {
-                            self.auth_established = true;
-                            if track_guards {
-                                let r = format!("call to auth verifier `{callee_name}()`");
-                                if !self.auth_reasons.contains(&r) {
-                                    self.auth_reasons.push(r);
-                                }
+                if let (Some(callee_name), Some(sum)) = (callee.as_deref(), callee_sum) {
+                    if sum.establishes_auth {
+                        self.auth_established = true;
+                        if track_guards {
+                            let r = format!("call to auth verifier `{callee_name}()`");
+                            if !self.auth_reasons.contains(&r) {
+                                self.auth_reasons.push(r);
                             }
                         }
-                        if sum.establishes_csrf {
-                            self.csrf_established = true;
-                        }
-                        if track_guards && sum.returns_secret {
-                            combined_secret = true;
-                        }
-                        if !sum.sanitizes_return.is_empty() {
-                            eff_sanitizes = eff_sanitizes.union(sum.sanitizes_return);
-                            if track_guards {
-                                let note = match &sum.return_proof_basis {
-                                    Some(basis) => {
-                                        format!("validated via `{callee_name}()` ({basis})")
-                                    }
-                                    None => format!("validated via `{callee_name}()`"),
-                                };
-                                if !guards.contains(&note) {
-                                    guards.push(note);
+                    }
+                    if sum.establishes_csrf {
+                        self.csrf_established = true;
+                    }
+                    if track_guards && sum.returns_secret && !is_non_secret_meta {
+                        combined_secret = true;
+                    }
+                    if !sum.sanitizes_return.is_empty() {
+                        eff_sanitizes = eff_sanitizes.union(sum.sanitizes_return);
+                        if track_guards {
+                            let note = match &sum.return_proof_basis {
+                                Some(basis) => {
+                                    format!("validated via `{callee_name}()` ({basis})")
                                 }
+                                None => format!("validated via `{callee_name}()`"),
+                            };
+                            if !guards.contains(&note) {
+                                guards.push(note);
                             }
                         }
-                        if !sum.param_flows_to_return && !rhs_vars.is_empty() {
-                            // Callee does not propagate parameter taint to return value
-                            combined_taint = TaintMask::EMPTY;
-                            combined_origins = 0;
-                        }
+                    }
+                    if !sum.param_flows_to_return && !rhs_vars.is_empty() {
+                        // Callee does not propagate parameter taint to return value
+                        combined_taint = TaintMask::EMPTY;
+                        combined_origins = 0;
                     }
                 }
 
