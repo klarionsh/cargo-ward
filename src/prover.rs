@@ -1,13 +1,19 @@
 //! Formal security verification runner producing proved unsafe witnesses and proved safe certificates.
 
-use crate::cfg::{path_prep_sink_is_post_guarded, FunctionCfg};
+use crate::cfg::{
+    fx_map_with_capacity, fx_set_with_capacity, path_prep_sink_is_post_guarded, FxHashMap,
+    FxHashSet, FunctionCfg,
+};
 use crate::config::WardConfig;
 use crate::interproc::WorkspaceSummaries;
 use crate::ir::{IrStmt, ProgramIr, RuleId, Severity, SourceSpan, TaintMask};
-use crate::lattice::{solve_function_lattice, split_arg_slot, TraceStep};
+use crate::lattice::{
+    solve_function_lattice_fast, split_arg_slot, AbstractState, TraceStep,
+};
 use crate::registry::RuleRegistry;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
@@ -99,15 +105,34 @@ pub fn verify_program_with(
     let mut proofs = Vec::new();
     let mut sinks_checked = 0usize;
 
+    // Pre-collect route handler short names so non-route functions without sinks skip CFG/lattice completely
+    let route_handler_names: FxHashSet<&str> = if program.routes.is_empty() {
+        FxHashSet::default()
+    } else {
+        let mut s = fx_set_with_capacity(program.routes.len());
+        for route in &program.routes {
+            let short = route
+                .handler_symbol
+                .rsplit("::")
+                .next()
+                .unwrap_or(&route.handler_symbol);
+            s.insert(short);
+        }
+        s
+    };
+
     // Map (file, handler short name) -> auth verdict (avoids same-name collisions across modules)
-    let mut handler_auth_by_file: HashMap<(std::path::PathBuf, String), (bool, String, SourceSpan)> =
-        HashMap::new();
+    let mut handler_auth_by_file: FxHashMap<(std::path::PathBuf, String), (bool, String, SourceSpan)> =
+        fx_map_with_capacity(route_handler_names.len());
     // Map handler short names -> whether EVERY non-error return path is auth-dominated
-    let mut handler_auth_proved: HashMap<String, (bool, String, SourceSpan)> = HashMap::new();
+    let mut handler_auth_proved: FxHashMap<String, (bool, String, SourceSpan)> =
+        fx_map_with_capacity(route_handler_names.len());
     // Map handler short names -> (uses_cookie_auth, has_csrf_guard, span)
-    let mut handler_csrf_info: HashMap<String, (bool, bool, SourceSpan)> = HashMap::new();
+    let mut handler_csrf_info: FxHashMap<String, (bool, bool, SourceSpan)> =
+        fx_map_with_capacity(route_handler_names.len());
     // Map handler short names -> (verifies_password_or_otp, has_rate_limit, span)
-    let mut handler_rate_info: HashMap<String, (bool, bool, SourceSpan)> = HashMap::new();
+    let mut handler_rate_info: FxHashMap<String, (bool, bool, SourceSpan)> =
+        fx_map_with_capacity(route_handler_names.len());
 
     let target_funcs: Vec<&crate::ir::FunctionIr> = program
         .functions
@@ -121,23 +146,41 @@ pub fn verify_program_with(
         .unwrap_or(4)
         .min(target_funcs.len().max(1));
 
-    let verdicts: Vec<FuncVerdict> = if n_threads <= 1 || target_funcs.len() < 32 {
+    let mut verdicts: Vec<(usize, FuncVerdict)> = if n_threads <= 1 || target_funcs.len() < 32 {
         target_funcs
             .iter()
-            .map(|f| verify_single_function(f, &summaries))
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let is_route = route_handler_names.contains(f.name.as_str());
+                verify_single_function(f, &summaries, is_route).map(|v| (i, v))
+            })
             .collect()
     } else {
-        let chunk_size = target_funcs.len().div_ceil(n_threads);
-        let mut parts: Vec<Vec<FuncVerdict>> = Vec::with_capacity(n_threads);
+        let next_pos = AtomicUsize::new(0);
+        let funcs_slice = target_funcs.as_slice();
+        let mut parts: Vec<Vec<(usize, FuncVerdict)>> = Vec::with_capacity(n_threads);
         std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for chunk in target_funcs.chunks(chunk_size) {
-                let summaries_ref = &summaries;
+            let mut handles = Vec::with_capacity(n_threads);
+            let summaries_ref = &summaries;
+            let routes_ref = &route_handler_names;
+            let next_ref = &next_pos;
+            for _ in 0..n_threads {
                 handles.push(scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|f| verify_single_function(f, summaries_ref))
-                        .collect::<Vec<_>>()
+                    let mut local = Vec::new();
+                    loop {
+                        let start = next_ref.fetch_add(16, Ordering::Relaxed);
+                        if start >= funcs_slice.len() {
+                            break;
+                        }
+                        let end = (start + 16).min(funcs_slice.len());
+                        for (offset, f) in funcs_slice[start..end].iter().enumerate() {
+                            let is_route = routes_ref.contains(f.name.as_str());
+                            if let Some(v) = verify_single_function(f, summaries_ref, is_route) {
+                                local.push((start + offset, v));
+                            }
+                        }
+                    }
+                    local
                 }));
             }
             for h in handles {
@@ -146,33 +189,44 @@ pub fn verify_program_with(
                 }
             }
         });
-        parts.into_iter().flatten().collect()
+        let mut merged: Vec<(usize, FuncVerdict)> = parts.into_iter().flatten().collect();
+        merged.sort_unstable_by_key(|(idx, _)| *idx);
+        merged
     };
 
-    for v in verdicts {
+    for (_, v) in verdicts.drain(..) {
         sinks_checked += v.sinks_checked;
         findings.extend(v.findings);
         proofs.extend(v.proofs);
-        handler_auth_by_file.insert(
-            (v.fn_span.file.clone(), v.fn_name.clone()),
-            (v.body_has_auth, v.auth_reason.clone(), v.fn_span.clone()),
-        );
-        // Never overwrite an already-proved-safe handler with a same-named non-auth helper
-        let should_insert_auth = match handler_auth_proved.get(&v.fn_name) {
-            Some((prev_ok, _, _)) => !*prev_ok || v.body_has_auth,
-            None => true,
-        };
-        if should_insert_auth {
-            handler_auth_proved.insert(
+        if v.is_route_handler {
+            handler_auth_by_file.insert(
+                (v.fn_span.file.clone(), v.fn_name.clone()),
+                (v.body_has_auth, v.auth_reason.clone(), v.fn_span.clone()),
+            );
+            // Never overwrite an already-proved-safe handler with a same-named non-auth helper
+            let should_insert_auth = match handler_auth_proved.get(&v.fn_name) {
+                Some((prev_ok, _, _)) => !*prev_ok || v.body_has_auth,
+                None => true,
+            };
+            if should_insert_auth {
+                handler_auth_proved.insert(
+                    v.fn_name.clone(),
+                    (v.body_has_auth, v.auth_reason, v.fn_span.clone()),
+                );
+            }
+            handler_csrf_info.insert(
                 v.fn_name.clone(),
-                (v.body_has_auth, v.auth_reason, v.fn_span.clone()),
+                (v.uses_cookie_auth, v.has_csrf, v.fn_span.clone()),
+            );
+            handler_rate_info.insert(
+                v.fn_name,
+                (v.verifies_password_or_otp, v.has_rate_limit, v.fn_span),
             );
         }
-        handler_csrf_info.insert(v.fn_name.clone(), (v.uses_cookie_auth, v.has_csrf, v.fn_span.clone()));
-        handler_rate_info.insert(v.fn_name, (v.verifies_password_or_otp, v.has_rate_limit, v.fn_span));
     }
 
     struct FuncVerdict {
+        is_route_handler: bool,
         fn_name: String,
         fn_span: SourceSpan,
         sinks_checked: usize,
@@ -189,22 +243,76 @@ pub fn verify_program_with(
     fn verify_single_function(
         func: &crate::ir::FunctionIr,
         summaries: &WorkspaceSummaries,
-    ) -> FuncVerdict {
+        is_route_handler: bool,
+    ) -> Option<FuncVerdict> {
+        // Fast pre-filter: skip CFG & lattice completely for non-route functions with zero
+        // sinks, config findings, log/equality checks, or calls to sink-bearing helpers!
+        if !is_route_handler {
+            let mut has_work = false;
+            'scan: for b in &func.blocks {
+                for stmt in &b.stmts {
+                    match stmt {
+                        IrStmt::Sink { .. }
+                        | IrStmt::ConfigFinding { .. }
+                        | IrStmt::LogCheck { .. }
+                        | IrStmt::EqualityCheck { .. } => {
+                            has_work = true;
+                            break 'scan;
+                        }
+                        IrStmt::Call {
+                            callee,
+                            args,
+                            arg_slots,
+                            is_method_call,
+                            ..
+                        } => {
+                            let arg_count = if !arg_slots.is_empty() || args.is_empty() {
+                                arg_slots.len()
+                            } else {
+                                args.len()
+                            };
+                            if summaries
+                                .lookup_call(callee, *is_method_call, arg_count)
+                                .is_some_and(|s| !s.param_sinks.is_empty())
+                            {
+                                has_work = true;
+                                break 'scan;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if !has_work {
+                return None;
+            }
+        }
+
         let mut findings = Vec::new();
         let mut proofs = Vec::new();
         let mut sinks_checked = 0usize;
         let cfg = FunctionCfg::build(func);
-        let solution = solve_function_lattice(func, &cfg, summaries);
+        let solution = solve_function_lattice_fast(
+            func,
+            &cfg,
+            summaries,
+            AbstractState::entry_for(func),
+            true,
+            true,
+            false,
+        );
 
         // Track auth dominance across all return blocks / terminal blocks of this function
         let mut auth_on_all_exits = false;
         let mut saw_return = false;
         let mut auth_reason_acc = Vec::new();
-        for b in &func.blocks {
-            if !cfg.is_reachable(b.id) {
+        let mut has_any_auth_block = false;
+        let mut has_any_csrf_block = false;
+        for (bi, b) in func.blocks.iter().enumerate() {
+            if !cfg.is_reachable_idx(bi) {
                 continue;
             }
-            let Some(mut st) = solution.in_states.get(&b.id).cloned() else {
+            let Some(mut st) = solution.in_states[bi].clone() else {
                 continue;
             };
             for (stmt_idx, stmt) in b.stmts.iter().enumerate() {
@@ -463,11 +571,11 @@ pub fn verify_program_with(
                         sinks_checked += 1;
                         if let Some(secret_var) = vars
                             .iter()
-                            .find(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false))
+                            .find(|v| st.resolve_var_ref(v).is_some_and(|s| s.secret))
                         {
                             let mut trace = st
-                                .resolve_var(secret_var)
-                                .map(|s| s.trace)
+                                .resolve_var_ref(secret_var)
+                                .map(|s| s.trace.clone())
                                 .unwrap_or_default();
                             trace.push(TraceStep {
                                 kind: "sink".into(),
@@ -503,20 +611,20 @@ pub fn verify_program_with(
                         sinks_checked += 1;
                         let lhs_secret = lhs_vars
                             .iter()
-                            .any(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false));
+                            .any(|v| st.resolve_var_ref(v).is_some_and(|s| s.secret));
                         let rhs_secret = rhs_vars
                             .iter()
-                            .any(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false));
+                            .any(|v| st.resolve_var_ref(v).is_some_and(|s| s.secret));
                         if lhs_secret || rhs_secret {
                             let secret_var = lhs_vars
                                 .iter()
                                 .chain(rhs_vars.iter())
-                                .find(|v| st.resolve_var(v).map(|s| s.secret).unwrap_or(false))
+                                .find(|v| st.resolve_var_ref(v).is_some_and(|s| s.secret))
                                 .cloned()
                                 .unwrap_or_else(|| "secret".into());
                             let mut trace = st
-                                .resolve_var(&secret_var)
-                                .map(|s| s.trace)
+                                .resolve_var_ref(&secret_var)
+                                .map(|s| s.trace.clone())
                                 .unwrap_or_default();
                             trace.push(TraceStep {
                                 kind: "sink".into(),
@@ -547,7 +655,13 @@ pub fn verify_program_with(
                 }
                 st.apply_stmt(stmt, summaries);
             }
-            if b.terminates || cfg.graph.neighbors(cfg.block_to_node[&b.id]).next().is_none() {
+            if st.auth_established {
+                has_any_auth_block = true;
+            }
+            if st.csrf_established {
+                has_any_csrf_block = true;
+            }
+            if is_route_handler && (b.terminates || !cfg.has_successors(b.id)) {
                 if !saw_return {
                     saw_return = true;
                     auth_on_all_exits = st.auth_established;
@@ -564,31 +678,24 @@ pub fn verify_program_with(
 
         // Also check direct dominator-based auth for functions that guard auth in an early-return block
         // (even if early-return error paths exit before auth succeeds, the non-error body is auth-dominated).
-        let mut auth_guard_blocks: HashSet<usize> = HashSet::new();
-        let mut csrf_guard_blocks: HashSet<usize> = HashSet::new();
-        for b in &func.blocks {
-            if let Some(os) = solution.out_states.get(&b.id) {
-                if os.auth_established {
-                    auth_guard_blocks.insert(b.id);
-                }
-                if os.csrf_established {
-                    csrf_guard_blocks.insert(b.id);
-                }
-            }
-        }
-        let body_has_auth = func.has_auth_extractor
-            || auth_on_all_exits
-            || !auth_guard_blocks.is_empty();
-        let reason_str = if !auth_reason_acc.is_empty() {
+        let body_has_auth = func.has_auth_extractor || auth_on_all_exits || has_any_auth_block;
+        let reason_str = if !is_route_handler {
+            String::new()
+        } else if !auth_reason_acc.is_empty() {
             auth_reason_acc.join("; ")
         } else if func.has_auth_extractor {
             "typed auth extractor".into()
         } else {
             "no auth/session guard detected in handler CFG".into()
         };
-        let has_csrf = func.has_csrf_guard || !csrf_guard_blocks.is_empty();
-        FuncVerdict {
-            fn_name: func.name.clone(),
+        let has_csrf = func.has_csrf_guard || has_any_csrf_block;
+        Some(FuncVerdict {
+            is_route_handler,
+            fn_name: if is_route_handler {
+                func.name.clone()
+            } else {
+                String::new()
+            },
             fn_span: func.span.clone(),
             sinks_checked,
             findings,
@@ -599,7 +706,7 @@ pub fn verify_program_with(
             has_csrf,
             has_rate_limit: func.has_rate_limit,
             verifies_password_or_otp: func.verifies_password_or_otp,
-        }
+        })
     }
 
     // Hardcoded secrets found outside #[cfg(test)]
@@ -1037,10 +1144,10 @@ pub fn verify_program_with(
     }
 
     // Deduplicate identical findings at the exact same (rule, file, line)
-    let mut seen_key: BTreeMap<(String, String, usize), bool> = BTreeMap::new();
+    let mut seen_key: FxHashSet<(String, String, usize)> = fx_set_with_capacity(findings.len());
     findings.retain(|f| {
         let key = (f.code.clone(), f.span.file.display().to_string(), f.span.line);
-        seen_key.insert(key, true).is_none()
+        seen_key.insert(key)
     });
 
     // Apply `ward.toml` global ignore_rules and inline `// ward:allow WARD-XXX-NNN` suppressions

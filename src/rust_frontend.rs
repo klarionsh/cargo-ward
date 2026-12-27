@@ -11,7 +11,9 @@ use crate::ir::{
 use crate::registry::RuleRegistry;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use syn::spanned::Spanned;
 use syn::{
     Attribute, BinOp, Block, Expr, ExprCall, ExprIf, ExprLit, ExprMatch, ExprMethodCall, FnArg,
@@ -121,7 +123,11 @@ pub fn parse_workspace_with_opts(
 
     let load_one = |path: &PathBuf| -> Option<LoadedFile> {
         let src = std::fs::read_to_string(path).ok()?;
-        let sup = parse_inline_suppressions(&src);
+        let sup = if src.contains("ward:allow") {
+            parse_inline_suppressions(&src)
+        } else {
+            HashMap::new()
+        };
         let rel = path.strip_prefix(root).unwrap_or(path).display().to_string();
         let hash = hex::encode(Sha256::digest(src.as_bytes()));
         let consts = fast_extract_const_str_defs(&src);
@@ -140,13 +146,29 @@ pub fn parse_workspace_with_opts(
     let loaded_files: Vec<LoadedFile> = if n_threads <= 1 || candidate_rs_files.len() < 8 {
         candidate_rs_files.iter().filter_map(load_one).collect()
     } else {
-        let chunk_size = candidate_rs_files.len().div_ceil(n_threads);
-        let mut results: Vec<Vec<LoadedFile>> = Vec::with_capacity(n_threads);
+        let next_pos = AtomicUsize::new(0);
+        let paths_slice = candidate_rs_files.as_slice();
+        let mut results: Vec<Vec<(usize, LoadedFile)>> = Vec::with_capacity(n_threads);
         std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for chunk in candidate_rs_files.chunks(chunk_size) {
+            let mut handles = Vec::with_capacity(n_threads);
+            let next_ref = &next_pos;
+            let load_ref = &load_one;
+            for _ in 0..n_threads {
                 handles.push(scope.spawn(move || {
-                    chunk.iter().filter_map(load_one).collect::<Vec<_>>()
+                    let mut local = Vec::new();
+                    loop {
+                        let start = next_ref.fetch_add(8, Ordering::Relaxed);
+                        if start >= paths_slice.len() {
+                            break;
+                        }
+                        let end = (start + 8).min(paths_slice.len());
+                        for (off, p) in paths_slice[start..end].iter().enumerate() {
+                            if let Some(lf) = load_ref(p) {
+                                local.push((start + off, lf));
+                            }
+                        }
+                    }
+                    local
                 }));
             }
             for h in handles {
@@ -155,7 +177,9 @@ pub fn parse_workspace_with_opts(
                 }
             }
         });
-        results.into_iter().flatten().collect()
+        let mut indexed: Vec<(usize, LoadedFile)> = results.into_iter().flatten().collect();
+        indexed.sort_unstable_by_key(|(idx, _)| *idx);
+        indexed.into_iter().map(|(_, lf)| lf).collect()
     };
 
     for lf in &loaded_files {
@@ -171,53 +195,81 @@ pub fn parse_workspace_with_opts(
         }
     }
 
-    // Pass 2: Parallel `syn::parse_file` + AST-to-IR lowering across CPU cores (`ProgramIr` is `Send`!)
-    let lower_chunk = |chunk: &[LoadedFile],
-                       const_ref: &HashMap<String, String>,
-                       regex_ref: &HashMap<String, String>|
+    // Pass 2: Parallel `syn::parse_file` + AST-to-IR lowering with dynamic work-stealing
+    // scheduled largest-files-first so multi-core tail latency is eliminated while merging back
+    // in exact deterministic original file order.
+    let lower_one = |lf: &LoadedFile,
+                     const_ref: &HashMap<String, String>,
+                     regex_ref: &HashMap<String, String>|
      -> ProgramIr {
         let mut local_prog = ProgramIr::default();
-        for lf in chunk {
-            match syn::parse_file(&lf.src) {
-                Ok(ast) => {
-                    local_prog.files_parsed += 1;
-                    let is_build_script = lf
-                        .path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .map(|n| n == "build.rs")
-                        .unwrap_or(false);
-                    let mut ctx = FileLoweringCtx {
-                        file: lf.path.clone(),
-                        const_paths: const_ref,
-                        regex_patterns: regex_ref,
-                        registry,
-                        program: &mut local_prog,
-                        is_build_script,
-                    };
-                    ctx.visit_items(&ast.items, "", false);
-                }
-                Err(err) => {
-                    local_prog
-                        .parse_errors
-                        .push(format!("{}: {}", lf.path.display(), err));
-                }
+        match syn::parse_file(&lf.src) {
+            Ok(ast) => {
+                local_prog.files_parsed += 1;
+                let is_build_script = lf
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|n| n == "build.rs")
+                    .unwrap_or(false);
+                let mut ctx = FileLoweringCtx {
+                    file: lf.path.clone(),
+                    const_paths: const_ref,
+                    regex_patterns: regex_ref,
+                    registry,
+                    program: &mut local_prog,
+                    is_build_script,
+                };
+                ctx.visit_items(&ast.items, "", false);
+            }
+            Err(err) => {
+                local_prog
+                    .parse_errors
+                    .push(format!("{}: {}", lf.path.display(), err));
             }
         }
         local_prog
     };
 
     let lowered_parts: Vec<ProgramIr> = if n_threads <= 1 || loaded_files.len() < 8 {
-        vec![lower_chunk(&loaded_files, &const_paths, &regex_patterns)]
+        loaded_files
+            .iter()
+            .map(|lf| lower_one(lf, &const_paths, &regex_patterns))
+            .collect()
     } else {
-        let chunk_size = loaded_files.len().div_ceil(n_threads);
-        let mut parts = Vec::with_capacity(n_threads);
+        // Schedule largest files first to eliminate single-thread tail stragglers!
+        let mut order: Vec<usize> = (0..loaded_files.len()).collect();
+        order.sort_unstable_by(|&a, &b| {
+            loaded_files[b]
+                .src
+                .len()
+                .cmp(&loaded_files[a].src.len())
+                .then_with(|| a.cmp(&b))
+        });
+        let next_pos = AtomicUsize::new(0);
+        let files_slice = loaded_files.as_slice();
+        let order_slice = order.as_slice();
+        let mut parts: Vec<Vec<(usize, ProgramIr)>> = Vec::with_capacity(n_threads);
         std::thread::scope(|scope| {
-            let mut handles = Vec::new();
+            let mut handles = Vec::with_capacity(n_threads);
             let const_ref = &const_paths;
             let regex_ref = &regex_patterns;
-            for chunk in loaded_files.chunks(chunk_size) {
-                handles.push(scope.spawn(move || lower_chunk(chunk, const_ref, regex_ref)));
+            let next_ref = &next_pos;
+            let lower_ref = &lower_one;
+            for _ in 0..n_threads {
+                handles.push(scope.spawn(move || {
+                    let mut local = Vec::new();
+                    loop {
+                        let pos = next_ref.fetch_add(1, Ordering::Relaxed);
+                        if pos >= order_slice.len() {
+                            break;
+                        }
+                        let orig_idx = order_slice[pos];
+                        let p = lower_ref(&files_slice[orig_idx], const_ref, regex_ref);
+                        local.push((orig_idx, p));
+                    }
+                    local
+                }));
             }
             for h in handles {
                 if let Ok(p) = h.join() {
@@ -225,7 +277,9 @@ pub fn parse_workspace_with_opts(
                 }
             }
         });
-        parts
+        let mut indexed: Vec<(usize, ProgramIr)> = parts.into_iter().flatten().collect();
+        indexed.sort_unstable_by_key(|(idx, _)| *idx);
+        indexed.into_iter().map(|(_, p)| p).collect()
     };
 
     for part in lowered_parts {
@@ -244,6 +298,9 @@ pub fn parse_workspace_with_opts(
 /// Fast linear pass extracting `const NAME: &str = "/path";` definitions before parallel lowering
 /// so cross-file Axum route constants resolve accurately without waiting on sequential `syn` parses.
 fn fast_extract_const_str_defs(src: &str) -> Vec<(String, String)> {
+    if !src.contains("const ") {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for line in src.lines() {
         let trimmed = line.trim();
@@ -279,6 +336,9 @@ fn fast_extract_const_str_defs(src: &str) -> Vec<(String, String)> {
 /// Fast single-pass extraction of static/lazy regex definitions (`static SAFE_RE: LazyLock<Regex> = ... Regex::new(r"^...$")`)
 /// so anchored allowlist `RE.is_match(&x)` guards resolve cleanly across modules and files.
 fn fast_extract_static_regex_defs(src: &str) -> Vec<(String, String)> {
+    if !src.contains("Regex::new(") && !src.contains("RegexBuilder::new(") {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let lines: Vec<&str> = src.lines().collect();
     for (i, raw_line) in lines.iter().enumerate() {
@@ -662,8 +722,9 @@ struct FileLoweringCtx<'a> {
 }
 
 impl<'a> FileLoweringCtx<'a> {
-    fn span_of<T: Spanned>(&self, node: &T) -> SourceSpan {
-        let s = node.span().start();
+    #[inline]
+    fn span_of<T: FastStartSpan>(&self, node: &T) -> SourceSpan {
+        let s = node.fast_start_span().start();
         SourceSpan {
             file: self.file.clone(),
             line: s.line,
@@ -1725,8 +1786,9 @@ impl<'a> CfgBuilder<'a> {
         }
     }
 
-    fn span_of<T: Spanned>(&self, node: &T) -> SourceSpan {
-        let s = node.span().start();
+    #[inline]
+    fn span_of<T: FastStartSpan>(&self, node: &T) -> SourceSpan {
+        let s = node.fast_start_span().start();
         SourceSpan {
             file: self.file.clone(),
             line: s.line,
@@ -9665,6 +9727,15 @@ fn infer_checked_call_guard(
 }
 
 fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, Option<String>) {
+    // Fast-path: bare numeric/bool/char/byte literals and unit `()` never match sanitizer calls
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(_) | Lit::Float(_) | Lit::Bool(_) | Lit::Char(_) | Lit::Byte(_),
+            ..
+        }) => return (TaintMask::EMPTY, None),
+        Expr::Tuple(t) if t.elems.is_empty() => return (TaintMask::EMPTY, None),
+        _ => {}
+    }
     // Exhaustive static-literal `match` or `if/else` allowlist (e.g. `match q.sort.as_str() { "name" => "name", _ => "id" }`)
     if expr_is_exhaustive_literal_select(expr) {
         return (
@@ -11231,49 +11302,40 @@ fn extract_macro_idents(
 }
 
 fn type_to_compact_string(ty: &Type) -> String {
-    use proc_macro2::TokenStream;
-    let mut ts = TokenStream::new();
-    quote_tokens_minimal(ty, &mut ts);
-    ts.to_string().replace(' ', "")
+    let mut out = String::with_capacity(24);
+    push_type_compact(ty, &mut out);
+    out
 }
 
-fn quote_tokens_minimal(ty: &Type, out: &mut proc_macro2::TokenStream) {
+fn push_type_compact(ty: &Type, out: &mut String) {
     match ty {
         Type::Path(tp) => {
-            let s = tp
-                .path
-                .segments
-                .iter()
-                .map(|seg| {
-                    let mut part = seg.ident.to_string();
-                    if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
-                        part.push('<');
-                        let inner: Vec<String> = ab
-                            .args
-                            .iter()
-                            .filter_map(|a| match a {
-                                syn::GenericArgument::Type(t) => Some(type_to_compact_string(t)),
-                                _ => None,
-                            })
-                            .collect();
-                        part.push_str(&inner.join(","));
-                        part.push('>');
+            for (idx, seg) in tp.path.segments.iter().enumerate() {
+                if idx > 0 {
+                    out.push_str("::");
+                }
+                let _ = write!(out, "{}", seg.ident);
+                if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                    out.push('<');
+                    let mut first = true;
+                    for a in &ab.args {
+                        if let syn::GenericArgument::Type(t) = a {
+                            if !first {
+                                out.push(',');
+                            }
+                            first = false;
+                            push_type_compact(t, out);
+                        }
                     }
-                    part
-                })
-                .collect::<Vec<_>>()
-                .join("::");
-            if let Ok(parsed) = s.parse::<proc_macro2::TokenStream>() {
-                out.extend(parsed);
+                    out.push('>');
+                }
             }
         }
-        Type::Reference(tr) => quote_tokens_minimal(&tr.elem, out),
+        Type::Reference(tr) => push_type_compact(&tr.elem, out),
         Type::Array(ta) => {
-            let elem = type_to_compact_string(&ta.elem);
-            let s = format!("[{elem};N]");
-            if let Ok(parsed) = s.parse::<proc_macro2::TokenStream>() {
-                out.extend(parsed);
-            }
+            out.push('[');
+            push_type_compact(&ta.elem, out);
+            out.push_str(";N]");
         }
         _ => {}
     }
@@ -11300,14 +11362,12 @@ fn compact_expr_snippet(expr: &Expr) -> String {
                 if !self.0.is_empty() && !self.0.ends_with(['.', ':', '(', '!', ',', ' ']) {
                     self.0.push(' ');
                 }
-                let joined = i
-                    .path
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect::<Vec<_>>()
-                    .join("::");
-                self.0.push_str(&joined);
+                for (idx, seg) in i.path.segments.iter().enumerate() {
+                    if idx > 0 {
+                        self.0.push_str("::");
+                    }
+                    let _ = write!(self.0, "{}", seg.ident);
+                }
             }
         }
         fn visit_ident(&mut self, i: &'ast syn::Ident) {
@@ -11315,13 +11375,16 @@ fn compact_expr_snippet(expr: &Expr) -> String {
                 if !self.0.is_empty() && !self.0.ends_with(['.', ':', '(', '!']) {
                     self.0.push(' ');
                 }
-                self.0.push_str(&i.to_string());
+                let _ = write!(self.0, "{i}");
             }
         }
         fn visit_lit_str(&mut self, i: &'ast syn::LitStr) {
             if self.0.len() < 96 {
                 self.0.push('"');
-                self.0.push_str(&i.value().chars().take(24).collect::<String>());
+                let val = i.value();
+                for ch in val.chars().take(24) {
+                    self.0.push(ch);
+                }
                 self.0.push('"');
             }
         }
@@ -11345,7 +11408,7 @@ fn compact_expr_snippet(expr: &Expr) -> String {
         fn visit_expr_method_call(&mut self, i: &'ast ExprMethodCall) {
             self.visit_expr(&i.receiver);
             self.0.push('.');
-            self.0.push_str(&i.method.to_string());
+            let _ = write!(self.0, "{}", i.method);
             if let Some(ref tf) = i.turbofish {
                 self.0.push_str("::<");
                 for (idx, arg) in tf.args.iter().enumerate() {
@@ -11353,7 +11416,7 @@ fn compact_expr_snippet(expr: &Expr) -> String {
                         self.0.push(',');
                     }
                     if let syn::GenericArgument::Type(t) = arg {
-                        self.0.push_str(&type_to_compact_string(t));
+                        push_type_compact(t, &mut self.0);
                     }
                 }
                 self.0.push('>');
@@ -11393,8 +11456,12 @@ fn compact_expr_snippet(expr: &Expr) -> String {
             self.visit_expr(&i.base);
             self.0.push('.');
             match &i.member {
-                syn::Member::Named(id) => self.0.push_str(&id.to_string()),
-                syn::Member::Unnamed(idx) => self.0.push_str(&idx.index.to_string()),
+                syn::Member::Named(id) => {
+                    let _ = write!(self.0, "{id}");
+                }
+                syn::Member::Unnamed(idx) => {
+                    let _ = write!(self.0, "{}", idx.index);
+                }
             }
         }
         fn visit_expr_index(&mut self, i: &'ast syn::ExprIndex) {
@@ -11404,7 +11471,7 @@ fn compact_expr_snippet(expr: &Expr) -> String {
             self.0.push(']');
         }
     }
-    let mut v = SnippetVisitor(String::new());
+    let mut v = SnippetVisitor(String::with_capacity(64));
     v.visit_expr(expr);
     v.0
 }
@@ -13624,4 +13691,492 @@ fn expr_autoescape_callback_disables_all_escaping(expr: &Expr) -> bool {
     };
     v.visit_expr(expr);
     v.saw_none && !v.saw_safe
+}
+
+/// Zero-allocation first-token span extractor avoiding `syn::spanned::Spanned::span()`'s
+/// full-subtree `ToTokens::to_tokens()` serialization on `Expr`, `ExprMethodCall`, `ExprCall`,
+/// `Local`, `Macro`, `Pat`, etc. Preserves exact `.start()` line & column identically!
+trait FastStartSpan {
+    fn fast_start_span(&self) -> proc_macro2::Span;
+}
+
+#[inline]
+fn path_start_span(p: &syn::Path) -> proc_macro2::Span {
+    if let Some(lc) = p.leading_colon {
+        return lc.spans[0];
+    }
+    if let Some(seg) = p.segments.first() {
+        return seg.ident.span();
+    }
+    p.span()
+}
+
+#[inline]
+fn attr_first_span(attrs: &[Attribute]) -> Option<proc_macro2::Span> {
+    attrs.first().map(|a| a.pound_token.span)
+}
+
+impl FastStartSpan for Attribute {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        self.pound_token.span
+    }
+}
+
+impl FastStartSpan for syn::Ident {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        self.span()
+    }
+}
+
+impl FastStartSpan for syn::LitStr {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        self.span()
+    }
+}
+
+impl FastStartSpan for syn::Macro {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        path_start_span(&self.path)
+    }
+}
+
+impl FastStartSpan for syn::Local {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.let_token.span)
+    }
+}
+
+impl FastStartSpan for ExprMethodCall {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.receiver.fast_start_span())
+    }
+}
+
+impl FastStartSpan for ExprCall {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.func.fast_start_span())
+    }
+}
+
+impl FastStartSpan for ExprIf {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.if_token.span)
+    }
+}
+
+impl FastStartSpan for ExprMatch {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.match_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprAssign {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.left.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprAwait {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.base.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprUnsafe {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.unsafe_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprReturn {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.return_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprBinary {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.left.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprIndex {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.expr.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprTry {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.expr.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprStruct {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.qself.as_ref().map(|q| q.lt_token.span))
+            .unwrap_or_else(|| path_start_span(&self.path))
+    }
+}
+
+impl FastStartSpan for syn::ExprLoop {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.label.as_ref().map(|l| l.name.apostrophe))
+            .unwrap_or(self.loop_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprWhile {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.label.as_ref().map(|l| l.name.apostrophe))
+            .unwrap_or(self.while_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprForLoop {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.label.as_ref().map(|l| l.name.apostrophe))
+            .unwrap_or(self.for_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprCast {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.expr.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprUnary {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| match &self.op {
+            syn::UnOp::Deref(t) => t.span,
+            syn::UnOp::Not(t) => t.span,
+            syn::UnOp::Neg(t) => t.span,
+            _ => self.span(),
+        })
+    }
+}
+
+impl FastStartSpan for syn::ExprReference {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.and_token.span)
+    }
+}
+
+impl FastStartSpan for syn::ExprField {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.base.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprBlock {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.label.as_ref().map(|l| l.name.apostrophe))
+            .unwrap_or_else(|| self.block.brace_token.span.open())
+    }
+}
+
+impl FastStartSpan for syn::ExprArray {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.bracket_token.span.open())
+    }
+}
+
+impl FastStartSpan for syn::ExprMacro {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.mac.fast_start_span())
+    }
+}
+
+impl FastStartSpan for syn::ExprLet {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(self.let_token.span)
+    }
+}
+
+impl FastStartSpan for Expr {
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        match self {
+            Expr::Array(e) => e.fast_start_span(),
+            Expr::Assign(e) => e.fast_start_span(),
+            Expr::Async(e) => attr_first_span(&e.attrs).unwrap_or(e.async_token.span),
+            Expr::Await(e) => e.fast_start_span(),
+            Expr::Binary(e) => e.fast_start_span(),
+            Expr::Block(e) => e.fast_start_span(),
+            Expr::Break(e) => attr_first_span(&e.attrs).unwrap_or(e.break_token.span),
+            Expr::Call(e) => e.fast_start_span(),
+            Expr::Cast(e) => e.fast_start_span(),
+            Expr::Closure(e) => attr_first_span(&e.attrs)
+                .or_else(|| e.lifetimes.as_ref().map(|l| l.for_token.span))
+                .or_else(|| e.constness.as_ref().map(|c| c.span))
+                .or_else(|| e.movability.as_ref().map(|m| m.span))
+                .or_else(|| e.asyncness.as_ref().map(|a| a.span))
+                .or_else(|| e.capture.as_ref().map(|c| c.span))
+                .unwrap_or(e.or1_token.span),
+            Expr::Const(e) => attr_first_span(&e.attrs).unwrap_or(e.const_token.span),
+            Expr::Continue(e) => attr_first_span(&e.attrs).unwrap_or(e.continue_token.span),
+            Expr::Field(e) => e.fast_start_span(),
+            Expr::ForLoop(e) => e.fast_start_span(),
+            Expr::If(e) => e.fast_start_span(),
+            Expr::Index(e) => e.fast_start_span(),
+            Expr::Infer(e) => attr_first_span(&e.attrs).unwrap_or(e.underscore_token.span),
+            Expr::Let(e) => attr_first_span(&e.attrs).unwrap_or(e.let_token.span),
+            Expr::Lit(e) => attr_first_span(&e.attrs).unwrap_or_else(|| e.lit.span()),
+            Expr::Loop(e) => e.fast_start_span(),
+            Expr::Macro(e) => e.fast_start_span(),
+            Expr::Match(e) => e.fast_start_span(),
+            Expr::MethodCall(e) => e.fast_start_span(),
+            Expr::Paren(e) => {
+                attr_first_span(&e.attrs).unwrap_or_else(|| e.paren_token.span.open())
+            }
+            Expr::Path(e) => attr_first_span(&e.attrs)
+                .or_else(|| e.qself.as_ref().map(|q| q.lt_token.span))
+                .unwrap_or_else(|| path_start_span(&e.path)),
+            Expr::Range(e) => attr_first_span(&e.attrs)
+                .or_else(|| e.start.as_ref().map(|s| s.fast_start_span()))
+                .unwrap_or_else(|| match &e.limits {
+                    syn::RangeLimits::HalfOpen(d) => d.spans[0],
+                    syn::RangeLimits::Closed(d) => d.spans[0],
+                }),
+            Expr::RawAddr(e) => attr_first_span(&e.attrs).unwrap_or(e.and_token.span),
+            Expr::Reference(e) => e.fast_start_span(),
+            Expr::Repeat(e) => {
+                attr_first_span(&e.attrs).unwrap_or_else(|| e.bracket_token.span.open())
+            }
+            Expr::Return(e) => e.fast_start_span(),
+            Expr::Struct(e) => e.fast_start_span(),
+            Expr::Try(e) => e.fast_start_span(),
+            Expr::TryBlock(e) => attr_first_span(&e.attrs).unwrap_or(e.try_token.span),
+            Expr::Tuple(e) => {
+                attr_first_span(&e.attrs).unwrap_or_else(|| e.paren_token.span.open())
+            }
+            Expr::Unary(e) => e.fast_start_span(),
+            Expr::Unsafe(e) => e.fast_start_span(),
+            Expr::While(e) => e.fast_start_span(),
+            Expr::Yield(e) => attr_first_span(&e.attrs).unwrap_or(e.yield_token.span),
+            _ => self.span(),
+        }
+    }
+}
+
+impl FastStartSpan for Pat {
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        match self {
+            Pat::Ident(p) => attr_first_span(&p.attrs)
+                .or_else(|| p.by_ref.as_ref().map(|r| r.span))
+                .or_else(|| p.mutability.as_ref().map(|m| m.span))
+                .unwrap_or_else(|| p.ident.span()),
+            Pat::Wild(p) => attr_first_span(&p.attrs).unwrap_or(p.underscore_token.span),
+            Pat::Tuple(p) => attr_first_span(&p.attrs).unwrap_or_else(|| p.paren_token.span.open()),
+            Pat::TupleStruct(p) => attr_first_span(&p.attrs)
+                .or_else(|| p.qself.as_ref().map(|q| q.lt_token.span))
+                .unwrap_or_else(|| path_start_span(&p.path)),
+            Pat::Struct(p) => attr_first_span(&p.attrs)
+                .or_else(|| p.qself.as_ref().map(|q| q.lt_token.span))
+                .unwrap_or_else(|| path_start_span(&p.path)),
+            Pat::Reference(p) => attr_first_span(&p.attrs).unwrap_or(p.and_token.span),
+            Pat::Path(p) => attr_first_span(&p.attrs)
+                .or_else(|| p.qself.as_ref().map(|q| q.lt_token.span))
+                .unwrap_or_else(|| path_start_span(&p.path)),
+            _ => self.span(),
+        }
+    }
+}
+
+impl FastStartSpan for syn::PatType {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.pat.fast_start_span())
+    }
+}
+
+impl FastStartSpan for Type {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        match self {
+            Type::Path(tp) => tp
+                .qself
+                .as_ref()
+                .map(|q| q.lt_token.span)
+                .unwrap_or_else(|| path_start_span(&tp.path)),
+            Type::Reference(tr) => tr.and_token.span,
+            _ => self.span(),
+        }
+    }
+}
+
+impl FastStartSpan for syn::Field {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| match &self.vis {
+            syn::Visibility::Public(p) => p.span,
+            syn::Visibility::Restricted(r) => r.pub_token.span,
+            syn::Visibility::Inherited => self
+                .ident
+                .as_ref()
+                .map(|i| i.span())
+                .unwrap_or_else(|| self.ty.fast_start_span()),
+        })
+    }
+}
+
+impl FastStartSpan for ItemFn {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| match &self.vis {
+            syn::Visibility::Public(p) => p.span,
+            syn::Visibility::Restricted(r) => r.pub_token.span,
+            syn::Visibility::Inherited => self
+                .sig
+                .constness
+                .as_ref()
+                .map(|t| t.span)
+                .or_else(|| self.sig.asyncness.as_ref().map(|t| t.span))
+                .or_else(|| self.sig.unsafety.as_ref().map(|t| t.span))
+                .or_else(|| self.sig.abi.as_ref().map(|a| a.extern_token.span))
+                .unwrap_or(self.sig.fn_token.span),
+        })
+    }
+}
+
+impl FastStartSpan for syn::ItemStruct {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or(match &self.vis {
+            syn::Visibility::Public(p) => p.span,
+            syn::Visibility::Restricted(r) => r.pub_token.span,
+            syn::Visibility::Inherited => self.struct_token.span,
+        })
+    }
+}
+
+impl FastStartSpan for Box<Type> {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        (**self).fast_start_span()
+    }
+}
+
+impl FastStartSpan for Box<Expr> {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        (**self).fast_start_span()
+    }
+}
+
+impl FastStartSpan for Box<Pat> {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        (**self).fast_start_span()
+    }
+}
+
+impl FastStartSpan for syn::ExprLit {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.lit.span())
+    }
+}
+
+impl FastStartSpan for syn::ExprPath {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.qself.as_ref().map(|q| q.lt_token.span))
+            .unwrap_or_else(|| path_start_span(&self.path))
+    }
+}
+
+impl FastStartSpan for syn::ExprRange {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.start.as_ref().map(|s| s.fast_start_span()))
+            .unwrap_or_else(|| match &self.limits {
+                syn::RangeLimits::HalfOpen(d) => d.spans[0],
+                syn::RangeLimits::Closed(d) => d.spans[0],
+            })
+    }
+}
+
+impl FastStartSpan for syn::ExprTuple {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| self.paren_token.span.open())
+    }
+}
+
+impl FastStartSpan for syn::ExprClosure {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs)
+            .or_else(|| self.lifetimes.as_ref().map(|l| l.for_token.span))
+            .or_else(|| self.constness.as_ref().map(|c| c.span))
+            .or_else(|| self.movability.as_ref().map(|m| m.span))
+            .or_else(|| self.asyncness.as_ref().map(|a| a.span))
+            .or_else(|| self.capture.as_ref().map(|c| c.span))
+            .unwrap_or(self.or1_token.span)
+    }
+}
+
+impl FastStartSpan for syn::FieldValue {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        attr_first_span(&self.attrs).unwrap_or_else(|| match &self.member {
+            syn::Member::Named(id) => id.span(),
+            syn::Member::Unnamed(idx) => idx.span,
+        })
+    }
+}
+
+impl FastStartSpan for Block {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        self.brace_token.span.open()
+    }
+}
+
+impl FastStartSpan for syn::Stmt {
+    #[inline]
+    fn fast_start_span(&self) -> proc_macro2::Span {
+        match self {
+            Stmt::Local(l) => l.fast_start_span(),
+            Stmt::Expr(e, _) => e.fast_start_span(),
+            Stmt::Macro(m) => attr_first_span(&m.attrs).unwrap_or_else(|| m.mac.fast_start_span()),
+            Stmt::Item(_) => self.span(),
+        }
+    }
 }
