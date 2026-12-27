@@ -670,6 +670,11 @@ fn proves_family4_deep_rust_memory_atomics_and_concurrency_ub_ward_270_to_277() 
             req_counter.fetch_add(1, Ordering::Relaxed);
             spin_lock.store(false, Ordering::Release);
         }
+        fn safe_mutex_guarded_telemetry_alloc_swap(idx: usize, group_idx: usize) {
+            let mutex = THREAD_LOCAL_REFS.lock().unwrap();
+            let _a = mutex[idx].allocations[group_idx].swap(0, Ordering::Relaxed);
+            let _d = mutex[idx].deallocations[group_idx].swap(0, Ordering::Relaxed);
+        }
 
         // --- WARD-271: ManuallyDropDoubleDropOrLeak ---
         fn unsafe_manually_drop_double_drop(s: String) {
@@ -760,6 +765,25 @@ fn proves_family4_deep_rust_memory_atomics_and_concurrency_ub_ward_270_to_277() 
             }
             do_async_io().await;
         }
+        async fn safe_refcell_inner_block_and_chained_borrow_before_await(
+            state: std::rc::Rc<std::cell::RefCell<OpState>>,
+            arm: bool,
+        ) {
+            let extracted = {
+                let s = state.borrow();
+                s.borrow::<InnerState>().clone()
+            };
+            let cloned_val = state.borrow().len();
+            let _ = state.borrow_mut();
+            let next_req = if arm {
+                let mut s = state.borrow_mut();
+                s.reset();
+                0usize
+            } else {
+                cloned_val
+            };
+            do_async_io(extracted, next_req).await;
+        }
         "#,
     )]);
 
@@ -774,6 +798,7 @@ fn proves_family4_deep_rust_memory_atomics_and_concurrency_ub_ward_270_to_277() 
 
     for safe_scope in [
         "safe_spinlock_acqrel_and_stats_counter",
+        "safe_mutex_guarded_telemetry_alloc_swap",
         "safe_manually_drop_single_drop",
         "safe_arc_and_box_into_raw",
         "safe_utf8_validated_file_bytes",
@@ -781,6 +806,7 @@ fn proves_family4_deep_rust_memory_atomics_and_concurrency_ub_ward_270_to_277() 
         "safe_copy_overlap_and_disjoint",
         "safe_drop_mutex_guard",
         "safe_refcell_scoped_before_await",
+        "safe_refcell_inner_block_and_chained_borrow_before_await",
     ] {
         assert_clean(&rep, safe_scope);
     }

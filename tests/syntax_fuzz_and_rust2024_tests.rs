@@ -955,3 +955,126 @@ fn resilience_oversized_source_file_and_adversarial_cargo_tomls() {
     );
     assert_eq!(rep.findings[0].rule, RuleId::SqlInjection);
 }
+
+#[test]
+fn rust2024_unicode_inline_format_capture_detects_sqli_and_proves_safe_variant() {
+    let src = r#"
+        struct ユーザークエリ {
+            名前: String,
+            数値id: String,
+        }
+
+        async fn vuln_unicode_inline_format(Query(q): Query<ユーザークエリ>) {
+            let ユーザー入力 = q.名前.clone();
+            let sql = format!("SELECT * FROM users WHERE name = '{ユーザー入力}'");
+            let _ = sqlx::raw_sql(&sql);
+        }
+
+        async fn safe_unicode_inline_format_escaped_and_parsed(Query(q): Query<ユーザークエリ>) -> Result<(), ()> {
+            let ユーザー入力 = q.名前.clone();
+            let 検証済みid: u64 = q.数値id.parse().map_err(|_| ())?;
+            let _literal_only = format!("SELECT * FROM users WHERE tag = '{{ユーザー入力}}' AND id = {検証済みid}");
+            let _ = sqlx::raw_sql(&_literal_only);
+            Ok(())
+        }
+    "#;
+
+    let dir = write_workspace(&[("src/lib.rs", src)]);
+    let (prog, rep) = analyze_path(dir.path(), false);
+
+    assert_eq!(prog.files_parsed, 1);
+    assert!(prog.parse_errors.is_empty(), "parse errors: {:?}", prog.parse_errors);
+    assert!(
+        rep.findings
+            .iter()
+            .any(|f| f.rule == RuleId::SqlInjection && f.function.contains("vuln_unicode_inline_format")),
+        "expected CWE-89 SQLi via inline Unicode format capture `{{ユーザー入力}}`, got: {:?}",
+        rep.findings
+    );
+    assert!(
+        !rep.findings
+            .iter()
+            .any(|f| f.function.contains("safe_unicode_inline_format_escaped_and_parsed")),
+        "FALSE POSITIVE on escaped `{{{{ユーザー入力}}}}` + parsed u64 inline capture: {:?}",
+        rep.findings
+    );
+}
+
+#[test]
+fn resilience_1500_deep_nested_ast_never_stack_overflows() {
+    let depth = 1500usize;
+    let deep_parens = format!(
+        "fn deep_parens_1500(x: usize) -> usize {{ {}x{} }}\n",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    );
+    let deep_blocks = format!(
+        "fn deep_blocks_1500(v: u64) -> u64 {{ {}v{} }}\n",
+        "{ ".repeat(depth),
+        " }".repeat(depth)
+    );
+    let mut deep_if = String::from("fn deep_if_1500(flag: bool) -> usize {\n");
+    for _ in 0..400 {
+        deep_if.push_str("if flag { ");
+    }
+    deep_if.push('1');
+    for _ in 0..400 {
+        deep_if.push_str(" } else { 0 }");
+    }
+    deep_if.push_str("\n}\n");
+
+    let canary = r#"
+        async fn deep_ws_canary(Query(q): Query<Params>) {
+            let sql = format!("SELECT * FROM t WHERE k = '{}'", q.k);
+            let _ = sqlx::raw_sql(&sql);
+        }
+    "#;
+
+    // 0. 300-deep nested AST (parses cleanly through syn on 8 MiB stack, capped cleanly by MAX_AST_DEPTH = 256)
+    let deep_300 = format!(
+        "fn deep_300(x: usize) -> usize {{ {}x{} }}\n",
+        "{ ".repeat(300),
+        " }".repeat(300)
+    );
+    // String literal with 500 unmatched `{` chars must NOT trigger false delimiter-depth rejection
+    let braces_in_str = format!(
+        "async fn braces_in_string(Query(q): Query<Params>) {{ let _s = \"{}\"; let sql = format!(\"SELECT * FROM t WHERE x = '{{}}'\", q.k); let _ = sqlx::raw_sql(&sql); }}\n",
+        "{".repeat(500)
+    );
+    let dir_300 = write_workspace(&[("src/deep_300.rs", &deep_300), ("src/str_braces.rs", &braces_in_str)]);
+    let (p0, r0) = analyze_path(dir_300.path(), false);
+    assert_eq!(p0.files_parsed, 2, "300-deep AST and 500-brace string literal must both parse: {:?}", p0.parse_errors);
+    assert!(
+        r0.findings.iter().any(|f| f.rule == RuleId::SqlInjection && f.function.contains("braces_in_string")),
+        "500-brace string literal file must still detect SQLi: {:?}",
+        r0.findings
+    );
+
+    // 1. Single-file path (`loaded_files.len() < 8`) with 1,500-deep adversarial file
+    let dir_single = write_workspace(&[("src/deep_parens.rs", &deep_parens)]);
+    let (p1, _r1) = analyze_path(dir_single.path(), false);
+    assert!(
+        !p1.parse_errors.is_empty(),
+        "1,500-deep adversarial file should record a structured depth-limit diagnostic rather than crashing"
+    );
+
+    // 2. Parallel worker-thread path (`loaded_files.len() >= 8`) with 8 MiB worker stacks + MAX_AST_DEPTH
+    let dir_parallel = write_workspace(&[
+        ("src/f0.rs", &deep_parens),
+        ("src/f1.rs", &deep_blocks),
+        ("src/f2.rs", &deep_if),
+        ("src/f3.rs", "fn a() -> usize { 1 }"),
+        ("src/f4.rs", "fn b() -> usize { 2 }"),
+        ("src/f5.rs", "fn c() -> usize { 3 }"),
+        ("src/f6.rs", "fn d() -> usize { 4 }"),
+        ("src/f7.rs", canary),
+    ]);
+    let (_p2, rep2) = analyze_path(dir_parallel.path(), false);
+    assert!(
+        rep2.findings
+            .iter()
+            .any(|f| f.rule == RuleId::SqlInjection && f.function.contains("deep_ws_canary")),
+        "canary finding should still be detected alongside 1,500-deep adversarial files: {:?}",
+        rep2.findings
+    );
+}

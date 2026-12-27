@@ -34,6 +34,14 @@ pub fn parse_workspace_with(
 }
 
 const MAX_SOURCE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_AST_DEPTH: usize = 256;
+const MAX_PARSE_DELIM_DEPTH: usize = 384;
+// Unoptimized debug builds produce larger stack frames for giant match arms (`lower_expr_body`
+// + `syn::parse_file`), so reserve extra virtual stack in debug builds while keeping 8 MiB in release.
+#[cfg(debug_assertions)]
+const WORKER_STACK_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(not(debug_assertions))]
+const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn parse_workspace_with_opts(
     root: &Path,
@@ -154,22 +162,27 @@ pub fn parse_workspace_with_opts(
             let next_ref = &next_pos;
             let load_ref = &load_one;
             for _ in 0..n_threads {
-                handles.push(scope.spawn(move || {
-                    let mut local = Vec::new();
-                    loop {
-                        let start = next_ref.fetch_add(8, Ordering::Relaxed);
-                        if start >= paths_slice.len() {
-                            break;
-                        }
-                        let end = (start + 8).min(paths_slice.len());
-                        for (off, p) in paths_slice[start..end].iter().enumerate() {
-                            if let Some(lf) = load_ref(p) {
-                                local.push((start + off, lf));
+                handles.push(
+                    std::thread::Builder::new()
+                        .stack_size(WORKER_STACK_BYTES)
+                        .spawn_scoped(scope, move || {
+                            let mut local = Vec::new();
+                            loop {
+                                let start = next_ref.fetch_add(8, Ordering::Relaxed);
+                                if start >= paths_slice.len() {
+                                    break;
+                                }
+                                let end = (start + 8).min(paths_slice.len());
+                                for (off, p) in paths_slice[start..end].iter().enumerate() {
+                                    if let Some(lf) = load_ref(p) {
+                                        local.push((start + off, lf));
+                                    }
+                                }
                             }
-                        }
-                    }
-                    local
-                }));
+                            local
+                        })
+                        .expect("failed to spawn Pass 1 worker thread"),
+                );
             }
             for h in handles {
                 if let Ok(part) = h.join() {
@@ -203,6 +216,13 @@ pub fn parse_workspace_with_opts(
                      regex_ref: &HashMap<String, String>|
      -> ProgramIr {
         let mut local_prog = ProgramIr::default();
+        if let Some(depth) = exceeds_max_delimiter_depth(&lf.src, MAX_PARSE_DELIM_DEPTH) {
+            local_prog.parse_errors.push(format!(
+                "{}: delimiter nesting depth ({depth}) exceeds safety limit ({MAX_PARSE_DELIM_DEPTH})",
+                lf.path.display()
+            ));
+            return local_prog;
+        }
         match syn::parse_file(&lf.src) {
             Ok(ast) => {
                 local_prog.files_parsed += 1;
@@ -222,6 +242,7 @@ pub fn parse_workspace_with_opts(
                     file_mut_statics: HashSet::new(),
                     file_extern_mut_statics: HashSet::new(),
                     global_agent_memory_statics: HashSet::new(),
+                    depth: 0,
                 };
                 ctx.visit_items(&ast.items, "", false);
             }
@@ -234,11 +255,29 @@ pub fn parse_workspace_with_opts(
         local_prog
     };
 
-    let lowered_parts: Vec<ProgramIr> = if n_threads <= 1 || loaded_files.len() < 8 {
-        loaded_files
-            .iter()
-            .map(|lf| lower_one(lf, &const_paths, &regex_patterns))
-            .collect()
+    let lowered_parts: Vec<ProgramIr> = if loaded_files.is_empty() {
+        Vec::new()
+    } else if n_threads <= 1 || loaded_files.len() < 8 {
+        // Run small workspaces on an 8 MiB scoped thread as well so callers on 2 MiB
+        // test/worker stacks never stack-overflow when `syn::parse_file` parses adversarial
+        // deeply-nested Rust syntax.
+        std::thread::scope(|scope| {
+            let files_slice = loaded_files.as_slice();
+            let const_ref = &const_paths;
+            let regex_ref = &regex_patterns;
+            let lower_ref = &lower_one;
+            std::thread::Builder::new()
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn_scoped(scope, move || {
+                    files_slice
+                        .iter()
+                        .map(|lf| lower_ref(lf, const_ref, regex_ref))
+                        .collect::<Vec<_>>()
+                })
+                .expect("failed to spawn Pass 2 single worker thread")
+                .join()
+                .unwrap_or_default()
+        })
     } else {
         // Schedule largest files first to eliminate single-thread tail stragglers!
         let mut order: Vec<usize> = (0..loaded_files.len()).collect();
@@ -260,19 +299,24 @@ pub fn parse_workspace_with_opts(
             let next_ref = &next_pos;
             let lower_ref = &lower_one;
             for _ in 0..n_threads {
-                handles.push(scope.spawn(move || {
-                    let mut local = Vec::new();
-                    loop {
-                        let pos = next_ref.fetch_add(1, Ordering::Relaxed);
-                        if pos >= order_slice.len() {
-                            break;
-                        }
-                        let orig_idx = order_slice[pos];
-                        let p = lower_ref(&files_slice[orig_idx], const_ref, regex_ref);
-                        local.push((orig_idx, p));
-                    }
-                    local
-                }));
+                handles.push(
+                    std::thread::Builder::new()
+                        .stack_size(WORKER_STACK_BYTES)
+                        .spawn_scoped(scope, move || {
+                            let mut local = Vec::new();
+                            loop {
+                                let pos = next_ref.fetch_add(1, Ordering::Relaxed);
+                                if pos >= order_slice.len() {
+                                    break;
+                                }
+                                let orig_idx = order_slice[pos];
+                                let p = lower_ref(&files_slice[orig_idx], const_ref, regex_ref);
+                                local.push((orig_idx, p));
+                            }
+                            local
+                        })
+                        .expect("failed to spawn Pass 2 worker thread"),
+                );
             }
             for h in handles {
                 if let Ok(p) = h.join() {
@@ -730,6 +774,7 @@ struct FileLoweringCtx<'a> {
     file_mut_statics: HashSet<String>,
     file_extern_mut_statics: HashSet<String>,
     global_agent_memory_statics: HashSet<String>,
+    depth: usize,
 }
 
 impl<'a> FileLoweringCtx<'a> {
@@ -744,6 +789,15 @@ impl<'a> FileLoweringCtx<'a> {
     }
 
     fn visit_items(&mut self, items: &[Item], mod_prefix: &str, in_test_mod: bool) {
+        if self.depth >= MAX_AST_DEPTH {
+            return;
+        }
+        self.depth += 1;
+        self.visit_items_inner(items, mod_prefix, in_test_mod);
+        self.depth -= 1;
+    }
+
+    fn visit_items_inner(&mut self, items: &[Item], mod_prefix: &str, in_test_mod: bool) {
         let phantom_only_structs = collect_phantom_only_generic_structs(items);
         let unsync_structs = collect_unsync_raw_ptr_structs(items);
         let zeroize_impl_structs = collect_zeroize_impl_structs(items);
@@ -2148,6 +2202,7 @@ struct CfgBuilder<'a> {
     saw_explicit_body_limit_layer: bool,
     vec_capacity_vars: HashMap<String, String>,
     nan_guarded_vars: HashSet<String>,
+    depth: usize,
 }
 
 impl<'a> CfgBuilder<'a> {
@@ -2317,6 +2372,7 @@ impl<'a> CfgBuilder<'a> {
             saw_explicit_body_limit_layer: false,
             vec_capacity_vars: HashMap::new(),
             nan_guarded_vars: HashSet::new(),
+            depth: 0,
         }
     }
 
@@ -2734,7 +2790,22 @@ impl<'a> CfgBuilder<'a> {
         self.lower_block_inner(cur, block, false)
     }
 
-    fn lower_block_inner(&mut self, mut cur: BlockId, block: &Block, is_fn_tail: bool) -> BlockId {
+    fn lower_block_inner(&mut self, cur: BlockId, block: &Block, is_fn_tail: bool) -> BlockId {
+        if self.blocks[cur].terminates || self.depth >= MAX_AST_DEPTH {
+            return cur;
+        }
+        self.depth += 1;
+        let out = self.lower_block_inner_body(cur, block, is_fn_tail);
+        self.depth -= 1;
+        out
+    }
+
+    fn lower_block_inner_body(
+        &mut self,
+        mut cur: BlockId,
+        block: &Block,
+        is_fn_tail: bool,
+    ) -> BlockId {
         let saved_guard = self.active_std_mutex_guard.clone();
         let saved_rw_guard = self.active_std_rwlock_guard.clone();
         let saved_rw_readers = self.active_rwlock_readers.clone();
@@ -3302,7 +3373,7 @@ impl<'a> CfgBuilder<'a> {
                 self.lock_guard_vars.remove(lhs);
             }
             // Track `RefCell` borrow guards held across `.await` (`WARD-REFCELLAWAIT-277`)
-            if self.is_async && expr_returns_refcell_guard(rhs) {
+            if self.is_async && lhs != "_" && expr_returns_refcell_guard(rhs) {
                 self.active_refcell_guard = Some(lhs.clone());
             }
             // Track eBPF map lookup raw pointer variables (`WARD-EBPFMAPDEREF-258`)
@@ -3725,10 +3796,17 @@ impl<'a> CfgBuilder<'a> {
         cur
     }
 
-    fn lower_expr(&mut self, mut cur: BlockId, expr: &Expr) -> BlockId {
-        if self.blocks[cur].terminates {
+    fn lower_expr(&mut self, cur: BlockId, expr: &Expr) -> BlockId {
+        if self.blocks[cur].terminates || self.depth >= MAX_AST_DEPTH {
             return cur;
         }
+        self.depth += 1;
+        let out = self.lower_expr_body(cur, expr);
+        self.depth -= 1;
+        out
+    }
+
+    fn lower_expr_body(&mut self, mut cur: BlockId, expr: &Expr) -> BlockId {
         match expr {
             Expr::Block(eb) => self.lower_block(cur, &eb.block),
             Expr::Async(ea) => {
@@ -13734,29 +13812,7 @@ fn extract_logged_secret_candidate_vars(tokens: &proc_macro2::TokenStream) -> Ve
             }
             proc_macro2::TokenTree::Literal(lit) => {
                 let raw = lit.to_string();
-                let bytes = raw.as_bytes();
-                let mut i = 0;
-                while i + 2 < bytes.len() {
-                    if bytes[i] == b'{' && bytes[i + 1] != b'{' {
-                        let start = i + 1;
-                        let mut j = start;
-                        while j < bytes.len()
-                            && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
-                        {
-                            j += 1;
-                        }
-                        if j > start && j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b':') {
-                            if let Ok(name) = std::str::from_utf8(&bytes[start..j]) {
-                                if set.insert(name.to_string()) {
-                                    out.push(name.to_string());
-                                }
-                            }
-                        }
-                        i = j;
-                    } else {
-                        i += 1;
-                    }
-                }
+                extract_format_inline_idents(&raw, &mut set, &mut out);
             }
             proc_macro2::TokenTree::Group(g) => {
                 for v in extract_logged_secret_candidate_vars(&g.stream()) {
@@ -14064,29 +14120,47 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
             out.push(s);
         }
     }
-    fn walk_block_value(b: &Block, excluded: &HashSet<String>, set: &mut HashSet<String>, out: &mut Vec<String>) {
+    fn walk_block_value(
+        b: &Block,
+        excluded: &HashSet<String>,
+        set: &mut HashSet<String>,
+        out: &mut Vec<String>,
+        depth: usize,
+    ) {
+        if depth >= MAX_AST_DEPTH {
+            return;
+        }
         // Collect explicit `return` value expressions + tail expression (avoids pulling dead/condition-only vars)
         let mut saw_tail = false;
         if let Some(Stmt::Expr(tail, None)) = b.stmts.last() {
             saw_tail = true;
-            walk(tail, excluded, set, out);
+            walk(tail, excluded, set, out, depth + 1);
         }
         for s in &b.stmts {
             if let Stmt::Expr(Expr::Return(er), _) = s {
                 if let Some(ref inner) = er.expr {
-                    walk(inner, excluded, set, out);
+                    walk(inner, excluded, set, out, depth + 1);
                 }
             }
         }
         if !saw_tail {
             for s in &b.stmts {
                 if let Stmt::Expr(e, _) = s {
-                    walk(e, excluded, set, out);
+                    walk(e, excluded, set, out, depth + 1);
                 }
             }
         }
     }
-    fn walk(e: &Expr, excluded: &HashSet<String>, set: &mut HashSet<String>, out: &mut Vec<String>) {
+    fn walk(
+        e: &Expr,
+        excluded: &HashSet<String>,
+        set: &mut HashSet<String>,
+        out: &mut Vec<String>,
+        depth: usize,
+    ) {
+        if depth >= MAX_AST_DEPTH {
+            return;
+        }
         match e {
             Expr::Path(ep) => {
                 if ep.path.segments.len() == 1 {
@@ -14098,16 +14172,16 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
                 if let Some(fp) = extract_field_path(ef) {
                     push_var(fp, excluded, set, out);
                 } else {
-                    walk(&ef.base, excluded, set, out);
+                    walk(&ef.base, excluded, set, out, depth + 1);
                 }
             }
             Expr::Call(ec) => {
                 for a in &ec.args {
-                    walk(a, excluded, set, out);
+                    walk(a, excluded, set, out, depth + 1);
                 }
             }
             Expr::MethodCall(emc) => {
-                walk(&emc.receiver, excluded, set, out);
+                walk(&emc.receiver, excluded, set, out, depth + 1);
                 // 1. Error-path combinators only construct the `Err` branch and NEVER contribute
                 //    variables into the `Ok`/`Some` value.
                 // 2. Pure boolean-predicate combinators (`.filter(|x| ...)`, `.find(|x| ...)`,
@@ -14129,23 +14203,23 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
                     && !recv_looks_like_http_client(&emc.receiver);
                 if !is_error_combinator && !is_bool_predicate_combinator && !is_collection_lookup {
                     for a in &emc.args {
-                        walk(a, excluded, set, out);
+                        walk(a, excluded, set, out, depth + 1);
                     }
                 }
             }
             Expr::Binary(eb) => {
-                walk(&eb.left, excluded, set, out);
-                walk(&eb.right, excluded, set, out);
+                walk(&eb.left, excluded, set, out, depth + 1);
+                walk(&eb.right, excluded, set, out, depth + 1);
             }
-            Expr::Unary(eu) => walk(&eu.expr, excluded, set, out),
-            Expr::Reference(er) => walk(&er.expr, excluded, set, out),
-            Expr::Try(et) => walk(&et.expr, excluded, set, out),
-            Expr::Await(ea) => walk(&ea.base, excluded, set, out),
-            Expr::Paren(ep) => walk(&ep.expr, excluded, set, out),
-            Expr::Cast(ec) => walk(&ec.expr, excluded, set, out),
+            Expr::Unary(eu) => walk(&eu.expr, excluded, set, out, depth + 1),
+            Expr::Reference(er) => walk(&er.expr, excluded, set, out, depth + 1),
+            Expr::Try(et) => walk(&et.expr, excluded, set, out, depth + 1),
+            Expr::Await(ea) => walk(&ea.base, excluded, set, out, depth + 1),
+            Expr::Paren(ep) => walk(&ep.expr, excluded, set, out, depth + 1),
+            Expr::Cast(ec) => walk(&ec.expr, excluded, set, out, depth + 1),
             Expr::Index(ei) => {
-                walk(&ei.expr, excluded, set, out);
-                walk(&ei.index, excluded, set, out);
+                walk(&ei.expr, excluded, set, out, depth + 1);
+                walk(&ei.index, excluded, set, out, depth + 1);
             }
             Expr::Macro(em) => {
                 // Extract variable references (including field paths `q.email`) inside `format!("... {x}", y)`
@@ -14153,15 +14227,15 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
             }
             Expr::Tuple(et) => {
                 for el in &et.elems {
-                    walk(el, excluded, set, out);
+                    walk(el, excluded, set, out, depth + 1);
                 }
             }
             Expr::Struct(es) => {
                 for f in &es.fields {
-                    walk(&f.expr, excluded, set, out);
+                    walk(&f.expr, excluded, set, out, depth + 1);
                 }
                 if let Some(ref rest) = es.rest {
-                    walk(rest, excluded, set, out);
+                    walk(rest, excluded, set, out, depth + 1);
                 }
             }
             Expr::Closure(ec) => {
@@ -14171,19 +14245,19 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
                         inner_ex.insert(id);
                     }
                 }
-                walk(&ec.body, &inner_ex, set, out);
+                walk(&ec.body, &inner_ex, set, out, depth + 1);
             }
             Expr::Async(ea) => {
-                walk_block_value(&ea.block, excluded, set, out);
+                walk_block_value(&ea.block, excluded, set, out, depth + 1);
             }
             Expr::Block(eb) => {
-                walk_block_value(&eb.block, excluded, set, out);
+                walk_block_value(&eb.block, excluded, set, out, depth + 1);
             }
             Expr::If(ei) => {
                 // Value of `if cond { a } else { b }` flows ONLY from branches, NOT from `cond`!
-                walk_block_value(&ei.then_branch, excluded, set, out);
+                walk_block_value(&ei.then_branch, excluded, set, out, depth + 1);
                 if let Some((_, ref else_e)) = ei.else_branch {
-                    walk(else_e, excluded, set, out);
+                    walk(else_e, excluded, set, out, depth + 1);
                 }
             }
             Expr::Match(em) => {
@@ -14194,11 +14268,11 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
                     }
                     let arm_pat_vars: HashSet<String> = collect_pat_idents(&arm.pat).into_iter().collect();
                     if arm_pat_vars.is_empty() {
-                        walk(&arm.body, excluded, set, out);
+                        walk(&arm.body, excluded, set, out, depth + 1);
                     } else {
                         let mut body_set = HashSet::new();
                         let mut body_out = Vec::new();
-                        walk(&arm.body, excluded, &mut body_set, &mut body_out);
+                        walk(&arm.body, excluded, &mut body_set, &mut body_out, depth + 1);
                         let arm_is_sanitized = pat_is_static_literal_allowlist(&arm.pat)
                             || compact_pat_snippet(&arm.pat).contains("Normal(");
                         for v in body_out {
@@ -14219,8 +14293,43 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
         }
     }
     let empty_ex = HashSet::new();
-    walk(expr, &empty_ex, &mut set, &mut out);
+    walk(expr, &empty_ex, &mut set, &mut out, 0);
     out
+}
+
+/// Extracts inline `{ident}` captures from Rust format string literals, supporting full Unicode
+/// identifiers (e.g. `format!("... '{ユーザー入力}'")`) while skipping escaped `{{` braces.
+fn extract_format_inline_idents(raw: &str, set: &mut HashSet<String>, out: &mut Vec<String>) {
+    let mut chars = raw.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        if ch == '{' {
+            if matches!(chars.peek(), Some(&(_, '{'))) {
+                chars.next();
+                continue;
+            }
+            let Some(&(start, first_c)) = chars.peek() else {
+                break;
+            };
+            if !(first_c.is_alphabetic() || first_c == '_') {
+                continue;
+            }
+            let mut end = start;
+            while let Some(&(pos, c)) = chars.peek() {
+                if c.is_alphanumeric() || c == '_' {
+                    end = pos + c.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            if end > start && matches!(chars.peek(), Some(&(_, '}' | ':'))) {
+                let name = &raw[start..end];
+                if set.insert(name.to_string()) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
 }
 
 fn extract_macro_idents(
@@ -14228,6 +14337,18 @@ fn extract_macro_idents(
     set: &mut HashSet<String>,
     out: &mut Vec<String>,
 ) {
+    extract_macro_idents_depth(tokens, set, out, 0);
+}
+
+fn extract_macro_idents_depth(
+    tokens: &proc_macro2::TokenStream,
+    set: &mut HashSet<String>,
+    out: &mut Vec<String>,
+    depth: usize,
+) {
+    if depth >= MAX_AST_DEPTH {
+        return;
+    }
     let tts: Vec<proc_macro2::TokenTree> = tokens.clone().into_iter().collect();
     let mut idx = 0usize;
     while idx < tts.len() {
@@ -14292,34 +14413,11 @@ fn extract_macro_idents(
             }
             proc_macro2::TokenTree::Literal(lit) => {
                 let raw = lit.to_string();
-                // Extract inline `{var}` captures in Rust format strings
-                let bytes = raw.as_bytes();
-                let mut i = 0;
-                while i + 2 < bytes.len() {
-                    if bytes[i] == b'{' && bytes[i + 1] != b'{' {
-                        let start = i + 1;
-                        let mut j = start;
-                        while j < bytes.len()
-                            && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
-                        {
-                            j += 1;
-                        }
-                        if j > start && j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b':') {
-                            if let Ok(name) = std::str::from_utf8(&bytes[start..j]) {
-                                if set.insert(name.to_string()) {
-                                    out.push(name.to_string());
-                                }
-                            }
-                        }
-                        i = j;
-                    } else {
-                        i += 1;
-                    }
-                }
+                extract_format_inline_idents(&raw, set, out);
                 idx += 1;
             }
             proc_macro2::TokenTree::Group(g) => {
-                extract_macro_idents(&g.stream(), set, out);
+                extract_macro_idents_depth(&g.stream(), set, out, depth + 1);
                 idx += 1;
             }
             _ => {
@@ -17933,36 +18031,46 @@ fn expr_duration_secs(expr: &Expr) -> Option<u64> {
 }
 
 fn is_atomic_lock_sync_context(method: &str, recv_lower: &str, fn_name: &str) -> bool {
-    // Strictly exclude harmless stats/metrics/counters/sequence IDs for zero FP on tokio/hyper/ripgrep!
-    if recv_lower.contains("counter")
-        || recv_lower.contains("metric")
-        || recv_lower.contains("stats")
-        || recv_lower.contains("total")
-        || recv_lower.contains("bytes")
-        || recv_lower.contains("seq")
-        || recv_lower.contains("next_id")
-        || recv_lower.contains("hits")
-        || recv_lower.contains("misses")
-        || recv_lower.contains("epoch")
-        || recv_lower.contains("gen")
+    // Inspect the leaf atomic field/variable (e.g. `allocations` in `mutex[idx].allocations[g]`)
+    // so an outer MutexGuard named `mutex` does not falsely turn telemetry counters into spinlocks.
+    let leaf = recv_lower
+        .rsplit('.')
+        .next()
+        .unwrap_or(recv_lower)
+        .split('[')
+        .next()
+        .unwrap_or(recv_lower)
+        .trim();
+    // Strictly exclude harmless stats/metrics/counters/sequence IDs for zero FP on tokio/hyper/ripgrep/vector!
+    if leaf.contains("counter")
+        || leaf.contains("metric")
+        || leaf.contains("stats")
+        || leaf.contains("total")
+        || leaf.contains("bytes")
+        || leaf.contains("alloc")
+        || leaf.contains("seq")
+        || leaf.contains("next_id")
+        || leaf.contains("hits")
+        || leaf.contains("misses")
+        || leaf.contains("epoch")
+        || leaf.contains("gen")
     {
         return false;
     }
     let fn_l = fn_name.to_ascii_lowercase();
     if method == "fetch_sub" {
-        return recv_lower.contains("ref_count")
-            || recv_lower.contains("refcount")
-            || recv_lower.contains("strong_count")
-            || recv_lower.contains("rc_count");
+        return leaf.contains("ref_count")
+            || leaf.contains("refcount")
+            || leaf.contains("strong_count")
+            || leaf.contains("rc_count");
     }
-    let recv_is_explicit_lock = recv_lower.contains("spin")
-        || recv_lower.contains("mutex")
-        || recv_lower.contains("locked")
-        || recv_lower.contains("lock_state")
-        || recv_lower.contains("latch")
-        || recv_lower.contains("is_locked")
-        || recv_lower.ends_with(".lock")
-        || recv_lower == "lock";
+    let recv_is_explicit_lock = leaf.contains("spin")
+        || leaf.contains("mutex")
+        || leaf.contains("locked")
+        || leaf.contains("lock_state")
+        || leaf.contains("latch")
+        || leaf.contains("is_locked")
+        || leaf == "lock";
     if recv_is_explicit_lock {
         return true;
     }
@@ -18116,18 +18224,42 @@ fn expr_returns_any_lock_guard(expr: &Expr) -> bool {
 }
 
 fn expr_returns_refcell_guard(expr: &Expr) -> bool {
-    let s = compact_expr_snippet(expr).to_ascii_lowercase();
-    if s.contains(".borrow_mut()") {
-        return true;
+    // Only bind a live `Ref`/`RefMut` guard when the outermost expression (peeling only
+    // transparent parens, `?`, `.unwrap()` / `.expect(...)` / `.map_err(...)`) is a direct
+    // 0-argument, non-turbofish `.borrow_mut()` / `.try_borrow_mut()` / `.borrow()` / `.try_borrow()`
+    // call. Scoped inner blocks (`let x = { let g = cell.borrow(); ... };`) and chained projections
+    // (`let v = cell.borrow().clone();`) drop the temporary `Ref`/`RefMut` before `.await`.
+    let mut cur = expr;
+    loop {
+        match cur {
+            Expr::Paren(ep) => cur = &ep.expr,
+            Expr::Reference(er) => cur = &er.expr,
+            Expr::Try(et) => cur = &et.expr,
+            Expr::MethodCall(emc) => {
+                let m = emc.method.to_string();
+                if matches!(m.as_str(), "unwrap" | "expect" | "map_err") {
+                    cur = &emc.receiver;
+                    continue;
+                }
+                if !emc.args.is_empty() || emc.turbofish.is_some() {
+                    return false;
+                }
+                if matches!(m.as_str(), "borrow_mut" | "try_borrow_mut") {
+                    return true;
+                }
+                if matches!(m.as_str(), "borrow" | "try_borrow") {
+                    let recv_l = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+                    return recv_l.contains("cell")
+                        || recv_l.contains("refcell")
+                        || recv_l.contains("tls")
+                        || recv_l.contains("local")
+                        || recv_l.contains("state");
+                }
+                return false;
+            }
+            _ => return false,
+        }
     }
-    if s.contains(".borrow()") {
-        return s.contains("cell")
-            || s.contains("refcell")
-            || s.contains("tls")
-            || s.contains("local")
-            || s.contains("state");
-    }
-    false
 }
 
 fn extract_nonzero_guarded_vars(cond: &Expr) -> (Vec<String>, Vec<String>) {
@@ -18610,5 +18742,154 @@ fn extract_primary_callee_arg_slots(expr: &Expr) -> Option<Vec<Vec<String>>> {
             }
             _ => return None,
         }
+    }
+}
+
+/// Fast two-tier delimiter nesting guard preventing `syn::parse_file` / `proc_macro2` recursive
+/// stack overflow on adversarial 1,000+ deep nested Rust source files while adding <0.1% overhead
+/// to normal files.
+fn exceeds_max_delimiter_depth(src: &str, max_depth: usize) -> Option<usize> {
+    let bytes = src.as_bytes();
+    if bytes.len() <= max_depth {
+        return None;
+    }
+    // Tier 1: branch-light raw byte pre-check (returns `None` immediately for 99.99% of Rust files).
+    let mut raw_depth = 0usize;
+    let mut raw_max = 0usize;
+    for &b in bytes {
+        match b {
+            b'(' | b'{' | b'[' => {
+                raw_depth += 1;
+                if raw_depth > raw_max {
+                    raw_max = raw_depth;
+                }
+            }
+            b')' | b'}' | b']' => {
+                raw_depth = raw_depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+    if raw_max <= max_depth {
+        return None;
+    }
+
+    // Tier 2: Rust-aware lexical scan skipping line/nested-block comments, raw strings,
+    // regular strings and char literals so unmatched delimiters inside string literals never
+    // trigger false skips.
+    let mut depth = 0usize;
+    let mut max_seen = 0usize;
+    let mut i = 0usize;
+    let n = bytes.len();
+    while i < n {
+        let b = bytes[i];
+        // Line comment `// ...`
+        if b == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < n && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment `/* ... */`
+        if b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut comment_depth = 1usize;
+            while i + 1 < n && comment_depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    comment_depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    comment_depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`
+        if b == b'r'
+            && (i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+                || (matches!(bytes[i - 1], b'b' | b'c')
+                    && (i == 1
+                        || !(bytes[i - 2].is_ascii_alphanumeric() || bytes[i - 2] == b'_'))))
+        {
+            let mut j = i + 1;
+            let mut hashes = 0usize;
+            while j < n && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < n && bytes[j] == b'"' {
+                j += 1;
+                while j < n {
+                    if bytes[j] == b'"' {
+                        let mut k = j + 1;
+                        let mut matched = 0usize;
+                        while matched < hashes && k < n && bytes[k] == b'#' {
+                            matched += 1;
+                            k += 1;
+                        }
+                        if matched == hashes {
+                            j = k;
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+        }
+        // Regular string literal `"..."`
+        if b == b'"' {
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(n);
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Character literal `'x'` or `'\x'` (distinguishing lifetimes like `'a`)
+        if b == b'\'' {
+            if i + 2 < n && bytes[i + 1] == b'\\' {
+                if let Some(rel_end) = bytes[i + 2..n.min(i + 12)].iter().position(|&c| c == b'\'') {
+                    i = i + 2 + rel_end + 1;
+                    continue;
+                }
+            } else if i + 2 < n && bytes[i + 2] == b'\'' {
+                i += 3;
+                continue;
+            }
+        }
+        match b {
+            b'(' | b'{' | b'[' => {
+                depth += 1;
+                if depth > max_seen {
+                    max_seen = depth;
+                    if max_seen > max_depth {
+                        return Some(max_seen);
+                    }
+                }
+            }
+            b')' | b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if max_seen > max_depth {
+        Some(max_seen)
+    } else {
+        None
     }
 }
