@@ -46,6 +46,9 @@ pub struct FunctionSummary {
     pub has_self: bool,
     pub param_count: usize,
     pub param_flows_to_return: bool,
+    /// Exact bitmask of parameter indices (`0..64`, with `0 == self` for methods) whose values can
+    /// flow into the function's return value. `None` falls back conservatively to all arguments.
+    pub return_param_mask: Option<u64>,
     pub sanitizes_return: TaintMask,
     pub return_proof_basis: Option<String>,
     pub sanitizes_params: Vec<ParamSanitizeSummary>,
@@ -61,6 +64,7 @@ impl Default for FunctionSummary {
             has_self: false,
             param_count: 0,
             param_flows_to_return: true,
+            return_param_mask: None,
             sanitizes_return: TaintMask::EMPTY,
             return_proof_basis: None,
             sanitizes_params: Vec::new(),
@@ -392,11 +396,14 @@ impl WorkspaceSummaries {
         let mut fn_callees: Vec<Vec<String>> = Vec::with_capacity(funcs.len());
         let mut fn_has_local_sink: Vec<bool> = Vec::with_capacity(funcs.len());
         let mut fn_has_local_guard_or_san: Vec<bool> = Vec::with_capacity(funcs.len());
+        let mut fn_has_selective_return: Vec<bool> = Vec::with_capacity(funcs.len());
 
         for (i, f) in funcs.iter().enumerate() {
             let mut callees = Vec::new();
             let mut has_sink = false;
             let mut has_guard_or_san = f.has_auth_extractor;
+            let mut has_return = false;
+            let mut dataflow_roots: HashSet<&str> = HashSet::new();
             for (_, _, edge) in &f.edges {
                 if let EdgeKind::RefineTrue(facts) | EdgeKind::RefineFalse(facts) = edge {
                     if !facts.is_empty() {
@@ -412,13 +419,25 @@ impl WorkspaceSummaries {
                             callees.push(callee.clone());
                         }
                         IrStmt::Assign {
-                            callee, sanitizes, ..
+                            rhs_vars,
+                            callee,
+                            sanitizes,
+                            ..
                         } => {
+                            for rv in rhs_vars {
+                                dataflow_roots.insert(rv.split('.').next().unwrap_or(rv));
+                            }
                             if !sanitizes.is_empty() {
                                 has_guard_or_san = true;
                             }
                             if let Some(c) = callee {
                                 callees.push(c.clone());
+                            }
+                        }
+                        IrStmt::Return { vars, .. } => {
+                            has_return = true;
+                            for rv in vars {
+                                dataflow_roots.insert(rv.split('.').next().unwrap_or(rv));
                             }
                         }
                         IrStmt::Guard { .. } => {
@@ -437,6 +456,13 @@ impl WorkspaceSummaries {
                     }
                 }
             }
+            let selective_ret = has_return
+                && f.params.len() >= 2
+                && f.params.len() <= 8
+                && f.blocks.len() <= 48
+                && f.params
+                    .iter()
+                    .any(|p| !dataflow_roots.contains(p.as_str()));
             for c in &callees {
                 if c.contains("::") {
                     if qualified_counts.get(c).copied().unwrap_or(0) == 1 {
@@ -465,6 +491,7 @@ impl WorkspaceSummaries {
             fn_callees.push(callees);
             fn_has_local_sink.push(has_sink);
             fn_has_local_guard_or_san.push(has_guard_or_san);
+            fn_has_selective_return.push(selective_ret);
         }
 
         let mut summaries = Self {
@@ -491,6 +518,7 @@ impl WorkspaceSummaries {
             .filter(|&idx| {
                 fn_has_local_sink[idx]
                     || fn_has_local_guard_or_san[idx]
+                    || fn_has_selective_return[idx]
                     || fn_callees[idx].iter().any(|c| {
                         summaries.lookup(c).is_some_and(|cs| {
                             cs.establishes_auth
@@ -657,9 +685,15 @@ fn seed_name_summary(f: &FunctionIr, registry: &RuleRegistry) -> FunctionSummary
         sum.establishes_csrf = true;
     }
 
+    let is_hmac_meta = lower.ends_with("_alg")
+        || lower.ends_with("_algorithm")
+        || lower.ends_with("_name")
+        || lower.ends_with("_len")
+        || lower.ends_with("_size");
     if lower.contains("sha256")
-        || lower.contains("hmac")
-        || lower.contains("sign_")
+        || (lower.contains("hmac") && !is_hmac_meta)
+        || lower.starts_with("sign_")
+        || lower.contains("_sign_")
         || lower.contains("hash_password")
         || lower.contains("random_hex")
     {
@@ -730,6 +764,18 @@ fn initial_param_taint_mask(ty_str: Option<&str>) -> TaintMask {
         .and_then(|s| s.strip_suffix('>'))
         .unwrap_or(trimmed);
     let base = inner.rsplit("::").next().unwrap_or(inner);
+    if matches!(
+        base,
+        "Uuid"
+    ) {
+        return TaintMask::PANIC;
+    }
+    if base == "PathAndQuery" {
+        return TaintMask::ALL_INPUT
+            .difference(TaintMask::SSRF)
+            .difference(TaintMask::WS_URL)
+            .difference(TaintMask::DNS);
+    }
     if matches!(
         base,
         "u8" | "u16"
@@ -927,6 +973,24 @@ fn summarize_function_lattice(
         }
         if joined_ret_taint.is_empty() {
             sum.param_flows_to_return = false;
+            sum.return_param_mask = Some(0);
+        } else if f.params.len() >= 2 && f.params.len() <= 8 && f.blocks.len() <= 48 {
+            let mut mask: u64 = 0;
+            for (pidx, pname) in f.params.iter().enumerate() {
+                let mut p_seed = AbstractState::entry_for(f);
+                p_seed.vars.insert(
+                    pname.clone(),
+                    AbstractVar {
+                        taint: TaintMask::ALL_INPUT,
+                        ..AbstractVar::default()
+                    },
+                );
+                let p_sol = solve_function_lattice_with_seed_opts(f, cfg, summaries, p_seed, false);
+                if ret_vars_receive_taint(f, cfg, &p_sol, summaries) {
+                    mask |= 1u64 << pidx;
+                }
+            }
+            sum.return_param_mask = Some(mask);
         }
     }
 
@@ -965,6 +1029,37 @@ fn summarize_function_lattice(
     }
 
     sum
+}
+
+/// Returns true iff any reachable `IrStmt::Return` in `f` receives non-empty taint under `sol`.
+fn ret_vars_receive_taint(
+    f: &FunctionIr,
+    cfg: &FunctionCfg,
+    sol: &crate::lattice::LatticeSolution,
+    summaries: &WorkspaceSummaries,
+) -> bool {
+    for b in &f.blocks {
+        if !cfg.is_reachable(b.id) {
+            continue;
+        }
+        let Some(mut st) = sol.in_states.get(&b.id).cloned() else {
+            continue;
+        };
+        for stmt in &b.stmts {
+            if let IrStmt::Return { vars, .. } = stmt {
+                for v in vars {
+                    if st
+                        .resolve_var_for_sink(v)
+                        .is_some_and(|av| !av.taint.is_empty())
+                    {
+                        return true;
+                    }
+                }
+            }
+            st.apply_stmt_opts(stmt, summaries, false);
+        }
+    }
+    false
 }
 
 /// Fast soundness-preserving pre-filter: if tainting ALL parameters simultaneously in `sol_all`
@@ -1314,6 +1409,7 @@ fn seed_builtin_summaries(map: &mut HashMap<String, FunctionSummary>) {
         has_self: false,
         param_count: 1,
         param_flows_to_return: false,
+        return_param_mask: None,
         sanitizes_return: TaintMask::ALL_INPUT,
         return_proof_basis: Some("builtin strict parser/encoder".into()),
         sanitizes_params: Vec::new(),

@@ -368,6 +368,7 @@ fn is_non_prod_dir(name: &str) -> bool {
             | "fuzz"
             | "test-utils"
             | "test_utils"
+            | "test_util"
             | "testing"
             | "testbench"
             | "fixtures"
@@ -377,7 +378,11 @@ fn is_non_prod_dir(name: &str) -> bool {
             | "bench-api"
     ) || name.ends_with("-test")
         || name.ends_with("-tests")
+        || name.ends_with("_test")
+        || name.ends_with("_tests")
         || name.ends_with("-test-util")
+        || name.ends_with("_test_util")
+        || name.ends_with("-test-framework")
         || name.ends_with("-benchmark")
         || name.ends_with("_testing")
         || name.ends_with("-testing")
@@ -1060,9 +1065,13 @@ impl<'a> FileLoweringCtx<'a> {
             || name.eq_ignore_ascii_case("handle_mcp_tool");
         let fn_l = name.to_ascii_lowercase();
         let is_mcp_resource_handler = has_mcp_resource_attr(attrs)
-            || fn_l == "read_resource"
             || fn_l.contains("mcp_read_resource")
-            || fn_l.contains("handle_read_resource");
+            || fn_l.contains("handle_read_resource")
+            || (fn_l == "read_resource"
+                && is_async
+                && impl_ty_name
+                    .map(|t| !t.contains("Client") && !t.contains("Peer"))
+                    .unwrap_or(true));
         let is_mcp_sse_handler = fn_l.contains("mcp_sse")
             || fn_l.contains("mcp_streamable")
             || fn_l.contains("handle_mcp_sse");
@@ -1126,6 +1135,13 @@ impl<'a> FileLoweringCtx<'a> {
                     if ty_str == "str" || ty_str == "String" || ty_str.ends_with("::String") {
                         builder.str_param_vars.insert(v.clone());
                     }
+                    if ty_str == "CString"
+                        || ty_str == "CStr"
+                        || ty_str.ends_with("::CString")
+                        || ty_str.ends_with("::CStr")
+                    {
+                        builder.cstr_vars.insert(v.clone());
+                    }
                     if matches!(&*pt.ty, Type::Ptr(_)) {
                         builder.raw_ptr_params.insert(v.clone());
                     }
@@ -1184,14 +1200,28 @@ impl<'a> FileLoweringCtx<'a> {
                     has_auth_extractor = true;
                     is_handler_like = true;
                 }
-                if !is_framework_plumbing && is_web_source_type(&ty_str, is_async) {
+                let is_outbound_http_client_wrapper = impl_ty_name.is_some_and(|t| {
+                    t.ends_with("Client")
+                        && (t.contains("Http") || t.contains("Reqwest") || t.contains("Grpc"))
+                }) && (ty_str.starts_with("Request<") || ty_str.contains("::Request<"));
+                if !is_framework_plumbing
+                    && !is_outbound_http_client_wrapper
+                    && is_web_source_type(&ty_str, is_async)
+                {
                     is_handler_like = true;
+                    let source_mask = if ty_str.contains("Path<Uuid>")
+                        || ty_str.contains("Path<uuid::Uuid>")
+                    {
+                        TaintMask::PANIC
+                    } else {
+                        TaintMask::ALL_INPUT
+                    };
                     for v in &bound_vars {
                         builder.push_stmt(
                             entry,
                             IrStmt::TaintSource {
                                 var: v.clone(),
-                                mask: TaintMask::ALL_INPUT,
+                                mask: source_mask,
                                 label: format!("HTTP extractor `{ty_str}`"),
                                 span: self.span_of(pt),
                             },
@@ -1245,7 +1275,7 @@ impl<'a> FileLoweringCtx<'a> {
         builder.is_framework_plumbing = is_framework_plumbing;
         builder.is_drop_impl = is_drop_impl && name == "drop";
         builder.is_build_script = self.is_build_script;
-        let _exit = builder.lower_block(entry, block);
+        let _exit = builder.lower_fn_body(entry, block);
 
         // Post-function structural checks (zero-FP whole-body guards!)
         if !is_test {
@@ -1465,6 +1495,37 @@ impl<'a> FileLoweringCtx<'a> {
                     });
                 }
             }
+            // 19. `DefaultBodyLimit::disable()` without paired `RequestBodyLimitLayer::new(...)` (`WARD-BODYLIMIT-045`)
+            if !builder.pending_body_limit_disable.is_empty() {
+                let pending = std::mem::take(&mut builder.pending_body_limit_disable);
+                if builder.saw_explicit_body_limit_layer {
+                    for (callee, lim_span) in pending {
+                        builder.push_stmt(
+                            entry,
+                            IrStmt::Sink {
+                                rule: RuleId::DisabledBodyLimit,
+                                sink_name: callee,
+                                arg_vars: Vec::new(),
+                                statically_safe_reason: Some(
+                                    "DefaultBodyLimit::disable paired with explicit RequestBodyLimitLayer".into(),
+                                ),
+                                span: lim_span,
+                            },
+                        );
+                    }
+                } else {
+                    for (callee, lim_span) in pending {
+                        self.program.module_findings.push(ModuleFindingIr {
+                            rule: RuleId::DisabledBodyLimit,
+                            subject: qualified_name.clone(),
+                            detail: format!("`{callee}` disables HTTP request body size limits."),
+                            witness: "Single unbounded POST request exhausts server memory (OOM DoS).".into(),
+                            field_type: None,
+                            span: lim_span,
+                        });
+                    }
+                }
+            }
         }
 
         if !is_test {
@@ -1606,6 +1667,10 @@ struct CfgBuilder<'a> {
     active_std_mutex_guard: Option<String>,
     active_std_rwlock_guard: Option<String>,
     active_rwlock_readers: HashMap<String, String>,
+    pending_body_limit_disable: Vec<(String, SourceSpan)>,
+    saw_explicit_body_limit_layer: bool,
+    vec_capacity_vars: HashMap<String, String>,
+    nan_guarded_vars: HashSet<String>,
 }
 
 impl<'a> CfgBuilder<'a> {
@@ -1722,6 +1787,10 @@ impl<'a> CfgBuilder<'a> {
             active_std_mutex_guard: None,
             active_std_rwlock_guard: None,
             active_rwlock_readers: HashMap::new(),
+            pending_body_limit_disable: Vec::new(),
+            saw_explicit_body_limit_layer: false,
+            vec_capacity_vars: HashMap::new(),
+            nan_guarded_vars: HashSet::new(),
         }
     }
 
@@ -1866,6 +1935,7 @@ impl<'a> CfgBuilder<'a> {
                     lhs: "__ward_ret".into(),
                     rhs_vars: Vec::new(),
                     callee: None,
+                    callee_arg_slots: Vec::new(),
                     is_dynamic_format: false,
                     sanitizes: TaintMask::ALL_INPUT,
                     guard_note: Some("compile-time constant return".into()),
@@ -1882,12 +1952,16 @@ impl<'a> CfgBuilder<'a> {
             return;
         }
 
+        let callee_arg_slots = extract_primary_callee_arg_slots(expr)
+            .or_else(|| extract_primary_callee_arg_slots(unwrapped))
+            .unwrap_or_default();
         self.push_stmt(
             cur,
             IrStmt::Assign {
                 lhs: "__ward_ret".into(),
                 rhs_vars,
                 callee,
+                callee_arg_slots,
                 is_dynamic_format: is_dyn,
                 sanitizes,
                 guard_note,
@@ -1966,6 +2040,7 @@ impl<'a> CfgBuilder<'a> {
         }
         let span = self.span_of(pat);
 
+        let callee_arg_slots = extract_primary_callee_arg_slots(src_expr).unwrap_or_default();
         // Tuple destructuring inside `Some((a, b))` when source is a known tuple path
         if let Pat::TupleStruct(pts) = pat {
             if pts.elems.len() == 1 {
@@ -1979,6 +2054,7 @@ impl<'a> CfgBuilder<'a> {
                                         lhs: v,
                                         rhs_vars: vec![format!("{src_path}.{idx}")],
                                         callee: callee.clone(),
+                                        callee_arg_slots: Vec::new(),
                                         is_dynamic_format: false,
                                         sanitizes,
                                         guard_note: guard_note.clone(),
@@ -2000,6 +2076,7 @@ impl<'a> CfgBuilder<'a> {
                     lhs: v,
                     rhs_vars: rhs_vars.clone(),
                     callee: callee.clone(),
+                    callee_arg_slots: callee_arg_slots.clone(),
                     is_dynamic_format: expr_is_dynamic_format(src_expr),
                     sanitizes,
                     guard_note: guard_note.clone(),
@@ -2047,6 +2124,7 @@ impl<'a> CfgBuilder<'a> {
                                     lhs: v,
                                     rhs_vars: vec![format!("{base_path}.{idx}")],
                                     callee: None,
+                                    callee_arg_slots: Vec::new(),
                                     is_dynamic_format: false,
                                     sanitizes: TaintMask::EMPTY,
                                     guard_note: None,
@@ -2080,6 +2158,8 @@ impl<'a> CfgBuilder<'a> {
                                         lhs: v,
                                         rhs_vars: f_vars.clone(),
                                         callee: f_callee.clone(),
+                                        callee_arg_slots: extract_primary_callee_arg_slots(&fv.expr)
+                                            .unwrap_or_default(),
                                         is_dynamic_format: expr_is_dynamic_format(&fv.expr),
                                         sanitizes: f_san,
                                         guard_note: f_note.clone(),
@@ -2102,6 +2182,7 @@ impl<'a> CfgBuilder<'a> {
                                     lhs: v,
                                     rhs_vars: vec![format!("{base_path}.{fname}")],
                                     callee: None,
+                                    callee_arg_slots: Vec::new(),
                                     is_dynamic_format: false,
                                     sanitizes: TaintMask::EMPTY,
                                     guard_note: None,
@@ -2118,7 +2199,15 @@ impl<'a> CfgBuilder<'a> {
         }
     }
 
-    fn lower_block(&mut self, mut cur: BlockId, block: &Block) -> BlockId {
+    fn lower_fn_body(&mut self, cur: BlockId, block: &Block) -> BlockId {
+        self.lower_block_inner(cur, block, true)
+    }
+
+    fn lower_block(&mut self, cur: BlockId, block: &Block) -> BlockId {
+        self.lower_block_inner(cur, block, false)
+    }
+
+    fn lower_block_inner(&mut self, mut cur: BlockId, block: &Block, is_fn_tail: bool) -> BlockId {
         let saved_guard = self.active_std_mutex_guard.clone();
         let saved_rw_guard = self.active_std_rwlock_guard.clone();
         let saved_rw_readers = self.active_rwlock_readers.clone();
@@ -2211,7 +2300,13 @@ impl<'a> CfgBuilder<'a> {
                         ) {
                             cur = next_cur;
                         } else {
-                            cur = self.lower_assignment(cur, &lhs_vars, &init.expr, local_span.clone());
+                            cur = self.lower_assignment_with_pat(
+                                cur,
+                                &lhs_vars,
+                                &init.expr,
+                                local_span.clone(),
+                                Some(&local.pat),
+                            );
                             // Type-annotated strict `.parse()` (`let id: u64 = q.id.parse()?;`, `let u: Uuid = q.id.parse()?;`)
                             if lhs_vars.len() == 1 {
                                 if let Some((pmask, preason)) =
@@ -2281,7 +2376,7 @@ impl<'a> CfgBuilder<'a> {
                         );
                     }
                     cur = self.lower_expr(cur, expr);
-                    if is_last && semi.is_none() {
+                    if is_fn_tail && is_last && semi.is_none() {
                         if !self.is_test && self.returns_raw_ptr {
                             if let Some(dangling) = expr_returns_dangling_local_ptr(expr, &self.local_stack_vars) {
                                 self.push_stmt(
@@ -2336,11 +2431,30 @@ impl<'a> CfgBuilder<'a> {
 
     fn lower_assignment(
         &mut self,
-        mut cur: BlockId,
+        cur: BlockId,
         lhs_vars: &[String],
         rhs: &Expr,
         span: SourceSpan,
     ) -> BlockId {
+        self.lower_assignment_with_pat(cur, lhs_vars, rhs, span, None)
+    }
+
+    fn lower_assignment_with_pat(
+        &mut self,
+        mut cur: BlockId,
+        lhs_vars: &[String],
+        rhs: &Expr,
+        span: SourceSpan,
+        local_pat: Option<&Pat>,
+    ) -> BlockId {
+        let pat_ty_hint_owned = local_pat.and_then(|p| match p {
+            Pat::Type(pt) => Some(type_to_compact_string(&pt.ty)),
+            _ => None,
+        });
+        let pat_ty_hint = pat_ty_hint_owned.as_deref();
+        let non_secret_struct_bindings = local_pat
+            .map(collect_non_secret_struct_field_bindings)
+            .unwrap_or_default();
         // Check for hardcoded secrets & DB URI passwords in local `let secret = "..."`
         if !self.is_test && lhs_vars.len() == 1 {
             if let Expr::Lit(ExprLit {
@@ -2626,10 +2740,68 @@ impl<'a> CfgBuilder<'a> {
             if let Some(ty_name) = infer_expr_struct_type(rhs, &self.var_types) {
                 self.var_types.insert(lhs.clone(), ty_name);
             }
+            // Track `let mut buf = Vec::with_capacity(cap_var)` so subsequent `unsafe { buf.set_len(cap_var) }`
+            // proves `cap_var <= buf.capacity()` (without invalidating reassignment of `cap_var` or `buf`).
+            self.vec_capacity_vars.remove(lhs);
+            self.vec_capacity_vars.retain(|_, cap| cap != lhs);
+            if let Some(cap_var) = extract_vec_with_capacity_var(rhs) {
+                self.vec_capacity_vars.insert(lhs.clone(), cap_var);
+            }
         }
 
         // First lower subexpressions inside RHS so sinks/branches/routers are recorded
         cur = self.lower_expr(cur, rhs);
+
+        // Element-wise tuple destructuring (`let (a, b, c) = (e1, e2, e3)` or block ending in tuple):
+        // keeps each binding isolated so a secret or tainted element in slot i never smears into slot j.
+        if lhs_vars.len() > 1 {
+            if let Some(Expr::Tuple(et)) = peel_block_tail_expr(rhs) {
+                if et.elems.len() == lhs_vars.len() {
+                    for (lhs, elem) in lhs_vars.iter().zip(et.elems.iter()) {
+                        let e_vars = collect_expr_idents(elem);
+                        let e_dyn = expr_is_dynamic_format(elem);
+                        let e_callee = self.resolve_primary_callee(elem);
+                        let (e_san, mut e_note) = infer_expr_sanitization(elem, self.registry);
+                        if e_note.is_none() && expr_uses_ct_eq(elem) {
+                            e_note = Some("constant-time comparison via subtle::ConstantTimeEq".into());
+                        } else if e_note.is_none()
+                            && (expr_is_non_secret_field(elem) || is_non_secret_binding_name(lhs))
+                        {
+                            e_note = Some("non-secret metadata".into());
+                        }
+                        if is_secret_var_name(lhs)
+                            && !expr_is_binary_magic_header(elem)
+                            && !expr_is_non_crypto_signature_expr(elem)
+                            && !pat_ty_hint.is_some_and(|t| is_non_crypto_signature_param(lhs, t))
+                        {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::SecretSource {
+                                    var: lhs.clone(),
+                                    label: format!("secret binding `{lhs}`"),
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Assign {
+                                lhs: lhs.clone(),
+                                rhs_vars: e_vars,
+                                callee: e_callee,
+                                callee_arg_slots: extract_primary_callee_arg_slots(elem)
+                                    .unwrap_or_default(),
+                                is_dynamic_format: e_dyn,
+                                sanitizes: e_san,
+                                guard_note: e_note,
+                                span: self.span_of(elem),
+                            },
+                        );
+                    }
+                    return cur;
+                }
+            }
+        }
 
         // Field-sensitive struct literal lowering (`let req = Query { sql: user_input, safe: "users", ..rest }`)
         if lhs_vars.len() == 1 {
@@ -2647,6 +2819,7 @@ impl<'a> CfgBuilder<'a> {
                         lhs: lhs.clone(),
                         rhs_vars: rest_vars,
                         callee: None,
+                        callee_arg_slots: Vec::new(),
                         is_dynamic_format: false,
                         sanitizes: TaintMask::EMPTY,
                         guard_note: None,
@@ -2665,6 +2838,8 @@ impl<'a> CfgBuilder<'a> {
                             lhs: format!("{lhs}.{fname}"),
                             rhs_vars: f_vars,
                             callee: f_callee,
+                            callee_arg_slots: extract_primary_callee_arg_slots(&f.expr)
+                                .unwrap_or_default(),
                             is_dynamic_format: f_dyn,
                             sanitizes: f_san,
                             guard_note: f_note,
@@ -2683,6 +2858,7 @@ impl<'a> CfgBuilder<'a> {
                             lhs: lhs.clone(),
                             rhs_vars: Vec::new(),
                             callee: None,
+                            callee_arg_slots: Vec::new(),
                             is_dynamic_format: false,
                             sanitizes: TaintMask::EMPTY,
                             guard_note: None,
@@ -2700,6 +2876,8 @@ impl<'a> CfgBuilder<'a> {
                                 lhs: format!("{lhs}.{idx}"),
                                 rhs_vars: e_vars,
                                 callee: e_callee,
+                                callee_arg_slots: extract_primary_callee_arg_slots(elem)
+                                    .unwrap_or_default(),
                                 is_dynamic_format: e_dyn,
                                 sanitizes: e_san,
                                 guard_note: e_note,
@@ -2712,16 +2890,29 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        let rhs_vars = collect_expr_idents(rhs);
+        let mut rhs_vars = collect_expr_idents(rhs);
         let is_dyn = expr_is_dynamic_format(rhs);
         let callee = self.resolve_primary_callee(rhs);
-        let (sanitizes, mut guard_note) = infer_expr_sanitization(rhs, self.registry);
+        let callee_arg_slots = extract_primary_callee_arg_slots(rhs).unwrap_or_default();
+        let (mut sanitizes, mut guard_note) = infer_expr_sanitization(rhs, self.registry);
+        // On `http::Request::Builder` (`builder = builder.header(k, v)` or `let req = builder.body(b)`),
+        // attaching headers or a request body cannot alter the destination URL/host (SSRF); only `.uri(...)` can.
+        if let Some(recv_only_vars) = extract_http_builder_header_or_body_receiver(rhs) {
+            rhs_vars = recv_only_vars;
+            sanitizes = sanitizes.difference(TaintMask::HEADER);
+        }
         if guard_note.is_none() && expr_uses_ct_eq(rhs) {
             guard_note = Some("constant-time comparison via subtle::ConstantTimeEq".into());
+        } else if guard_note.is_none() && expr_is_non_secret_field(rhs) {
+            guard_note = Some("non-secret metadata".into());
         }
 
         for lhs in lhs_vars {
-            if is_secret_var_name(lhs) && !expr_is_binary_magic_header(rhs) {
+            if is_secret_var_name(lhs)
+                && !expr_is_binary_magic_header(rhs)
+                && !expr_is_non_crypto_signature_expr(rhs)
+                && !pat_ty_hint.is_some_and(|t| is_non_crypto_signature_param(lhs, t))
+            {
                 self.push_stmt(
                     cur,
                     IrStmt::SecretSource {
@@ -2794,15 +2985,24 @@ impl<'a> CfgBuilder<'a> {
                 );
                 continue;
             }
+            let lhs_note = if guard_note.is_none()
+                && (non_secret_struct_bindings.contains(lhs)
+                    || (lhs_vars.len() > 1 && is_non_secret_binding_name(lhs)))
+            {
+                Some("non-secret metadata".into())
+            } else {
+                guard_note.clone()
+            };
             self.push_stmt(
                 cur,
                 IrStmt::Assign {
                     lhs: lhs.clone(),
                     rhs_vars: rhs_vars.clone(),
                     callee: callee.clone(),
+                    callee_arg_slots: callee_arg_slots.clone(),
                     is_dynamic_format: is_dyn,
                     sanitizes,
-                    guard_note: guard_note.clone(),
+                    guard_note: lhs_note,
                     span: span.clone(),
                 },
             );
@@ -2955,6 +3155,7 @@ impl<'a> CfgBuilder<'a> {
                     &self.local_regex_patterns,
                 );
                 let (then_range_vars, cont_range_vars) = extract_range_bounded_vars(cond);
+                let nan_checked_vars = extract_is_nan_vars(cond);
                 let cond_l_track = compact_expr_snippet(cond).to_ascii_lowercase();
                 if cond_l_track.contains(".is_null()") {
                     for v in collect_expr_idents(cond) {
@@ -3044,6 +3245,9 @@ impl<'a> CfgBuilder<'a> {
                     if self.blocks[then_end].terminates {
                         for v in &cont_range_vars {
                             self.range_bounded_vars.insert(v.clone());
+                        }
+                        for v in &nan_checked_vars {
+                            self.nan_guarded_vars.insert(v.clone());
                         }
                     }
                     self.add_edge(cur, merge_bid, EdgeKind::RefineFalse(false_facts));
@@ -3179,6 +3383,7 @@ impl<'a> CfgBuilder<'a> {
                                 lhs: v,
                                 rhs_vars: rhs_a.clone(),
                                 callee: None,
+                                callee_arg_slots: Vec::new(),
                                 is_dynamic_format: false,
                                 sanitizes: TaintMask::EMPTY,
                                 guard_note: None,
@@ -3193,6 +3398,7 @@ impl<'a> CfgBuilder<'a> {
                                 lhs: v,
                                 rhs_vars: rhs_b.clone(),
                                 callee: None,
+                                callee_arg_slots: Vec::new(),
                                 is_dynamic_format: false,
                                 sanitizes: TaintMask::EMPTY,
                                 guard_note: None,
@@ -3210,6 +3416,7 @@ impl<'a> CfgBuilder<'a> {
                                 lhs: v,
                                 rhs_vars: rhs_vars.clone(),
                                 callee: None,
+                                callee_arg_slots: Vec::new(),
                                 is_dynamic_format: false,
                                 sanitizes: TaintMask::EMPTY,
                                 guard_note: None,
@@ -3544,6 +3751,8 @@ impl<'a> CfgBuilder<'a> {
                             lhs: lhs[0].clone(),
                             rhs_vars,
                             callee,
+                            callee_arg_slots: extract_primary_callee_arg_slots(&ea.right)
+                                .unwrap_or_default(),
                             is_dynamic_format: is_dyn,
                             sanitizes,
                             guard_note: Some("deref-write".into()),
@@ -6282,16 +6491,30 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
+        // Track explicit Tower-HTTP / Axum body limit layer (`RequestBodyLimitLayer::new(...)`)
+        // so `DefaultBodyLimit::disable()` paired with a custom limit layer is proved safe.
+        if !self.is_test
+            && (callee == "RequestBodyLimitLayer::new"
+                || callee.ends_with("::RequestBodyLimitLayer::new"))
+        {
+            self.saw_explicit_body_limit_layer = true;
+        }
+
         // Disabled HTTP body size limits (`WARD-BODYLIMIT-045` / CWE-770)
         if !self.is_test
             && (callee == "DefaultBodyLimit::disable"
-                || callee == "axum::extract::DefaultBodyLimit::disable"
-                || ((callee == "to_bytes" || callee == "axum::body::to_bytes")
-                    && ec
-                        .args
-                        .get(1)
-                        .map(|a| compact_expr_snippet(a).contains("usize::MAX"))
-                        .unwrap_or(false)))
+                || callee == "axum::extract::DefaultBodyLimit::disable")
+        {
+            self.pending_body_limit_disable.push((callee, span));
+            return cur;
+        }
+        if !self.is_test
+            && (callee == "to_bytes" || callee == "axum::body::to_bytes")
+            && ec
+                .args
+                .get(1)
+                .map(|a| compact_expr_snippet(a).contains("usize::MAX"))
+                .unwrap_or(false)
         {
             self.push_stmt(
                 cur,
@@ -6479,6 +6702,8 @@ impl<'a> CfgBuilder<'a> {
                                         lhs: pname,
                                         rhs_vars: recv_vars.clone(),
                                         callee: recv_callee.clone(),
+                                        callee_arg_slots: extract_primary_callee_arg_slots(&emc.receiver)
+                                            .unwrap_or_default(),
                                         is_dynamic_format: recv_dyn,
                                         sanitizes: recv_san,
                                         guard_note: recv_note.clone(),
@@ -6822,7 +7047,10 @@ impl<'a> CfgBuilder<'a> {
                 }
             }
             // Panic / unwrap inside `impl Drop::drop` (`WARD-DROPABORT-134`)
-            if self.is_drop_impl && matches!(method.as_str(), "unwrap" | "expect") {
+            if self.is_drop_impl
+                && matches!(method.as_str(), "unwrap" | "expect")
+                && !expr_is_infallible_fixed_slice_try_into(&emc.receiver)
+            {
                 self.push_stmt(
                     cur,
                     IrStmt::ConfigFinding {
@@ -6993,6 +7221,7 @@ impl<'a> CfgBuilder<'a> {
             if self.is_extern_c
                 && !self.in_catch_unwind
                 && matches!(method.as_str(), "unwrap" | "expect")
+                && !expr_is_nan_guarded_partial_cmp(&emc.receiver, &self.nan_guarded_vars)
             {
                 self.push_stmt(
                     cur,
@@ -7679,6 +7908,7 @@ impl<'a> CfgBuilder<'a> {
                         lhs: recv_path,
                         rhs_vars: combined,
                         callee: None,
+                        callee_arg_slots: Vec::new(),
                         is_dynamic_format: matches!(method.as_str(), "push_str" | "insert_str" | "write_str"),
                         sanitizes: TaintMask::EMPTY,
                         guard_note: None,
@@ -7697,7 +7927,13 @@ impl<'a> CfgBuilder<'a> {
                     || recv_text.ends_with("dirs")
                     || recv_text.ends_with("roots")
                     || recv_text.ends_with("uploads"));
+            let is_url_join = recv_text.contains("url")
+                || recv_text.contains("uri")
+                || extract_base_receiver_ident(&emc.receiver)
+                    .and_then(|id| self.var_types.get(&id))
+                    .is_some_and(|t| t == "Url" || t == "Uri");
             let looks_like_path = !is_plural_vec
+                && !is_url_join
                 && (recv_text.contains("path")
                     || recv_text.contains("dir")
                     || recv_text.contains("root")
@@ -7892,7 +8128,40 @@ impl<'a> CfgBuilder<'a> {
 
         // 2. Declarative Registry Method-Sink Lookup (SQL, SSTI, Script eval, LDAP, Email, CSV, XML, Upload)
         if let Some(spec) = self.registry.lookup_method_sink(&method, &recv_lower) {
-            if spec.rule == RuleId::UnrestrictedFileUpload && emc.args.is_empty() {
+            let is_unsafe_mem_method = spec.rule == RuleId::UnsafeOutOfBoundsWrite
+                && matches!(
+                    method.as_str(),
+                    "set_len"
+                        | "get_unchecked_mut"
+                        | "copy_from_nonoverlapping"
+                        | "copy_to_nonoverlapping"
+                        | "write_bytes"
+                );
+            if is_unsafe_mem_method && !self.in_unsafe {
+                // Safe stdlib/filesystem methods with the same name (e.g. `std::fs::File::set_len`)
+                // cannot compile as `unsafe fn Vec::set_len` outside an `unsafe` block.
+            } else if is_unsafe_mem_method
+                && method == "set_len"
+                && emc.args.first().is_some_and(|a| {
+                    extract_base_receiver_ident(&emc.receiver)
+                        .and_then(|v| self.vec_capacity_vars.get(&v))
+                        .is_some_and(|cap| expr_single_ident(a).as_deref() == Some(cap.as_str()))
+                })
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: spec.rule,
+                        sink_name: format!(".{method}()"),
+                        arg_vars: Vec::new(),
+                        statically_safe_reason: Some(
+                            "Vec::set_len matches exact capacity allocated via Vec::with_capacity".into(),
+                        ),
+                        span,
+                    },
+                );
+                return cur;
+            } else if spec.rule == RuleId::UnrestrictedFileUpload && emc.args.is_empty() {
                 // `field.file_name()` introduces UPLOAD taint handled cleanly; skip argless sink
             } else if let Some(target_arg) = emc.args.get(spec.arg_idx) {
                 if expr_is_string_literal(target_arg) {
@@ -8079,10 +8348,7 @@ impl<'a> CfgBuilder<'a> {
             "get" | "post" | "put" | "patch" | "delete" | "request"
         ) && !emc.args.is_empty()
         {
-            let recv_txt = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
-            let is_http_client = recv_txt.contains("client")
-                || recv_txt.contains("http")
-                || recv_txt.contains("reqwest")
+            let is_http_client = recv_looks_like_http_client(&emc.receiver)
                 || recv_vars.iter().any(|v| self.http_client_vars.contains(v));
             let url_arg_idx = if method == "request" && emc.args.len() >= 2 {
                 1
@@ -8574,16 +8840,19 @@ impl<'a> CfgBuilder<'a> {
                         },
                     );
                 }
-                // Dynamic GraphQL query/mutation string interpolation (`WARD-GQLINJ-162`)
+                // Dynamic GraphQL query/mutation string interpolation (`WARD-GQLINJ-162`).
+                // In Rust `format!()`, literal GraphQL selection-set braces MUST be escaped as `{{`/`}}`,
+                // distinguishing GraphQL documents from plain English messages starting with "Subscription ... {var}".
                 let looks_like_gql = (trimmed_l.starts_with("query ")
                     || trimmed_l.starts_with("query{")
                     || trimmed_l.starts_with("mutation ")
                     || trimmed_l.starts_with("mutation{")
                     || trimmed_l.starts_with("subscription ")
-                    || lower.contains("query {")
-                    || lower.contains("mutation {"))
-                    && lower.contains('{')
-                    && lower.contains('}');
+                    || trimmed_l.starts_with("subscription{")
+                    || lower.contains("query {{")
+                    || lower.contains("mutation {{"))
+                    && lower.contains("{{")
+                    && lower.contains("}}");
                 if looks_like_gql && !vars.is_empty() {
                     self.push_stmt(
                         cur,
@@ -8889,10 +9158,11 @@ fn has_test_attr(attrs: &[Attribute]) -> bool {
 
 fn is_web_source_type(ty: &str, is_async: bool) -> bool {
     let exact_bytes = (ty == "Bytes" || ty.ends_with("::Bytes")) && is_async;
+    let is_form = ty.starts_with("Form<") || ty.contains("::Form<") || ty.contains("<Form<");
     ty.contains("Query<")
         || ty.contains("Path<")
         || ty.contains("Json<")
-        || ty.contains("Form<")
+        || is_form
         || ty.contains("RawQuery")
         || ty.contains("HeaderMap")
         || ty.contains("Multipart")
@@ -8901,7 +9171,7 @@ fn is_web_source_type(ty: &str, is_async: bool) -> bool {
         || ty.contains("salvo::Request")
         || ty.contains("poem::Request")
         || exact_bytes
-        || ty.contains("HttpRequest")
+        || (ty.contains("HttpRequest") && !ty.contains("HttpRequest<"))
         || ty.starts_with("Request<")
         || ty.contains("::Request<")
 }
@@ -8966,6 +9236,12 @@ fn is_secret_var_name(name: &str) -> bool {
                 | "abi_signature"
                 | "wasm_signature"
                 | "overload_signature"
+                | "signature_scheme"
+                | "signature_schemes"
+                | "signature_alg"
+                | "signature_algorithm"
+                | "signature_algorithms"
+                | "signature_source"
         )
     {
         return false;
@@ -9273,6 +9549,41 @@ fn extract_condition_guards_with_regex(
         }
     }
 
+    // Option/Result presence guards (`if x.is_none() { return ...; }`, `if x.is_err() { return ...; }`,
+    // `if x.is_some() { x.unwrap() }`, `if x.is_ok() { x.unwrap() }`) prove `.unwrap()`/`.expect()` infallible.
+    if let Expr::MethodCall(emc) = peel_parens_refs(cond) {
+        let m = emc.method.to_string();
+        if emc.args.is_empty() && matches!(m.as_str(), "is_none" | "is_err" | "is_some" | "is_ok") {
+            let recv_vars = collect_expr_idents(&emc.receiver);
+            let target_vec = if matches!(m.as_str(), "is_none" | "is_err") {
+                &mut false_facts
+            } else {
+                &mut true_facts
+            };
+            for v in recv_vars {
+                target_vec.push(GuardFact {
+                    target_var: Some(v),
+                    sanitizes: TaintMask::PANIC,
+                    establishes_auth: false,
+                    establishes_csrf: false,
+                    reason: format!("dominating `.{m}()` Option/Result presence guard"),
+                });
+            }
+        }
+    }
+
+    // ASCII byte-range guards (`(0x20..=0x7E).contains(&v)`, `(b'A'..=b'Z').contains(&v)`, `v < 0x80`,
+    // `v <= 0x7f`, `v.is_ascii()`) prove a byte is valid UTF-8, clearing UNSAFE_MEM for `from_utf8_unchecked`.
+    for v in extract_ascii_range_guard_vars(cond) {
+        true_facts.push(GuardFact {
+            target_var: Some(v),
+            sanitizes: TaintMask::UNSAFE_MEM,
+            establishes_auth: false,
+            establishes_csrf: false,
+            reason: "dominating ASCII byte range guard (< 0x80, valid UTF-8)".into(),
+        });
+    }
+
     // Header / CRLF / Content-Disposition sanitization guards
     if txt.contains("contains('\\r')")
         || txt.contains("contains('\\n')")
@@ -9318,15 +9629,23 @@ fn extract_condition_guards_with_regex(
         }
     }
 
-    // SSRF / egress IP guard
+    // SSRF / egress IP guard (respects `.is_err()` / `if let Err(_)` polarity so
+    // `if validate_siem_endpoint(...).is_err() { return ...; }` sanitizes the continuation branch!)
     if txt.contains("is_globally_routable")
         || txt.contains("is_allowed_egress")
         || txt.contains("validate_siem")
         || txt.contains("validate_url")
         || txt.contains("validate_origin")
     {
+        let is_err_polarity = txt.ends_with(".is_err()")
+            || matches!(cond, Expr::Let(el) if compact_pat_snippet(&el.pat).starts_with("Err("));
+        let dest = if is_err_polarity {
+            &mut false_facts
+        } else {
+            &mut true_facts
+        };
         for v in &vars {
-            true_facts.push(GuardFact {
+            dest.push(GuardFact {
                 target_var: Some(v.clone()),
                 sanitizes: TaintMask::SSRF,
                 establishes_auth: false,
@@ -9728,16 +10047,27 @@ fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, 
         }
     }
     let txt = compact_expr_snippet(expr).to_ascii_lowercase();
-    // Server-configured framework state/limits (`req.rocket().state::<T>()`, `req.limits().get(...)`, `.app_data::<T>()`)
-    // originate from server configuration, never attacker-supplied HTTP input.
+    // Server-configured framework state/limits (`req.rocket().state::<T>()`, `req.limits().get(...)`,
+    // `.app_data::<T>()`, `.extensions().get::<T>()`) originate from server configuration/middleware,
+    // never attacker-supplied HTTP input.
     if txt.contains(".rocket().state::<")
         || txt.contains(".rocket().state()")
         || txt.contains(".limits().get(")
         || txt.contains(".app_data::<")
+        || txt.contains(".extensions().get::<")
     {
         return (
             TaintMask::ALL_INPUT,
-            Some("server-configured framework state/limits".into()),
+            Some("server-configured framework state/extensions/limits".into()),
+        );
+    }
+    // Empty container constructors (`Vec::with_capacity(n)`, `String::with_capacity(n)`, `Vec::new()`)
+    // produce an initially empty buffer containing zero untrusted elements (capacity `n` itself is
+    // checked directly at the `with_capacity` sink).
+    if expr_is_empty_container_constructor(expr) {
+        return (
+            TaintMask::ALL_INPUT,
+            Some("newly constructed empty container".into()),
         );
     }
     let (mut mask, mut reason) = registry.match_sanitizer(&txt);
@@ -9746,10 +10076,30 @@ fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, 
         mask = TaintMask::EMPTY;
         reason = None;
     }
+    // Length of an already-allocated in-memory slice/collection (e.g. `let n = b.len();` or
+    // `headers.iter().map(|h| h.name.len() + h.value.len()).sum()`) clears ALLOC taint when bound
+    // to a local variable and passed to `Vec::with_capacity(n)`.
+    if expr_is_existing_collection_len(expr) || expr_is_len_sum_iter(expr) {
+        mask = mask.union(TaintMask::ALLOC);
+        if reason.is_none() {
+            reason = Some("capacity bounded by existing in-memory `.len()`".into());
+        }
+    }
     if expr_is_safe_relative_format(expr) {
         mask = mask.union(TaintMask::REDIRECT);
         if reason.is_none() {
             reason = Some("fixed relative-path prefix".into());
+        }
+    }
+    // `http::uri::PathAndQuery` can only represent a relative path+query (never a scheme or authority/host),
+    // so it cannot redirect an outbound HTTP request to an attacker-controlled host (SSRF).
+    if txt.contains("pathandquery::try_from(")
+        || txt.contains("pathandquery::from_str(")
+        || txt.contains("pathandquery::from_static(")
+    {
+        mask = mask.union(TaintMask::SSRF);
+        if reason.is_none() {
+            reason = Some("typed http::uri::PathAndQuery (cannot alter scheme or host)".into());
         }
     }
     (mask, reason)
@@ -9836,6 +10186,9 @@ fn expr_int_value(expr: &Expr) -> Option<u64> {
         Expr::Lit(ExprLit {
             lit: Lit::Int(li), ..
         }) => li.base10_parse::<u64>().ok(),
+        Expr::Lit(ExprLit {
+            lit: Lit::Byte(lb), ..
+        }) => Some(lb.value() as u64),
         Expr::Reference(er) => expr_int_value(&er.expr),
         Expr::Paren(ep) => expr_int_value(&ep.expr),
         _ => None,
@@ -10807,6 +11160,13 @@ fn expr_is_non_secret_field(expr: &Expr) -> bool {
                 let s = id.to_string();
                 return s == "id"
                     || s.ends_with("_id")
+                    || s.ends_with("_email")
+                    || s.ends_with("_error")
+                    || s.ends_with("_err")
+                    || s.ends_with("_type")
+                    || s.ends_with("_version")
+                    || s.ends_with("_url")
+                    || s.ends_with("_path")
                     || s.ends_with("_at")
                     || s.ends_with("_ms")
                     || s.ends_with("_len")
@@ -10822,13 +11182,37 @@ fn expr_is_non_secret_field(expr: &Expr) -> bool {
                     || s == "kind"
                     || s == "mode"
                     || s == "ty"
+                    || s == "version"
                     || s == "params"
                     || s == "parameters"
                     || s == "generic_context";
             }
             false
         }
-        Expr::MethodCall(emc) => expr_is_non_secret_field(&emc.receiver),
+        Expr::Index(ei) => {
+            if let Expr::Lit(ExprLit {
+                lit: Lit::Str(ls), ..
+            }) = &*ei.index
+            {
+                let k = ls.value().to_ascii_lowercase();
+                return matches!(
+                    k.as_str(),
+                    "mediatype" | "media_type" | "type" | "kind" | "alg" | "version" | "apiversion"
+                );
+            }
+            false
+        }
+        Expr::MethodCall(emc) => {
+            let m = emc.method.to_string();
+            matches!(
+                m.as_str(),
+                "certificate_type" | "kind" | "status" | "version" | "scheme" | "media_type"
+            ) || expr_is_non_secret_field(&emc.receiver)
+        }
+        Expr::Call(_) => {
+            let txt = compact_expr_snippet(expr).to_ascii_lowercase();
+            txt.starts_with("some(char::from(")
+        }
         Expr::Reference(er) => expr_is_non_secret_field(&er.expr),
         Expr::Paren(ep) => expr_is_non_secret_field(&ep.expr),
         _ => false,
@@ -11021,14 +11405,26 @@ fn collect_expr_idents(expr: &Expr) -> Vec<String> {
             }
             Expr::MethodCall(emc) => {
                 walk(&emc.receiver, excluded, set, out);
-                // Error-path combinators (`.map_err(|e| ...)`, `.context(...)`, `.with_context(...)`,
-                // `.ok_or(...)`, `.ok_or_else(...)`) only construct the `Err` branch and NEVER
-                // contribute variables into the `Ok`/`Some` value.
+                // 1. Error-path combinators only construct the `Err` branch and NEVER contribute
+                //    variables into the `Ok`/`Some` value.
+                // 2. Pure boolean-predicate combinators (`.filter(|x| ...)`, `.find(|x| ...)`,
+                //    `.partition(|x| ...)`, etc.) yield a subset of `emc.receiver` and NEVER
+                //    inject predicate-captured variables into yielded element values.
+                // 3. Collection/map lookups (`map.get(key)`, `map.get_mut(key)`, `map.remove(key)`)
+                //    return values stored in `emc.receiver`, NOT the lookup key itself.
                 let m = emc.method.to_string();
-                if !matches!(
+                let is_error_combinator = matches!(
                     m.as_str(),
                     "map_err" | "context" | "with_context" | "ok_or" | "ok_or_else"
-                ) {
+                );
+                let is_bool_predicate_combinator = matches!(
+                    m.as_str(),
+                    "filter" | "find" | "rfind" | "retain" | "take_while" | "skip_while" | "partition"
+                );
+                let is_collection_lookup = emc.args.len() == 1
+                    && matches!(m.as_str(), "get" | "get_mut" | "remove" | "get_key_value")
+                    && !recv_looks_like_http_client(&emc.receiver);
+                if !is_error_combinator && !is_bool_predicate_combinator && !is_collection_lookup {
                     for a in &emc.args {
                         walk(a, excluded, set, out);
                     }
@@ -11271,6 +11667,13 @@ fn quote_tokens_minimal(ty: &Type, out: &mut proc_macro2::TokenStream) {
         Type::Array(ta) => {
             let elem = type_to_compact_string(&ta.elem);
             let s = format!("[{elem};N]");
+            if let Ok(parsed) = s.parse::<proc_macro2::TokenStream>() {
+                out.extend(parsed);
+            }
+        }
+        Type::Tuple(tt) => {
+            let elems: Vec<String> = tt.elems.iter().map(type_to_compact_string).collect();
+            let s = format!("({})", elems.join(","));
             if let Ok(parsed) = s.parse::<proc_macro2::TokenStream>() {
                 out.extend(parsed);
             }
@@ -12240,16 +12643,45 @@ fn quote_like_attr(attr: &Attribute) -> String {
     }
 }
 
-/// Returns true for custom typed HTTP auth extractors like `ActixAuth`, `TenantAuth`, `ActixAccessManage`
-/// while rejecting configuration/optional/error wrappers (`Option<AuthConfig>`, `web::Data<AuthConfig>`, `AuthError`).
+/// Returns true for custom typed HTTP auth extractors like `ActixAuth`, `TenantAuth`, `ActixAccessManage`,
+/// or middleware-injected `Extension<Session>` / `Extension<AuthContext>` while rejecting configuration/optional/error wrappers.
 fn is_custom_auth_extractor_type(ty: &str) -> bool {
     let trimmed = ty.trim();
     if trimmed.starts_with("Option<")
         || trimmed.contains("Data<")
         || trimmed.contains("State<")
-        || trimmed.contains("Extension<")
     {
         return false;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("Extension<")
+        .or_else(|| trimmed.split_once("::Extension<").map(|(_, r)| r))
+        .and_then(|s| s.strip_suffix('>'))
+    {
+        let inner = rest
+            .trim()
+            .trim_start_matches("Arc<")
+            .trim_end_matches('>')
+            .trim();
+        let inner_short = inner
+            .split('<')
+            .next()
+            .unwrap_or(inner)
+            .rsplit("::")
+            .next()
+            .unwrap_or(inner);
+        return matches!(
+            inner_short,
+            "Session"
+                | "AuthSession"
+                | "AuthContext"
+                | "AuthenticatedUser"
+                | "CurrentUser"
+                | "Claims"
+                | "Principal"
+                | "Auth"
+                | "SessionTokenHash"
+        );
     }
     let no_ref = trimmed.trim_start_matches('&').trim_start_matches("mut ").trim();
     let base = no_ref.split('<').next().unwrap_or(no_ref).trim();
@@ -12969,12 +13401,28 @@ fn is_non_crypto_signature_param(var: &str, ty: &str) -> bool {
         return false;
     }
     let tl = ty.to_ascii_lowercase();
+    let trimmed_base = ty
+        .trim()
+        .trim_start_matches('&')
+        .trim_start_matches("mut ")
+        .trim()
+        .split('<')
+        .next()
+        .unwrap_or("")
+        .rsplit("::")
+        .next()
+        .unwrap_or("");
     tl.contains("typeindex")
         || tl.contains("funcindex")
         || tl.contains("sigindex")
         || tl.contains("callablesignature")
         || tl.contains("typesignature")
         || tl.contains("fnsignature")
+        || tl.contains("signaturescheme")
+        || tl.contains("box<signature>")
+        || tl.contains("option<signature>")
+        || tl.contains("<signature>")
+        || matches!(trimmed_base, "Signature" | "Signatures" | "SignatureScheme")
         || matches!(
             ty.trim_start_matches('&').trim(),
             "u8" | "u16" | "u32" | "u64" | "usize" | "i32" | "i64" | "bool"
@@ -13225,6 +13673,18 @@ fn block_contains_await(block: &Block) -> bool {
 fn extract_range_bounded_vars(cond: &Expr) -> (Vec<String>, Vec<String>) {
     match cond {
         Expr::Paren(ep) => extract_range_bounded_vars(&ep.expr),
+        Expr::MethodCall(emc) if emc.method == "contains" && emc.args.len() == 1 => {
+            if let Expr::Range(er) = peel_parens_refs(&emc.receiver) {
+                let start_const = er.start.as_deref().map(expr_is_const_bound).unwrap_or(true);
+                let end_const = er.end.as_deref().map(expr_is_const_bound).unwrap_or(false);
+                if start_const && end_const {
+                    if let Some(id) = expr_single_ident(&emc.args[0]) {
+                        return (vec![id], Vec::new());
+                    }
+                }
+            }
+            (Vec::new(), Vec::new())
+        }
         Expr::Binary(eb) => {
             if matches!(eb.op, BinOp::And(_)) {
                 let (mut t1, _) = extract_range_bounded_vars(&eb.left);
@@ -13443,9 +13903,12 @@ fn select_polled_futures_have_cancel_hazard(tokens: &proc_macro2::TokenStream) -
 fn type_has_non_opaque_raw_mut_ptr(ty: &Type) -> bool {
     match ty {
         Type::Ptr(tp) if tp.mutability.is_some() => {
+            if matches!(&*tp.elem, Type::Tuple(tt) if tt.elems.is_empty()) {
+                return false;
+            }
             let elem = type_to_compact_string(&tp.elem).to_ascii_lowercase();
             let short = elem.rsplit("::").next().unwrap_or(&elem);
-            short != "c_void" && short != "void"
+            short != "c_void" && short != "void" && short != "()"
         }
         Type::Group(tg) => type_has_non_opaque_raw_mut_ptr(&tg.elem),
         Type::Paren(tp) => type_has_non_opaque_raw_mut_ptr(&tp.elem),
@@ -13624,4 +14087,401 @@ fn expr_autoescape_callback_disables_all_escaping(expr: &Expr) -> bool {
     };
     v.visit_expr(expr);
     v.saw_none && !v.saw_safe
+}
+
+/// Peels transparent parens and single-tail `{ ...; tail }` blocks to reveal a destructured tuple value.
+fn peel_block_tail_expr(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::Paren(ep) => peel_block_tail_expr(&ep.expr),
+        Expr::Block(eb) => match eb.block.stmts.last() {
+            Some(Stmt::Expr(tail, None)) => peel_block_tail_expr(tail),
+            _ => None,
+        },
+        other => Some(other),
+    }
+}
+
+/// Extracts `cap_var` from `Vec::with_capacity(cap_var)` / `Vec::<T>::with_capacity(cap_var)`.
+fn extract_vec_with_capacity_var(expr: &Expr) -> Option<String> {
+    let Expr::Call(ec) = peel_parens_refs(expr) else {
+        return None;
+    };
+    let callee = expr_path_string(&ec.func);
+    if matches!(callee.as_str(), "Vec::with_capacity" | "std::vec::Vec::with_capacity")
+        && ec.args.len() == 1
+    {
+        return expr_single_ident(&ec.args[0]);
+    }
+    None
+}
+
+/// Collects variable bindings extracted from explicitly named non-secret struct fields
+/// (`let Res { credentials: _, trusted_publishing_error } = ...`) so sibling metadata/error fields
+/// are isolated from unrelated secret fields in the same struct, while keeping renamed secret
+/// fields (`let Res { password: err, .. }`) tainted.
+fn collect_non_secret_struct_field_bindings(pat: &Pat) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let inner = match pat {
+        Pat::Type(pt) => pt.pat.as_ref(),
+        Pat::Reference(pr) => pr.pat.as_ref(),
+        other => other,
+    };
+    if let Pat::Struct(ps) = inner {
+        for fp in &ps.fields {
+            let fname = member_to_string(&fp.member);
+            if is_non_secret_binding_name(&fname) && !is_secret_var_name(&fname) {
+                for v in collect_pat_idents(&fp.pat) {
+                    if !is_secret_var_name(&v) {
+                        out.insert(v);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Returns true for binding names that represent non-secret metadata, identifiers or errors
+/// (used during multi-field struct/tuple destructuring so sibling fields do not inherit `secret: true`).
+fn is_non_secret_binding_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l == "id"
+        || l == "err"
+        || l == "error"
+        || l == "email"
+        || l == "role"
+        || l == "status"
+        || l == "kind"
+        || l == "url"
+        || l == "path"
+        || l.ends_with("_id")
+        || l.ends_with("_email")
+        || l.ends_with("_error")
+        || l.ends_with("_err")
+        || l.ends_with("_url")
+        || l.ends_with("_path")
+        || l.ends_with("_count")
+        || l.ends_with("_len")
+        || l.ends_with("_idx")
+}
+
+/// Returns true when a local `signature`/`signatures` binding is initialized from a compiler/CLI/parser
+/// AST signature expression (e.g. `CallableSignature`, `parse_signature`, `Signature::build`), not crypto bytes.
+fn expr_is_non_crypto_signature_expr(expr: &Expr) -> bool {
+    let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    s.contains("parse_signature")
+        || s.contains("signature::build")
+        || s.contains("signature::new")
+        || s.contains("callable")
+        || s.contains("overloads")
+        || s.contains("syntaxshape")
+        || s.contains("positionalarg")
+        || s.contains("type_mapping")
+}
+
+/// For `http::Request::Builder` mutations `builder.header(k, v)` or `builder.body(b)` where the receiver
+/// is a local `builder`, returns ONLY the receiver identifiers so attaching headers/body does not invent
+/// SSRF taint on a request whose `.uri(...)` was already fixed to a trusted endpoint.
+fn extract_http_builder_header_or_body_receiver(expr: &Expr) -> Option<Vec<String>> {
+    let inner = match expr {
+        Expr::Try(et) => &*et.expr,
+        Expr::MethodCall(emc) if matches!(emc.method.to_string().as_str(), "unwrap" | "expect") => {
+            &*emc.receiver
+        }
+        other => other,
+    };
+    let Expr::MethodCall(emc) = peel_parens_refs(inner) else {
+        return None;
+    };
+    let m = emc.method.to_string();
+    if !matches!(m.as_str(), "header" | "headers" | "body") {
+        return None;
+    }
+    let recv_l = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+    if recv_l == "builder"
+        || recv_l.ends_with("_builder")
+        || recv_l.contains("request::builder")
+        || recv_l.contains("response::builder")
+    {
+        return Some(collect_expr_idents(&emc.receiver));
+    }
+    None
+}
+
+/// Extracts float variable names checked by `x.is_nan()` (e.g. `if lhs.is_nan() { return ...; }`).
+fn extract_is_nan_vars(cond: &Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    fn walk(e: &Expr, out: &mut Vec<String>) {
+        match e {
+            Expr::Paren(ep) => walk(&ep.expr, out),
+            Expr::Binary(eb) if matches!(eb.op, BinOp::Or(_)) => {
+                walk(&eb.left, out);
+                walk(&eb.right, out);
+            }
+            Expr::MethodCall(emc) if emc.method == "is_nan" && emc.args.is_empty() => {
+                if let Some(id) = expr_single_ident(&emc.receiver) {
+                    out.push(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(cond, &mut out);
+    out
+}
+
+/// Returns true for mathematically infallible fixed-length slice-to-array conversions
+/// (`(&mut buf[off..off + 2]).try_into()` or `(&buf[off..off + 3]).try_into()`).
+fn expr_is_infallible_fixed_slice_try_into(expr: &Expr) -> bool {
+    let Expr::MethodCall(mc) = peel_parens_refs(expr) else {
+        return false;
+    };
+    if mc.method != "try_into" || !mc.args.is_empty() {
+        return false;
+    }
+    let Expr::Index(ei) = peel_parens_refs(&mc.receiver) else {
+        return false;
+    };
+    let Expr::Range(er) = peel_parens_refs(&ei.index) else {
+        return false;
+    };
+    let (Some(start), Some(end)) = (er.start.as_deref(), er.end.as_deref()) else {
+        return false;
+    };
+    // Match `base..base + K` or `0..K` where `K` is an integer literal
+    if let Expr::Binary(eb) = peel_parens_refs(end) {
+        if matches!(eb.op, BinOp::Add(_))
+            && expr_int_value(&eb.right).is_some()
+            && compact_expr_snippet(start) == compact_expr_snippet(&eb.left)
+        {
+            return true;
+        }
+    }
+    expr_int_value(start).is_some() && expr_int_value(end).is_some()
+}
+
+/// Returns true for `lhs.partial_cmp(&(rhs as f64))` inside `extern "C"` when `lhs` is dominated by
+/// `if lhs.is_nan() { return ...; }` and `rhs` is cast from a non-NaN numeric expression (`as f64`/`as f32`).
+fn expr_is_nan_guarded_partial_cmp(expr: &Expr, nan_guarded: &HashSet<String>) -> bool {
+    let Expr::MethodCall(mc) = peel_parens_refs(expr) else {
+        return false;
+    };
+    if mc.method != "partial_cmp" || mc.args.len() != 1 {
+        return false;
+    }
+    let lhs_safe = expr_single_ident(&mc.receiver).is_some_and(|id| nan_guarded.contains(&id));
+    if !lhs_safe {
+        return false;
+    }
+    let rhs = peel_parens_refs(&mc.args[0]);
+    let rhs_safe = matches!(rhs, Expr::Cast(ec) if matches!(type_to_compact_string(&ec.ty).as_str(), "f64" | "f32"))
+        || expr_single_ident(rhs).is_some_and(|id| nan_guarded.contains(&id));
+    rhs_safe
+}
+
+/// Distinguishes genuine HTTP client receivers (`client`, `self.client`, `http_client`, `self.client()`,
+/// `self.pool.load().client`, `reqwest::Client`) from data-structure fields whose name merely starts
+/// with `client_` (e.g. `self.client_session_token_hash.get(client_id)`).
+fn recv_looks_like_http_client(expr: &Expr) -> bool {
+    let mut cur = peel_parens_refs(expr);
+    loop {
+        match cur {
+            Expr::Field(ef) => {
+                let fname = member_to_string(&ef.member).to_ascii_lowercase();
+                return fname == "client"
+                    || fname.ends_with("_client")
+                    || fname == "http"
+                    || fname == "reqwest"
+                    || fname == "agent";
+            }
+            Expr::MethodCall(emc) => {
+                let m = emc.method.to_string().to_ascii_lowercase();
+                if m == "client"
+                    || m.ends_with("_client")
+                    || m == "http"
+                    || m == "http_client"
+                {
+                    return true;
+                }
+                if matches!(m.as_str(), "clone" | "load" | "as_ref" | "borrow" | "deref") {
+                    cur = peel_parens_refs(&emc.receiver);
+                    continue;
+                }
+                return false;
+            }
+            Expr::Path(ep) => {
+                let seg = ep
+                    .path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.to_string().to_ascii_lowercase())
+                    .unwrap_or_default();
+                return seg == "client"
+                    || seg.ends_with("_client")
+                    || seg == "httpclient"
+                    || seg == "http"
+                    || seg == "reqwest"
+                    || seg == "ureq"
+                    || seg == "awc"
+                    || seg == "agent";
+            }
+            Expr::Call(ec) => {
+                let p = expr_path_string(&ec.func).to_ascii_lowercase();
+                return p.contains("reqwest::client")
+                    || p.contains("ureq::agent")
+                    || p.contains("awc::client")
+                    || p.contains("hyper::client");
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Returns true for empty container constructors (`Vec::with_capacity(...)`, `String::with_capacity(...)`,
+/// `Vec::new()`, `String::new()`, `BytesMut::with_capacity(...)`).
+fn expr_is_empty_container_constructor(expr: &Expr) -> bool {
+    let Expr::Call(ec) = peel_parens_refs(expr) else {
+        return false;
+    };
+    let p = expr_path_string(&ec.func);
+    matches!(
+        p.as_str(),
+        "Vec::with_capacity"
+            | "std::vec::Vec::with_capacity"
+            | "Vec::new"
+            | "std::vec::Vec::new"
+            | "String::with_capacity"
+            | "std::string::String::with_capacity"
+            | "String::new"
+            | "std::string::String::new"
+            | "BytesMut::with_capacity"
+            | "bytes::BytesMut::with_capacity"
+            | "VecDeque::with_capacity"
+    )
+}
+
+/// Returns true for iterator length-sum expressions over existing in-memory slices
+/// (e.g. `headers.iter().map(|h| h.name.len() + h.value.len()).sum()`).
+fn expr_is_len_sum_iter(expr: &Expr) -> bool {
+    let Expr::MethodCall(sum_mc) = peel_parens_refs(expr) else {
+        return false;
+    };
+    if sum_mc.method != "sum" || !sum_mc.args.is_empty() {
+        return false;
+    }
+    let Expr::MethodCall(map_mc) = peel_parens_refs(&sum_mc.receiver) else {
+        return false;
+    };
+    if map_mc.method != "map" || map_mc.args.len() != 1 {
+        return false;
+    }
+    if let Expr::Closure(cl) = peel_parens_refs(&map_mc.args[0]) {
+        return expr_is_existing_collection_len(&cl.body);
+    }
+    false
+}
+
+/// Extracts variables proved to hold strictly ASCII bytes (`< 0x80`, guaranteed valid UTF-8)
+/// via `(0x20..=0x7E).contains(&v)`, `(b'A'..=b'Z').contains(&v)`, `v < 0x80`, `v <= 0x7f` or `v.is_ascii()`.
+fn extract_ascii_range_guard_vars(cond: &Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    match peel_parens_refs(cond) {
+        Expr::MethodCall(emc)
+            if emc.args.is_empty()
+                && matches!(
+                    emc.method.to_string().as_str(),
+                    "is_ascii"
+                        | "is_ascii_alphabetic"
+                        | "is_ascii_uppercase"
+                        | "is_ascii_lowercase"
+                        | "is_ascii_alphanumeric"
+                        | "is_ascii_digit"
+                        | "is_ascii_hexdigit"
+                        | "is_ascii_octdigit"
+                        | "is_ascii_punctuation"
+                        | "is_ascii_graphic"
+                        | "is_ascii_whitespace"
+                        | "is_ascii_control"
+                ) =>
+        {
+            if let Some(id) = expr_single_ident(&emc.receiver) {
+                out.push(id);
+            }
+        }
+        Expr::MethodCall(emc) if emc.method == "contains" && emc.args.len() == 1 => {
+            if let Expr::Range(er) = peel_parens_refs(&emc.receiver) {
+                let end_val = er.end.as_deref().and_then(expr_int_value);
+                let is_ascii = match (er.limits, end_val) {
+                    (syn::RangeLimits::Closed(_), Some(hi)) => hi <= 0x7F,
+                    (syn::RangeLimits::HalfOpen(_), Some(hi)) => hi <= 0x80,
+                    _ => false,
+                };
+                if is_ascii {
+                    if let Some(id) = expr_single_ident(&emc.args[0]) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        Expr::Binary(eb) if matches!(eb.op, BinOp::And(_)) => {
+            out.extend(extract_ascii_range_guard_vars(&eb.left));
+            out.extend(extract_ascii_range_guard_vars(&eb.right));
+        }
+        Expr::Binary(eb) => {
+            if let Some(id) = expr_single_ident(&eb.left) {
+                if let Some(rhs_val) = expr_int_value(&eb.right) {
+                    if (matches!(eb.op, BinOp::Lt(_)) && rhs_val <= 0x80)
+                        || (matches!(eb.op, BinOp::Le(_)) && rhs_val <= 0x7F)
+                    {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Extracts positional argument identifier slots (`[receiver?, arg0, arg1, ...]`) for the
+/// primary function or method call producing an expression's value, matching `resolve_primary_callee`.
+fn extract_primary_callee_arg_slots(expr: &Expr) -> Option<Vec<Vec<String>>> {
+    let mut cur = expr;
+    loop {
+        match cur {
+            Expr::Try(et) => cur = &et.expr,
+            Expr::Await(ea) => cur = &ea.base,
+            Expr::Reference(er) => cur = &er.expr,
+            Expr::Paren(ep) => cur = &ep.expr,
+            Expr::Call(ec) => {
+                let p = expr_path_string(&ec.func);
+                if matches!(
+                    p.as_str(),
+                    "Ok" | "Some" | "Box::new" | "Arc::new" | "Mutex::new" | "RwLock::new"
+                ) && ec.args.len() == 1
+                {
+                    if let Some(inner) = extract_primary_callee_arg_slots(&ec.args[0]) {
+                        return Some(inner);
+                    }
+                }
+                if p.is_empty() {
+                    return None;
+                }
+                return Some(ec.args.iter().map(collect_expr_idents).collect());
+            }
+            Expr::MethodCall(emc) => {
+                let m = emc.method.to_string();
+                if is_transparent_combinator(&m, &emc.args) {
+                    if let Some(inner) = extract_primary_callee_arg_slots(&emc.receiver) {
+                        return Some(inner);
+                    }
+                }
+                let mut slots = Vec::with_capacity(1 + emc.args.len());
+                slots.push(collect_expr_idents(&emc.receiver));
+                slots.extend(emc.args.iter().map(collect_expr_idents));
+                return Some(slots);
+            }
+            _ => return None,
+        }
+    }
 }

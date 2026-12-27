@@ -422,21 +422,51 @@ impl AbstractState {
                 lhs,
                 rhs_vars,
                 callee,
+                callee_arg_slots,
                 is_dynamic_format,
                 sanitizes,
                 guard_note,
                 span,
             } => {
+                // If `callee` has an exact positional `return_param_mask` matching the call's argument
+                // arity, only propagate taint/secret from argument slots that actually flow to return.
+                let filtered_rhs_owned: Vec<String>;
+                let effective_rhs: &[String] = if let Some(ref callee_name) = callee {
+                    if let Some(sum) = summaries.lookup(callee_name) {
+                        if let Some(mask) = sum.return_param_mask {
+                            if !callee_arg_slots.is_empty()
+                                && callee_arg_slots.len() == sum.param_count
+                            {
+                                filtered_rhs_owned = callee_arg_slots
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(idx, _)| *idx < 64 && (mask & (1u64 << idx)) != 0)
+                                    .flat_map(|(_, vars)| vars.iter().cloned())
+                                    .collect();
+                                &filtered_rhs_owned
+                            } else {
+                                rhs_vars.as_slice()
+                            }
+                        } else {
+                            rhs_vars.as_slice()
+                        }
+                    } else {
+                        rhs_vars.as_slice()
+                    }
+                } else {
+                    rhs_vars.as_slice()
+                };
+
                 // Determine whether this assignment preserves field structure (e.g. `let b = a;`,
                 // `let g = shared.lock().unwrap();`, `let s = Arc::new(Mutex::new(req));`).
                 let preserves_fields = !*is_dynamic_format
-                    && rhs_vars.len() == 1
+                    && effective_rhs.len() == 1
                     && callee
                         .as_deref()
                         .map(is_field_preserving_wrapper)
                         .unwrap_or(true);
                 let copied_subfields = if preserves_fields {
-                    self.collect_subfields(&rhs_vars[0])
+                    self.collect_subfields(&effective_rhs[0])
                 } else {
                     Vec::new()
                 };
@@ -454,7 +484,7 @@ impl AbstractState {
                 let mut trace = Vec::new();
                 let mut guards = Vec::new();
 
-                for rv in rhs_vars {
+                for rv in effective_rhs {
                     let resolved = if preserves_fields && !copied_subfields.is_empty() {
                         self.resolve_var(rv)
                     } else {
@@ -485,10 +515,10 @@ impl AbstractState {
                         combined_secret = false;
                     }
                 }
-                if guard_note
+                let is_non_secret_meta = guard_note
                     .as_deref()
-                    .is_some_and(|n| n.contains("ConstantTimeEq"))
-                {
+                    .is_some_and(|n| n.contains("ConstantTimeEq") || n.contains("non-secret metadata"));
+                if is_non_secret_meta {
                     combined_secret = false;
                 }
 
@@ -524,7 +554,7 @@ impl AbstractState {
                         if sum.establishes_csrf {
                             self.csrf_established = true;
                         }
-                        if sum.returns_secret {
+                        if sum.returns_secret && !is_non_secret_meta {
                             combined_secret = true;
                         }
                         if !sum.sanitizes_return.is_empty() {
