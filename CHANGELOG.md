@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to **cargo-ward** follow [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
+
+## [0.8.1](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.1) (2026-12-26)
+
+### CI & Release Automation
+- Upgraded CI to Node 24-native GitHub Actions (`actions/checkout@v7`), `Swatinem/rust-cache@v2`, strict `cargo clippy --all-targets --locked -- -D warnings` and `--fail-on medium` self-verification
+- Added automated cross-platform binary release workflow (Linux x86_64, macOS arm64/x86_64, Windows x86_64 + `SHA256SUMS.txt`)
+- Added `release-please` automated SemVer workflow (`fix:` -> patch `0.8.2`, `feat:` -> minor `0.9.0`), `VERSIONING.md` and `scripts/bump-version.sh`
+
+## [0.8.0](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.0) (2026-12-26)
+
+### Features
+- Scaled to **200 built-in CWE rules** (`WARD-001`..`WARD-200`) and **3,659 concrete matchers** across 11 security domains
+- Added 120+ paired safe vs unsafe ecosystem test corpus (`tests/ecosystem_safe_unsafe_corpus.rs`) verifying 100% TP recall and 0% FP rate
+- Benchmarked across 20 flagship Rust repositories (1.97M production LoC in 3.13s, 1.01M LoC/s on Tokio) with reproducible `BENCHMARKS.md` and `scripts/bench_ecosystem.sh`
+
+## [0.7.0](https://github.com/klarionsh/cargo-ward/releases/tag/v0.7.0) (2026-12-26)
+
+### Features
+- Upgraded `TaintMask` to `u64` and scaled to 155 CWE rules and 2,673 concrete matchers (Cloud/K8s/Docker/S3/gRPC/GraphQL, Tokio async DoS, Wasmtime/WASI, deep crypto and proc-macro supply chain)
+
+## [0.6.0](https://github.com/klarionsh/cargo-ward/releases/tag/v0.6.0) (2026-12-26)
+
+### Features & Performance
+- Multi-core parallel parsing, AST-to-IR lowering and CFG/lattice solving via `std::thread::scope` (4x speedup, zero new dependencies)
+- Interprocedural resolution hardening cutting false positives by 93% across 15 top Rust repositories
+- Added `--diff <GIT_REF>`, line-shift-resilient `--baseline` / `--write-baseline`, `--format terminal|json|markdown|github`, `--stats` and inline rustc-style source excerpts
+
+## [0.5.0](https://github.com/klarionsh/cargo-ward/releases/tag/v0.5.0) (2026-12-26)
+
+### Features
+- Scaled to 102 CWE rules and 1,615 concrete matchers (AI/MCP security, deep unsafe/FFI soundness and auth/crypto/web depth)
+
+## [0.4.0](https://github.com/klarionsh/cargo-ward/releases/tag/v0.4.0) (2026-12-22)
+
+### Features
+- Smart O(1) modular JSON rule registry (`rules/*.json`), `ward.toml`, custom `--rules` packs and inline `// ward:allow` suppressions (70 CWE rules, 923 matchers)
+
+## [0.1.0 - 0.3.0] (2026-12-22)
+
+- Initial release of `cargo-ward`: `syn` CFG frontend, Lengauer-Tarjan dominator tree, Kildall taint solver, SARIF 2.1.0, Ed25519 proof certificates and `--emit-klarion-policy`

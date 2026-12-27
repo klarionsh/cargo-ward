@@ -7,8 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and attach binaries to (e.g. v0.8.1)'
+        description: 'Release tag to build and attach binaries to (e.g. v0.8.2)'
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag created by release-please'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -22,49 +28,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+          - os: ubuntu-latest
+            targets: x86_64-unknown-linux-gnu
             ext: ''
             archive: tar.gz
-          - target: aarch64-apple-darwin
-            os: macos-latest
+          - os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
             ext: ''
             archive: tar.gz
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            ext: ''
-            archive: tar.gz
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
+          - os: windows-latest
+            targets: x86_64-pc-windows-msvc
             ext: '.exe'
             archive: zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
-      - name: Build release binary (${{ matrix.target }})
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package release archive
+          key: release-${{ matrix.os }}
+      - name: Build and package release archives
         shell: bash
         run: |
+          set -euo pipefail
           TAG="${{ inputs.tag || github.ref_name }}"
-          NAME="cargo-ward-${TAG}-${{ matrix.target }}"
-          mkdir -p dist/"$NAME"
-          cp "target/${{ matrix.target }}/release/cargo-ward${{ matrix.ext }}" dist/"$NAME"/
-          cp README.md BENCHMARKS.md LICENSE-MIT LICENSE-APACHE dist/"$NAME"/
-          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
-            tar -czf "dist/${NAME}.tar.gz" -C dist "$NAME"
-          else
-            powershell -NoProfile -Command "Compress-Archive -Path 'dist\\${NAME}\\*' -DestinationPath 'dist\\${NAME}.zip' -Force"
-          fi
+          for TARGET in ${{ matrix.targets }}; do
+            cargo build --release --locked --target "$TARGET"
+            NAME="cargo-ward-${TAG}-${TARGET}"
+            mkdir -p "dist/${NAME}"
+            cp "target/${TARGET}/release/cargo-ward${{ matrix.ext }}" "dist/${NAME}/"
+            cp README.md BENCHMARKS.md LICENSE-MIT LICENSE-APACHE "dist/${NAME}/"
+            if [ "${{ matrix.archive }}" = "tar.gz" ]; then
+              tar -czf "dist/${NAME}.tar.gz" -C dist "$NAME"
+            else
+              powershell -NoProfile -Command "Compress-Archive -Path 'dist\\${NAME}\\*' -DestinationPath 'dist\\${NAME}.zip' -Force"
+            fi
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.target }}
+          name: release-${{ matrix.os }}
           path: |
             dist/*.tar.gz
             dist/*.zip
