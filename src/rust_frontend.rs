@@ -12211,10 +12211,7 @@ fn expr_is_uninit_slice_or_prim_array(expr: &Expr) -> bool {
         return false;
     }
     let s = compact_expr_snippet(expr).replace(' ', "");
-    if s.contains("MaybeUninit::<[") && s.contains(">::uninit(") {
-        return true;
-    }
-    false
+    s.contains("MaybeUninit::<[") && s.contains(">::uninit(")
 }
 
 /// Checks for word-boundary token matches inside identifier/expression strings (split on non-alphanumeric
@@ -12300,7 +12297,7 @@ fn is_secret_data_field_type(ty: &str) -> bool {
         cur
     };
     let lower = cur.to_ascii_lowercase();
-    if cur.is_empty()
+    cur.is_empty()
         || cur == "String"
         || cur.ends_with("::String")
         || cur == "str"
@@ -12318,10 +12315,6 @@ fn is_secret_data_field_type(ty: &str) -> bool {
         || lower.contains("token")
         || lower.contains("key")
         || lower.contains("credential")
-    {
-        return true;
-    }
-    false
 }
 
 fn extract_pin_new_unchecked_target(expr: &Expr) -> Option<String> {
