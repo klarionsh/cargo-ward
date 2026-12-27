@@ -371,6 +371,47 @@ pub enum RuleId {
     CargoPatchUnpinnedOrHttpHijack,
     AiSdkHardcodedApiKeyLiteral,
     EnvSetVarMultithreadedUb,
+    // Phase 7 Expansion (WARD-242 through WARD-281): Financial/Web3/Crypto, Wasm/Embedded/eBPF, Cloud-Native K8s/AWS/gRPC/GraphQL, Deep Memory/Atomics UB, 2026 AI Agent Frameworks
+    FloatMoneyArithmetic,
+    NonCryptoRngForKeygen,
+    MissingZeroizeOnKeyStruct,
+    JwtMissingAudOrIssValidation,
+    WeakPasswordKdfParams,
+    RustlsInsecureAlpnOrMinProtocol,
+    EcdsaNoncePredictableOrReuse,
+    RsaPkcs1v15BleichenbacherPadding,
+    UncheckedArithmeticFinancialOverflow,
+    PlaintextPrivateKeyFileWrite,
+    WasmtimeNoFuelOrEpochLimit,
+    WasiPreopenRootDirEscape,
+    WasmUnboundedLinearMemory,
+    UnsafeMmioUnboundedOffset,
+    InlineAsmUntrustedInput,
+    UnsafeExternStaticMutAlias,
+    EbpfUncheckedMapLookupDeref,
+    NoStdPanicInInterruptHandler,
+    AsyncGraphqlMissingDepthOrComplexityLimit,
+    AsyncGraphqlIntrospectionInProd,
+    TonicMissingMaxDecodingMessageSize,
+    TonicReflectionUnauthenticated,
+    KubeRbacWildcardPrivilege,
+    KubePodHostNetworkOrHostPath,
+    AwsS3PresignedUrlExcessiveExpiry,
+    AwsSdkTlsVerificationDisabled,
+    SqlxPoolUnboundedMaxConnections,
+    UnboundedRegexOrGlobInput,
+    AtomicRelaxedLockSyncBug,
+    ManuallyDropDoubleDropOrLeak,
+    BoxOrArcFromRawDoubleFree,
+    StrFromUtf8UncheckedUntrusted,
+    NonZeroOrUnreachableUncheckedTainted,
+    PtrCopyNonoverlappingOverlapUb,
+    MemForgetMutexGuardDeadlock,
+    ThreadLocalRefCellBorrowAcrossAwait,
+    AgentToolArbitraryEvalOrCodeExec,
+    VectorDbFilterInjection,
+    UnvalidatedModelWeightDownload,
+    AgentMemoryCrossTenantLeak,
 }
 
 impl RuleId {
@@ -616,6 +657,46 @@ impl RuleId {
         Self::CargoPatchUnpinnedOrHttpHijack,
         Self::AiSdkHardcodedApiKeyLiteral,
         Self::EnvSetVarMultithreadedUb,
+        Self::FloatMoneyArithmetic,
+        Self::NonCryptoRngForKeygen,
+        Self::MissingZeroizeOnKeyStruct,
+        Self::JwtMissingAudOrIssValidation,
+        Self::WeakPasswordKdfParams,
+        Self::RustlsInsecureAlpnOrMinProtocol,
+        Self::EcdsaNoncePredictableOrReuse,
+        Self::RsaPkcs1v15BleichenbacherPadding,
+        Self::UncheckedArithmeticFinancialOverflow,
+        Self::PlaintextPrivateKeyFileWrite,
+        Self::WasmtimeNoFuelOrEpochLimit,
+        Self::WasiPreopenRootDirEscape,
+        Self::WasmUnboundedLinearMemory,
+        Self::UnsafeMmioUnboundedOffset,
+        Self::InlineAsmUntrustedInput,
+        Self::UnsafeExternStaticMutAlias,
+        Self::EbpfUncheckedMapLookupDeref,
+        Self::NoStdPanicInInterruptHandler,
+        Self::AsyncGraphqlMissingDepthOrComplexityLimit,
+        Self::AsyncGraphqlIntrospectionInProd,
+        Self::TonicMissingMaxDecodingMessageSize,
+        Self::TonicReflectionUnauthenticated,
+        Self::KubeRbacWildcardPrivilege,
+        Self::KubePodHostNetworkOrHostPath,
+        Self::AwsS3PresignedUrlExcessiveExpiry,
+        Self::AwsSdkTlsVerificationDisabled,
+        Self::SqlxPoolUnboundedMaxConnections,
+        Self::UnboundedRegexOrGlobInput,
+        Self::AtomicRelaxedLockSyncBug,
+        Self::ManuallyDropDoubleDropOrLeak,
+        Self::BoxOrArcFromRawDoubleFree,
+        Self::StrFromUtf8UncheckedUntrusted,
+        Self::NonZeroOrUnreachableUncheckedTainted,
+        Self::PtrCopyNonoverlappingOverlapUb,
+        Self::MemForgetMutexGuardDeadlock,
+        Self::ThreadLocalRefCellBorrowAcrossAwait,
+        Self::AgentToolArbitraryEvalOrCodeExec,
+        Self::VectorDbFilterInjection,
+        Self::UnvalidatedModelWeightDownload,
+        Self::AgentMemoryCrossTenantLeak,
     ];
 
     pub fn from_code(input: &str) -> Option<Self> {
@@ -869,6 +950,46 @@ impl RuleId {
             Self::CargoPatchUnpinnedOrHttpHijack => "WARD-CARGOPATCH-239",
             Self::AiSdkHardcodedApiKeyLiteral => "WARD-AISDKKEY-240",
             Self::EnvSetVarMultithreadedUb => "WARD-ENVSETVAR-241",
+            Self::FloatMoneyArithmetic => "WARD-FLOATMONEY-242",
+            Self::NonCryptoRngForKeygen => "WARD-KEYGENRNG-243",
+            Self::MissingZeroizeOnKeyStruct => "WARD-ZEROIZEKEY-244",
+            Self::JwtMissingAudOrIssValidation => "WARD-JWTAUDISS-245",
+            Self::WeakPasswordKdfParams => "WARD-KDFPARAMS-246",
+            Self::RustlsInsecureAlpnOrMinProtocol => "WARD-RUSTLSTLS-247",
+            Self::EcdsaNoncePredictableOrReuse => "WARD-ECDSANONCE-248",
+            Self::RsaPkcs1v15BleichenbacherPadding => "WARD-RSAPKCS1V15-249",
+            Self::UncheckedArithmeticFinancialOverflow => "WARD-FINOVERFLOW-250",
+            Self::PlaintextPrivateKeyFileWrite => "WARD-KEYFILEWRITE-251",
+            Self::WasmtimeNoFuelOrEpochLimit => "WARD-WASMFUEL-252",
+            Self::WasiPreopenRootDirEscape => "WARD-WASIPREOPEN-253",
+            Self::WasmUnboundedLinearMemory => "WARD-WASMMEM-254",
+            Self::UnsafeMmioUnboundedOffset => "WARD-MMIOOFFSET-255",
+            Self::InlineAsmUntrustedInput => "WARD-INLINEASM-256",
+            Self::UnsafeExternStaticMutAlias => "WARD-STATICMUTALIAS-257",
+            Self::EbpfUncheckedMapLookupDeref => "WARD-EBPFMAPDEREF-258",
+            Self::NoStdPanicInInterruptHandler => "WARD-ISRPANIC-259",
+            Self::AsyncGraphqlMissingDepthOrComplexityLimit => "WARD-ASYNCGQLDEPTH-260",
+            Self::AsyncGraphqlIntrospectionInProd => "WARD-ASYNCGQLINTRO-261",
+            Self::TonicMissingMaxDecodingMessageSize => "WARD-TONICMAXSIZE-262",
+            Self::TonicReflectionUnauthenticated => "WARD-TONICREFLECT-263",
+            Self::KubeRbacWildcardPrivilege => "WARD-KUBERBAC-264",
+            Self::KubePodHostNetworkOrHostPath => "WARD-KUBEHOSTPATH-265",
+            Self::AwsS3PresignedUrlExcessiveExpiry => "WARD-S3PRESIGN-266",
+            Self::AwsSdkTlsVerificationDisabled => "WARD-AWSTLS-267",
+            Self::SqlxPoolUnboundedMaxConnections => "WARD-SQLXPOOL-268",
+            Self::UnboundedRegexOrGlobInput => "WARD-GLOBINJ-269",
+            Self::AtomicRelaxedLockSyncBug => "WARD-ATOMICLOCK-270",
+            Self::ManuallyDropDoubleDropOrLeak => "WARD-MANDROP-271",
+            Self::BoxOrArcFromRawDoubleFree => "WARD-FROMRAWDF-272",
+            Self::StrFromUtf8UncheckedUntrusted => "WARD-UTF8UNCHECKED-273",
+            Self::NonZeroOrUnreachableUncheckedTainted => "WARD-UNCHECKEDUB-274",
+            Self::PtrCopyNonoverlappingOverlapUb => "WARD-COPYOVERLAP-275",
+            Self::MemForgetMutexGuardDeadlock => "WARD-FORGETGUARD-276",
+            Self::ThreadLocalRefCellBorrowAcrossAwait => "WARD-REFCELLAWAIT-277",
+            Self::AgentToolArbitraryEvalOrCodeExec => "WARD-AGENTEVAL-278",
+            Self::VectorDbFilterInjection => "WARD-VECDBFILTER-279",
+            Self::UnvalidatedModelWeightDownload => "WARD-MODELHASH-280",
+            Self::AgentMemoryCrossTenantLeak => "WARD-AGENTMEMLEAK-281",
         }
     }
 
@@ -1115,6 +1236,46 @@ impl RuleId {
             Self::CargoPatchUnpinnedOrHttpHijack => "CWE-829",
             Self::AiSdkHardcodedApiKeyLiteral => "CWE-798",
             Self::EnvSetVarMultithreadedUb => "CWE-362",
+            Self::FloatMoneyArithmetic => "CWE-682",
+            Self::NonCryptoRngForKeygen => "CWE-338",
+            Self::MissingZeroizeOnKeyStruct => "CWE-226",
+            Self::JwtMissingAudOrIssValidation => "CWE-345",
+            Self::WeakPasswordKdfParams => "CWE-916",
+            Self::RustlsInsecureAlpnOrMinProtocol => "CWE-327",
+            Self::EcdsaNoncePredictableOrReuse => "CWE-330",
+            Self::RsaPkcs1v15BleichenbacherPadding => "CWE-327",
+            Self::UncheckedArithmeticFinancialOverflow => "CWE-190",
+            Self::PlaintextPrivateKeyFileWrite => "CWE-312",
+            Self::WasmtimeNoFuelOrEpochLimit => "CWE-400",
+            Self::WasiPreopenRootDirEscape => "CWE-22",
+            Self::WasmUnboundedLinearMemory => "CWE-770",
+            Self::UnsafeMmioUnboundedOffset => "CWE-787",
+            Self::InlineAsmUntrustedInput => "CWE-94",
+            Self::UnsafeExternStaticMutAlias => "CWE-362",
+            Self::EbpfUncheckedMapLookupDeref => "CWE-476",
+            Self::NoStdPanicInInterruptHandler => "CWE-248",
+            Self::AsyncGraphqlMissingDepthOrComplexityLimit => "CWE-400",
+            Self::AsyncGraphqlIntrospectionInProd => "CWE-200",
+            Self::TonicMissingMaxDecodingMessageSize => "CWE-770",
+            Self::TonicReflectionUnauthenticated => "CWE-200",
+            Self::KubeRbacWildcardPrivilege => "CWE-269",
+            Self::KubePodHostNetworkOrHostPath => "CWE-250",
+            Self::AwsS3PresignedUrlExcessiveExpiry => "CWE-613",
+            Self::AwsSdkTlsVerificationDisabled => "CWE-295",
+            Self::SqlxPoolUnboundedMaxConnections => "CWE-770",
+            Self::UnboundedRegexOrGlobInput => "CWE-1333",
+            Self::AtomicRelaxedLockSyncBug => "CWE-362",
+            Self::ManuallyDropDoubleDropOrLeak => "CWE-415",
+            Self::BoxOrArcFromRawDoubleFree => "CWE-415",
+            Self::StrFromUtf8UncheckedUntrusted => "CWE-704",
+            Self::NonZeroOrUnreachableUncheckedTainted => "CWE-758",
+            Self::PtrCopyNonoverlappingOverlapUb => "CWE-787",
+            Self::MemForgetMutexGuardDeadlock => "CWE-833",
+            Self::ThreadLocalRefCellBorrowAcrossAwait => "CWE-662",
+            Self::AgentToolArbitraryEvalOrCodeExec => "CWE-94",
+            Self::VectorDbFilterInjection => "CWE-943",
+            Self::UnvalidatedModelWeightDownload => "CWE-494",
+            Self::AgentMemoryCrossTenantLeak => "CWE-639",
         }
     }
 
@@ -1152,7 +1313,8 @@ impl RuleId {
             | Self::MiniJinjaMacroSsti
             | Self::AskamaRawSafeFilterXss
             | Self::TemplateAutoEscapeDisabled
-            | Self::HandlebarsTripleStacheRawXss => "Injection",
+            | Self::HandlebarsTripleStacheRawXss
+            | Self::UnboundedRegexOrGlobInput => "Injection",
             Self::MissingRouteAuth
             | Self::JwtSignatureBypass
             | Self::JwtExpirationDisabled
@@ -1175,7 +1337,9 @@ impl RuleId {
             | Self::JwtUnverifiedHeaderTrust
             | Self::WebFrameworkInsecureProxyTrust
             | Self::UnprotectedSessionCookieJar
-            | Self::KafkaUnauthenticatedBrokerConfig => "Auth & Session",
+            | Self::KafkaUnauthenticatedBrokerConfig
+            | Self::JwtMissingAudOrIssValidation
+            | Self::TonicReflectionUnauthenticated => "Auth & Session",
             Self::TimingSideChannel
             | Self::DisabledTlsVerification
             | Self::WeakCryptoHash
@@ -1202,7 +1366,15 @@ impl RuleId {
             | Self::InsecureTlsSkipHostname
             | Self::KafkaUnencryptedBrokerConfig
             | Self::AmqpUnencryptedBrokerConnection
-            | Self::RedisCleartextRemoteConnection => "Crypto & TLS",
+            | Self::RedisCleartextRemoteConnection
+            | Self::FloatMoneyArithmetic
+            | Self::NonCryptoRngForKeygen
+            | Self::MissingZeroizeOnKeyStruct
+            | Self::WeakPasswordKdfParams
+            | Self::RustlsInsecureAlpnOrMinProtocol
+            | Self::EcdsaNoncePredictableOrReuse
+            | Self::RsaPkcs1v15BleichenbacherPadding
+            | Self::UncheckedArithmeticFinancialOverflow => "Crypto & TLS",
             Self::UnsafeTaintedReach
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
@@ -1247,7 +1419,18 @@ impl RuleId {
             | Self::TransmuteRawPtrToRefUb
             | Self::UnsafeSendSyncRawPtrStruct
             | Self::TransmuteCopySizeMismatchUb
-            | Self::EnvSetVarMultithreadedUb => "Unsafe & FFI",
+            | Self::EnvSetVarMultithreadedUb
+            | Self::UnsafeMmioUnboundedOffset
+            | Self::InlineAsmUntrustedInput
+            | Self::UnsafeExternStaticMutAlias
+            | Self::EbpfUncheckedMapLookupDeref
+            | Self::NoStdPanicInInterruptHandler
+            | Self::AtomicRelaxedLockSyncBug
+            | Self::ManuallyDropDoubleDropOrLeak
+            | Self::BoxOrArcFromRawDoubleFree
+            | Self::StrFromUtf8UncheckedUntrusted
+            | Self::NonZeroOrUnreachableUncheckedTainted
+            | Self::PtrCopyNonoverlappingOverlapUb => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
@@ -1265,7 +1448,8 @@ impl RuleId {
             | Self::ZipUncheckedDecompressedSize
             | Self::PathNullByteInjection
             | Self::PrivateKeyWorldReadablePerms
-            | Self::UntrustedPickleDeser => "FS & Deser",
+            | Self::UntrustedPickleDeser
+            | Self::WasiPreopenRootDirEscape => "FS & Deser",
             Self::Ssrf
             | Self::OpenRedirect
             | Self::PermissiveCors
@@ -1287,11 +1471,16 @@ impl RuleId {
             | Self::IncompleteIpv4OnlySsrfCheck
             | Self::DirectoryListingEnabled
             | Self::WebFrameworkWildcardCors
-            | Self::WebStaticDirRootExposure => "Web & Network",
+            | Self::WebStaticDirRootExposure
+            | Self::AsyncGraphqlIntrospectionInProd => "Web & Network",
             Self::KubernetesPrivilegedContainer
             | Self::DockerPrivilegedOrSockMount
             | Self::S3PublicBucketAcl
-            | Self::HardcodedCloudCredentials => "Cloud & Infra",
+            | Self::HardcodedCloudCredentials
+            | Self::KubeRbacWildcardPrivilege
+            | Self::KubePodHostNetworkOrHostPath
+            | Self::AwsS3PresignedUrlExcessiveExpiry
+            | Self::AwsSdkTlsVerificationDisabled => "Cloud & Infra",
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::DisabledBodyLimit
@@ -1318,7 +1507,14 @@ impl RuleId {
             | Self::CatastrophicRegexLiteral
             | Self::WebFrameworkBodyLimitDisabled
             | Self::UnboundedPaginationLimit
-            | Self::UnboundedMultipartUploadLoop => "Async & DoS",
+            | Self::UnboundedMultipartUploadLoop
+            | Self::WasmtimeNoFuelOrEpochLimit
+            | Self::WasmUnboundedLinearMemory
+            | Self::AsyncGraphqlMissingDepthOrComplexityLimit
+            | Self::TonicMissingMaxDecodingMessageSize
+            | Self::SqlxPoolUnboundedMaxConnections
+            | Self::MemForgetMutexGuardDeadlock
+            | Self::ThreadLocalRefCellBorrowAcrossAwait => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
@@ -1326,7 +1522,8 @@ impl RuleId {
             | Self::ErrorDebugLeakInResponse
             | Self::SecretInQueryParam
             | Self::BacktraceExposureInResponse
-            | Self::SensitivePiiInLogs => "Secrets & PII",
+            | Self::SensitivePiiInLogs
+            | Self::PlaintextPrivateKeyFileWrite => "Secrets & PII",
             Self::McpToolCommandInjection
             | Self::SystemPromptInjection
             | Self::UnauthenticatedMcpEndpoint
@@ -1350,7 +1547,11 @@ impl RuleId {
             | Self::McpSseMissingOriginValidation
             | Self::RigAgentUnboundedMultiTurn
             | Self::RagVectorSearchUnscopedTenant
-            | Self::AiSdkHardcodedApiKeyLiteral => "AI & MCP",
+            | Self::AiSdkHardcodedApiKeyLiteral
+            | Self::AgentToolArbitraryEvalOrCodeExec
+            | Self::VectorDbFilterInjection
+            | Self::UnvalidatedModelWeightDownload
+            | Self::AgentMemoryCrossTenantLeak => "AI & MCP",
             Self::BuildScriptSupplyChain
             | Self::UnpinnedCargoDependency
             | Self::BuildScriptSecretExfil
@@ -1607,6 +1808,46 @@ impl RuleId {
             Self::CargoPatchUnpinnedOrHttpHijack => "`Cargo.toml` `[patch]` or `[replace]` redirects dependency to unpinned git, `http://` or `/tmp/` source",
             Self::AiSdkHardcodedApiKeyLiteral => "Hardcoded live API key literal passed directly to AI/LLM SDK constructor",
             Self::EnvSetVarMultithreadedUb => "`std::env::set_var` / `remove_var` mutates process environment in multithreaded/async runtime (CVE-2020-26235 UB)",
+            Self::FloatMoneyArithmetic => "IEEE-754 floating-point (`f32`/`f64`) used for financial currency or balance arithmetic",
+            Self::NonCryptoRngForKeygen => "Non-CSPRNG or user-space `thread_rng()`/`SmallRng` used for cryptographic key, nonce or salt generation",
+            Self::MissingZeroizeOnKeyStruct => "Cryptographic key or wallet seed struct lacks `Zeroize`/`ZeroizeOnDrop` scrubbing",
+            Self::JwtMissingAudOrIssValidation => "JWT validation explicitly disables audience (`validate_aud = false`) or issuer verification",
+            Self::WeakPasswordKdfParams => "Password KDF configured with weak Argon2 memory (< 16 MiB), scrypt log_n (< 14), bcrypt cost (< 10) or PBKDF2 rounds (< 100,000)",
+            Self::RustlsInsecureAlpnOrMinProtocol => "`rustls` / TLS config enables deprecated TLS 1.0/1.1 protocol version, insecure ALPN or empty verifier",
+            Self::EcdsaNoncePredictableOrReuse => "Predictable, static or reused ECDSA/Schnorr signing nonce enables private key recovery",
+            Self::RsaPkcs1v15BleichenbacherPadding => "RSA PKCS#1 v1.5 encryption/decryption padding exposes Bleichenbacher/Marvin oracle (RUSTSEC-2023-0071)",
+            Self::UncheckedArithmeticFinancialOverflow => "Wrapping or unchecked arithmetic on financial/Web3 balance, amount or token supply",
+            Self::PlaintextPrivateKeyFileWrite => "Private key, PEM or wallet seed phrase written to disk without `0o600` permissions or encryption",
+            Self::WasmtimeNoFuelOrEpochLimit => "Wasmtime/Wasmer engine or store executes untrusted guest without fuel or epoch interruption limit",
+            Self::WasiPreopenRootDirEscape => "WASI `preopened_dir` / `preopen_dir` mounts tainted host path or broad host directory",
+            Self::WasmUnboundedLinearMemory => "WASM guest linear memory configured without `ResourceLimiter` or maximum page cap",
+            Self::UnsafeMmioUnboundedOffset => "`ptr::read_volatile`/`write_volatile` MMIO access uses tainted or unbounded register offset",
+            Self::InlineAsmUntrustedInput => "Inline assembly (`asm!`) receives untrusted runtime input operand",
+            Self::UnsafeExternStaticMutAlias => "`static mut` or `extern` mutable static aliased across async/thread boundary without synchronization",
+            Self::EbpfUncheckedMapLookupDeref => "eBPF map lookup pointer dereferenced or unwrapped without dominating null/bounds check",
+            Self::NoStdPanicInInterruptHandler => "Panicking `.unwrap()`/`expect()`/`panic!()` called inside `no_std` interrupt or exception handler",
+            Self::AsyncGraphqlMissingDepthOrComplexityLimit => "`async-graphql` schema constructed without depth or complexity limit (nested query DoS)",
+            Self::AsyncGraphqlIntrospectionInProd => "`async-graphql` GraphiQL/Playground or introspection exposed in production without dev/auth guard",
+            Self::TonicMissingMaxDecodingMessageSize => "Tonic gRPC service lacks `.max_decoding_message_size(...)` or sets unbounded limit",
+            Self::TonicReflectionUnauthenticated => "Tonic gRPC reflection service exposed without authentication interceptor or dev guard",
+            Self::KubeRbacWildcardPrivilege => "Kubernetes RBAC `PolicyRule` grants wildcard `*` verbs/resources or binds `cluster-admin`",
+            Self::KubePodHostNetworkOrHostPath => "Kubernetes pod mounts `host_path` volume, shares host PID/IPC namespace or runs as root UID 0",
+            Self::AwsS3PresignedUrlExcessiveExpiry => "AWS S3 presigned URL expiration exceeds 24 hours (86,400 seconds)",
+            Self::AwsSdkTlsVerificationDisabled => "AWS SDK configured with cleartext remote `http://` endpoint or disabled TLS verification",
+            Self::SqlxPoolUnboundedMaxConnections => "SQLx/async DB pool configured with excessive `max_connections` (> 500) or unbounded timeout",
+            Self::UnboundedRegexOrGlobInput => "Untrusted input flows into glob or regex filesystem pattern (`glob`/`wax`/`globset`)",
+            Self::AtomicRelaxedLockSyncBug => "Atomic lock/spinlock/flag synchronization uses `Ordering::Relaxed` instead of `Acquire`/`Release`",
+            Self::ManuallyDropDoubleDropOrLeak => "`ManuallyDrop::drop` invoked multiple times, used after drop or leaked in handler",
+            Self::BoxOrArcFromRawDoubleFree => "`Box::from_raw`/`Arc::from_raw`/`Rc::from_raw` called on borrowed or non-`into_raw` pointer (double-free UB)",
+            Self::StrFromUtf8UncheckedUntrusted => "Unchecked UTF-8 conversion (`from_utf8_unchecked`/`to_str_unchecked`) on untrusted network or file bytes",
+            Self::NonZeroOrUnreachableUncheckedTainted => "`NonZero*::new_unchecked`, `unreachable_unchecked` or `get_unchecked` called on tainted input",
+            Self::PtrCopyNonoverlappingOverlapUb => "`ptr::copy_nonoverlapping` invoked with source and destination derived from same buffer (overlap UB)",
+            Self::MemForgetMutexGuardDeadlock => "`mem::forget` called on `MutexGuard`/`RwLockGuard` permanently deadlocking the lock",
+            Self::ThreadLocalRefCellBorrowAcrossAwait => "`RefCell` / `thread_local!` borrow guard held across `.await` risks runtime `BorrowMutError` panic",
+            Self::AgentToolArbitraryEvalOrCodeExec => "LLM or AI agent output executed in unsandboxed script/WASM eval engine (`rhai`/`mlua`/`boa`/`deno_core`)",
+            Self::VectorDbFilterInjection => "String-formatted filter expression from untrusted input passed to vector DB (`lancedb`/`qdrant`/`meilisearch`)",
+            Self::UnvalidatedModelWeightDownload => "ML model weight file (`.gguf`/`.safetensors`/`.onnx`) downloaded over HTTP or without SHA-256 verification",
+            Self::AgentMemoryCrossTenantLeak => "Shared global AI agent conversation memory accessed in handler without tenant or session scoping",
         }
     }
 
@@ -1686,7 +1927,24 @@ impl RuleId {
             | Self::BuildScriptShellOrExecDownload
             | Self::ProcMacroHostFsWriteOrSecretRead
             | Self::AiSdkHardcodedApiKeyLiteral
-            | Self::EnvSetVarMultithreadedUb => Severity::Critical,
+            | Self::EnvSetVarMultithreadedUb
+            | Self::NonCryptoRngForKeygen
+            | Self::RustlsInsecureAlpnOrMinProtocol
+            | Self::EcdsaNoncePredictableOrReuse
+            | Self::WasiPreopenRootDirEscape
+            | Self::UnsafeMmioUnboundedOffset
+            | Self::InlineAsmUntrustedInput
+            | Self::UnsafeExternStaticMutAlias
+            | Self::EbpfUncheckedMapLookupDeref
+            | Self::KubeRbacWildcardPrivilege
+            | Self::KubePodHostNetworkOrHostPath
+            | Self::AwsSdkTlsVerificationDisabled
+            | Self::ManuallyDropDoubleDropOrLeak
+            | Self::BoxOrArcFromRawDoubleFree
+            | Self::StrFromUtf8UncheckedUntrusted
+            | Self::NonZeroOrUnreachableUncheckedTainted
+            | Self::PtrCopyNonoverlappingOverlapUb
+            | Self::AgentToolArbitraryEvalOrCodeExec => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -1811,7 +2069,27 @@ impl RuleId {
             | Self::RagVectorSearchUnscopedTenant
             | Self::PinNewUncheckedStackMoveUb
             | Self::UnsafeSendSyncRawPtrStruct
-            | Self::CargoPatchUnpinnedOrHttpHijack => Severity::High,
+            | Self::CargoPatchUnpinnedOrHttpHijack
+            | Self::FloatMoneyArithmetic
+            | Self::MissingZeroizeOnKeyStruct
+            | Self::JwtMissingAudOrIssValidation
+            | Self::WeakPasswordKdfParams
+            | Self::RsaPkcs1v15BleichenbacherPadding
+            | Self::UncheckedArithmeticFinancialOverflow
+            | Self::PlaintextPrivateKeyFileWrite
+            | Self::WasmtimeNoFuelOrEpochLimit
+            | Self::WasmUnboundedLinearMemory
+            | Self::NoStdPanicInInterruptHandler
+            | Self::AsyncGraphqlMissingDepthOrComplexityLimit
+            | Self::TonicMissingMaxDecodingMessageSize
+            | Self::TonicReflectionUnauthenticated
+            | Self::UnboundedRegexOrGlobInput
+            | Self::AtomicRelaxedLockSyncBug
+            | Self::MemForgetMutexGuardDeadlock
+            | Self::ThreadLocalRefCellBorrowAcrossAwait
+            | Self::VectorDbFilterInjection
+            | Self::UnvalidatedModelWeightDownload
+            | Self::AgentMemoryCrossTenantLeak => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
@@ -1852,7 +2130,10 @@ impl RuleId {
             | Self::UnboundedPaginationLimit
             | Self::UnboundedMultipartUploadLoop
             | Self::RedisCleartextRemoteConnection
-            | Self::RigAgentUnboundedMultiTurn => Severity::Medium,
+            | Self::RigAgentUnboundedMultiTurn
+            | Self::AsyncGraphqlIntrospectionInProd
+            | Self::AwsS3PresignedUrlExcessiveExpiry
+            | Self::SqlxPoolUnboundedMaxConnections => Severity::Medium,
         }
     }
 
@@ -1930,6 +2211,15 @@ impl RuleId {
             Self::OnnxCustomOpsLibraryExec => TaintMask::MODEL.union(TaintMask::PATH),
             Self::McpStdioTransportCommandInjection => TaintMask::CMD.union(TaintMask::MCP_TOOL),
             Self::McpResourceReadUnvalidatedUri => TaintMask::MCP_TOOL,
+            Self::WasiPreopenRootDirEscape => TaintMask::PATH.union(TaintMask::WASM),
+            Self::UnsafeMmioUnboundedOffset => TaintMask::UNSAFE_MEM,
+            Self::InlineAsmUntrustedInput => TaintMask::UNSAFE_MEM.union(TaintMask::CMD),
+            Self::UnboundedRegexOrGlobInput => TaintMask::PATH.union(TaintMask::REGEX),
+            Self::StrFromUtf8UncheckedUntrusted => TaintMask::UNSAFE_MEM,
+            Self::NonZeroOrUnreachableUncheckedTainted => TaintMask::UNSAFE_MEM.union(TaintMask::PANIC),
+            Self::AgentToolArbitraryEvalOrCodeExec => TaintMask::LLM_OUT.union(TaintMask::MCP_TOOL),
+            Self::VectorDbFilterInjection => TaintMask::NOSQL.union(TaintMask::SQLI).union(TaintMask::EXPR),
+            Self::UnvalidatedModelWeightDownload => TaintMask::SSRF.union(TaintMask::MODEL),
             _ => TaintMask::EMPTY,
         }
     }

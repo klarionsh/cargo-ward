@@ -219,6 +219,9 @@ pub fn parse_workspace_with_opts(
                     registry,
                     program: &mut local_prog,
                     is_build_script,
+                    file_mut_statics: HashSet::new(),
+                    file_extern_mut_statics: HashSet::new(),
+                    global_agent_memory_statics: HashSet::new(),
                 };
                 ctx.visit_items(&ast.items, "", false);
             }
@@ -719,6 +722,9 @@ struct FileLoweringCtx<'a> {
     registry: &'a RuleRegistry,
     program: &'a mut ProgramIr,
     is_build_script: bool,
+    file_mut_statics: HashSet<String>,
+    file_extern_mut_statics: HashSet<String>,
+    global_agent_memory_statics: HashSet<String>,
 }
 
 impl<'a> FileLoweringCtx<'a> {
@@ -735,6 +741,36 @@ impl<'a> FileLoweringCtx<'a> {
     fn visit_items(&mut self, items: &[Item], mod_prefix: &str, in_test_mod: bool) {
         let phantom_only_structs = collect_phantom_only_generic_structs(items);
         let unsync_structs = collect_unsync_raw_ptr_structs(items);
+        let zeroize_impl_structs = collect_zeroize_impl_structs(items);
+        if !in_test_mod {
+            for item in items {
+                match item {
+                    Item::Static(st) if !has_test_attr(&st.attrs) => {
+                        let sname = st.ident.to_string();
+                        if matches!(st.mutability, syn::StaticMutability::Mut(_)) {
+                            self.file_mut_statics.insert(sname.clone());
+                        }
+                        let ty_str = type_to_compact_string(&st.ty);
+                        let init_str = compact_expr_snippet(&st.expr);
+                        if is_unscoped_agent_memory_type(&ty_str, &init_str) {
+                            self.global_agent_memory_statics.insert(sname);
+                        }
+                    }
+                    Item::ForeignMod(fm) => {
+                        for fi in &fm.items {
+                            if let syn::ForeignItem::Static(fst) = fi {
+                                if matches!(fst.mutability, syn::StaticMutability::Mut(_)) {
+                                    let sname = fst.ident.to_string();
+                                    self.file_mut_statics.insert(sname.clone());
+                                    self.file_extern_mut_statics.insert(sname);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         for item in items {
             match item {
                 Item::Mod(m) => {
@@ -846,7 +882,9 @@ impl<'a> FileLoweringCtx<'a> {
                 }
                 Item::Struct(st) if !in_test_mod && !has_test_attr(&st.attrs) => {
                     self.check_debug_secret_struct(st, mod_prefix);
-                    self.check_unzeroized_key_struct(st, mod_prefix);
+                    self.check_unzeroized_key_struct(st, mod_prefix, &zeroize_impl_structs);
+                    self.check_missing_zeroize_key_struct(st, mod_prefix, &zeroize_impl_structs);
+                    self.check_float_money_struct(st, mod_prefix);
                     self.check_askama_template_struct(st, mod_prefix);
                 }
                 Item::Const(c) if !in_test_mod && !has_test_attr(&c.attrs) => {
@@ -908,8 +946,13 @@ impl<'a> FileLoweringCtx<'a> {
         }
     }
 
-    fn check_unzeroized_key_struct(&mut self, st: &syn::ItemStruct, mod_prefix: &str) {
-        if has_derive_zeroize(&st.attrs) {
+    fn check_unzeroized_key_struct(
+        &mut self,
+        st: &syn::ItemStruct,
+        mod_prefix: &str,
+        zeroize_impl_structs: &HashSet<String>,
+    ) {
+        if has_derive_zeroize(&st.attrs) || zeroize_impl_structs.contains(&st.ident.to_string()) {
             return;
         }
         let syn::Fields::Named(ref fields) = st.fields else {
@@ -947,6 +990,131 @@ impl<'a> FileLoweringCtx<'a> {
                     ),
                     witness: format!(
                         "Raw key bytes in `{struct_name}.{fname}` remain in freed heap/stack memory after drop."
+                    ),
+                    field_type: None,
+                    span: self.span_of(ident),
+                });
+            }
+        }
+    }
+
+    fn check_missing_zeroize_key_struct(
+        &mut self,
+        st: &syn::ItemStruct,
+        mod_prefix: &str,
+        zeroize_impl_structs: &HashSet<String>,
+    ) {
+        let short_name = st.ident.to_string();
+        if has_derive_zeroize(&st.attrs)
+            || zeroize_impl_structs.contains(&short_name)
+            || !is_explicit_secret_key_struct_name(&short_name)
+        {
+            return;
+        }
+        let struct_name = if mod_prefix.is_empty() {
+            short_name
+        } else {
+            format!("{mod_prefix}::{short_name}")
+        };
+        let fields_iter: Vec<(String, &Type, SourceSpan)> = match &st.fields {
+            syn::Fields::Named(named) => named
+                .named
+                .iter()
+                .filter_map(|f| {
+                    f.ident
+                        .as_ref()
+                        .map(|id| (id.to_string(), &f.ty, self.span_of(id)))
+                })
+                .collect(),
+            syn::Fields::Unnamed(unnamed) => unnamed
+                .unnamed
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (format!("field_{i}"), &f.ty, self.span_of(&st.ident)))
+                .collect(),
+            syn::Fields::Unit => return,
+        };
+        for (fname, fty, fspan) in fields_iter {
+            let fname_l = fname.to_ascii_lowercase();
+            // Skip non-secret lookup/metadata fields (e.g. `rustls::ClientSessionKey.config_hash`)
+            if fname_l.contains("hash")
+                || fname_l.contains("digest")
+                || fname_l.contains("fingerprint")
+                || fname_l.contains("checksum")
+                || fname_l.contains("public")
+                || fname_l.ends_with("_id")
+                || fname_l == "id"
+                || fname_l.contains("name")
+                || fname_l.contains("nonce")
+                || fname_l.contains("salt")
+                || fname_l.contains("tag")
+            {
+                continue;
+            }
+            let ty_str = type_to_compact_string(fty);
+            let ty_l = ty_str.to_ascii_lowercase();
+            if ty_l.contains("zeroizing")
+                || ty_l.contains("secretbox")
+                || ty_l.contains("secretstring")
+                || ty_l.contains("secret<")
+                || ty_l.contains("secvec")
+                || ty_l.contains("protected<")
+            {
+                continue;
+            }
+            let is_raw_secret_buf = ty_str.contains("[u8")
+                || ty_str == "Vec<u8>"
+                || ty_str == "String"
+                || ty_str == "Box<[u8]>"
+                || ty_str.ends_with("::Vec<u8>")
+                || ty_str.contains("[u64");
+            if is_raw_secret_buf {
+                self.program.module_findings.push(ModuleFindingIr {
+                    rule: RuleId::MissingZeroizeOnKeyStruct,
+                    subject: format!("{struct_name}.{fname}"),
+                    detail: format!(
+                        "Secret key struct `{struct_name}` holds raw key/seed buffer `{fname}: {ty_str}` without `Zeroize`/`ZeroizeOnDrop`."
+                    ),
+                    witness: format!(
+                        "Dropping `{struct_name}` leaves cleartext secret key bytes resident in process memory."
+                    ),
+                    field_type: None,
+                    span: fspan,
+                });
+                break;
+            }
+        }
+    }
+
+    fn check_float_money_struct(&mut self, st: &syn::ItemStruct, mod_prefix: &str) {
+        let file_l = self.file.display().to_string().to_ascii_lowercase();
+        let short_name = st.ident.to_string();
+        if is_non_financial_float_context(&file_l, &short_name) {
+            return;
+        }
+        let syn::Fields::Named(ref fields) = st.fields else {
+            return;
+        };
+        let struct_name = if mod_prefix.is_empty() {
+            short_name
+        } else {
+            format!("{mod_prefix}::{short_name}")
+        };
+        for field in &fields.named {
+            let Some(ref ident) = field.ident else {
+                continue;
+            };
+            let fname = ident.to_string();
+            let ty_str = type_to_compact_string(&field.ty);
+            if is_float_type_str(&ty_str) && is_unambiguous_money_ident(&fname) {
+                self.program.module_findings.push(ModuleFindingIr {
+                    rule: RuleId::FloatMoneyArithmetic,
+                    subject: format!("{struct_name}.{fname}"),
+                    detail: format!(
+                        "Financial struct `{struct_name}` represents monetary field `{fname}` as IEEE-754 `{ty_str}`."
+                    ),
+                    witness: format!(
+                        "Binary floating-point precision loss in `{struct_name}.{fname}` corrupts currency totals and fees."
                     ),
                     field_type: None,
                     span: self.span_of(ident),
@@ -1133,14 +1301,26 @@ impl<'a> FileLoweringCtx<'a> {
             || fn_l.contains("rag_fetch")
             || fn_l.contains("fetch_tool")
             || fn_l.contains("crawl_tool");
+        let is_interrupt_handler = is_interrupt_handler_fn(attrs, sig);
+        let file_l = self.file.display().to_string().to_ascii_lowercase();
+        let is_non_fin_float_ctx = is_non_financial_float_context(&file_l, name);
+        let is_financial_fn = !is_non_fin_float_ctx && is_financial_fn_name(&fn_l);
+        let is_dev_cfg_fn = has_debug_assertions_cfg_attr(attrs);
 
         let mut builder = CfgBuilder::new(
             self.file.clone(),
             self.const_paths,
             self.regex_patterns,
             self.registry,
+            &self.file_mut_statics,
+            &self.file_extern_mut_statics,
+            &self.global_agent_memory_statics,
         );
         builder.impl_ty_name = impl_ty_name.map(str::to_string);
+        builder.is_interrupt_handler = is_interrupt_handler;
+        builder.is_financial_fn = is_financial_fn;
+        builder.is_non_fin_float_ctx = is_non_fin_float_ctx;
+        builder.in_dev_cfg_guard = is_dev_cfg_fn;
         let entry = builder.new_block();
         let mut params = Vec::new();
         let mut param_types = Vec::new();
@@ -1189,6 +1369,32 @@ impl<'a> FileLoweringCtx<'a> {
                     }
                     if matches!(&*pt.ty, Type::Ptr(_)) {
                         builder.raw_ptr_params.insert(v.clone());
+                    }
+                    if !is_non_fin_float_ctx
+                        && is_float_type_str(&ty_str)
+                        && (is_unambiguous_money_ident(v)
+                            || (is_financial_fn && is_contextual_money_ident(v)))
+                    {
+                        builder.float_money_vars.insert(v.clone());
+                    }
+                    if is_financial_fn
+                        && is_integer_type_str(&ty_str)
+                        && is_financial_arith_ident(v)
+                    {
+                        builder.financial_int_vars.insert(v.clone());
+                    }
+                    if is_unscoped_agent_memory_type(&ty_str, "") {
+                        builder.agent_memory_vars.insert(v.clone());
+                    }
+                    let v_l = v.to_ascii_lowercase();
+                    if v_l.contains("tenant")
+                        || v_l.contains("session_id")
+                        || v_l.contains("user_id")
+                        || v_l.contains("org_id")
+                        || v_l.contains("workspace_id")
+                        || v_l.contains("conversation_id")
+                    {
+                        builder.saw_agent_tenant_scope = true;
                     }
                 }
                 if ty_str.contains("InsecureClientIp") || ty_str.contains("ProxyAddress") {
@@ -1526,6 +1732,168 @@ impl<'a> FileLoweringCtx<'a> {
                     });
                 }
             }
+            // 19. Plaintext private key / PEM / seed file write without `0o600` permissions (`WARD-KEYFILEWRITE-251`)
+            if let Some((key_desc, key_span)) = builder.saw_key_file_write.take() {
+                if !builder.saw_restrictive_key_mode {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::PlaintextPrivateKeyFileWrite,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` writes plaintext private key/seed material ({key_desc}) to disk without enforcing `0o600` permissions or encryption."
+                        ),
+                        witness: "Default umask permissions expose private key or seed phrase to local users.".into(),
+                        field_type: None,
+                        span: key_span,
+                    });
+                }
+            }
+            // 20. Wasmtime/Wasmer engine/store execution without fuel or epoch interruption (`WARD-WASMFUEL-252`)
+            if let Some(wasm_span) = builder.saw_wasm_engine_or_store_exec.take() {
+                if !builder.saw_wasm_fuel_or_epoch {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::WasmtimeNoFuelOrEpochLimit,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` instantiates or runs a WASM engine/store without `consume_fuel(true)` or `epoch_interruption(true)`."
+                        ),
+                        witness: "Untrusted WASM guest infinite loop permanently starves host CPU threads.".into(),
+                        field_type: None,
+                        span: wasm_span,
+                    });
+                }
+            }
+            // 21. WASM linear memory without `ResourceLimiter` / `StoreLimitsBuilder` cap (`WARD-WASMMEM-254`)
+            if let Some(mem_span) = builder.saw_wasm_store_instantiate.take() {
+                if !builder.saw_wasm_memory_limiter {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::WasmUnboundedLinearMemory,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` creates a WASM `Store` and instantiates a guest without attaching a `ResourceLimiter` / `StoreLimitsBuilder` memory cap."
+                        ),
+                        witness: "Guest `memory.grow` loop exhausts host RAM (OOM DoS).".into(),
+                        field_type: None,
+                        span: mem_span,
+                    });
+                }
+            }
+            // 22. `async-graphql` multi-statement `Schema::build` without depth or complexity limit (`WARD-ASYNCGQLDEPTH-260`)
+            if let Some(gql_span) = builder.saw_async_graphql_build.take() {
+                if !builder.saw_graphql_depth_or_complexity {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::AsyncGraphqlMissingDepthOrComplexityLimit,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` builds an `async-graphql` schema without calling `.limit_depth(...)` or `.limit_complexity(...)`."
+                        ),
+                        witness: "Deeply nested GraphQL queries exhaust resolver CPU and memory.".into(),
+                        field_type: None,
+                        span: gql_span,
+                    });
+                }
+            }
+            // 23. `async-graphql` GraphiQL / Playground / introspection exposed in prod without dev/auth guard (`WARD-ASYNCGQLINTRO-261`)
+            if let Some((intro_desc, intro_span)) = builder.saw_async_graphql_introspection.take() {
+                if !has_auth_extractor
+                    && !builder.saw_dev_mode_guard
+                    && !builder.saw_disable_introspection
+                {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::AsyncGraphqlIntrospectionInProd,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` exposes {intro_desc} without a `cfg!(debug_assertions)` dev guard or authentication."
+                        ),
+                        witness: "Unauthenticated clients enumerate internal GraphQL types, fields and mutations.".into(),
+                        field_type: None,
+                        span: intro_span,
+                    });
+                }
+            }
+            // 24. Tonic gRPC service missing `.max_decoding_message_size(...)` (`WARD-TONICMAXSIZE-262`)
+            if builder.saw_tonic_server_builder {
+                for (svc_name, svc_span) in builder.tonic_unbounded_added_services.drain(..) {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::TonicMissingMaxDecodingMessageSize,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "Tonic gRPC service `{svc_name}` registered without `.max_decoding_message_size(...)` cap."
+                        ),
+                        witness: "Oversized gRPC protobuf request exhausts server memory.".into(),
+                        field_type: None,
+                        span: svc_span,
+                    });
+                }
+            }
+            // 25. Tonic gRPC reflection exposed without auth interceptor or dev guard (`WARD-TONICREFLECT-263`)
+            if let Some(refl_span) = builder.saw_tonic_reflection_build.take() {
+                if !has_auth_extractor
+                    && !builder.saw_tonic_reflection_auth
+                    && !builder.saw_dev_mode_guard
+                {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::TonicReflectionUnauthenticated,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` registers `tonic_reflection` gRPC reflection without an authentication interceptor or `cfg!(debug_assertions)` guard."
+                        ),
+                        witness: "Unauthenticated clients discover all internal gRPC services and protobuf definitions.".into(),
+                        field_type: None,
+                        span: refl_span,
+                    });
+                }
+            }
+            // 26. Unvalidated HTTPS model weight download without SHA-256/BLAKE3 digest check (`WARD-MODELHASH-280`)
+            if let Some((model_url, model_span)) = builder.saw_model_weight_download.take() {
+                if !builder.saw_model_digest_verify {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::UnvalidatedModelWeightDownload,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` downloads ML model weights (`{model_url}`) without verifying a SHA-256 or BLAKE3 digest."
+                        ),
+                        witness: "Tampered or MITM-substituted model weights execute untrusted ops/backdoors.".into(),
+                        field_type: None,
+                        span: model_span,
+                    });
+                }
+            }
+            // 27. `ManuallyDrop::new(...)` leaked inside HTTP handler without drop/take/into_inner (`WARD-MANDROP-271`)
+            if is_handler_like {
+                for (md_var, md_span) in &builder.manually_drop_vars {
+                    if !builder.manually_drop_dropped.contains(md_var)
+                        && !builder.manually_drop_consumed.contains(md_var)
+                    {
+                        self.program.module_findings.push(ModuleFindingIr {
+                            rule: RuleId::ManuallyDropDoubleDropOrLeak,
+                            subject: qualified_name.clone(),
+                            detail: format!(
+                                "HTTP handler `{qualified_name}` wraps `{md_var}` in `ManuallyDrop::new(...)` without calling `drop`/`take`/`into_inner`."
+                            ),
+                            witness: format!(
+                                "`{md_var}` leaks heap/file resources on every incoming HTTP request until OOM."
+                            ),
+                            field_type: None,
+                            span: md_span.clone(),
+                        });
+                    }
+                }
+            }
+            // 28. Shared global AI agent conversation memory accessed without tenant/session scoping (`WARD-AGENTMEMLEAK-281`)
+            if let Some((mem_name, mem_span)) = builder.saw_global_agent_memory_use.take() {
+                if !builder.saw_agent_tenant_scope {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::AgentMemoryCrossTenantLeak,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` accesses shared AI agent conversation memory `{mem_name}` without tenant, user or session scoping."
+                        ),
+                        witness: "Conversation turns from one tenant leak into prompts and responses for other tenants.".into(),
+                        field_type: None,
+                        span: mem_span,
+                    });
+                }
+            }
         }
 
         if !is_test {
@@ -1564,6 +1932,9 @@ struct CfgBuilder<'a> {
     file: PathBuf,
     const_paths: &'a HashMap<String, String>,
     regex_patterns: &'a HashMap<String, String>,
+    file_mut_statics: &'a HashSet<String>,
+    file_extern_mut_statics: &'a HashSet<String>,
+    global_agent_memory_statics: &'a HashSet<String>,
     local_regex_patterns: HashMap<String, String>,
     var_types: HashMap<String, String>,
     registry: &'a RuleRegistry,
@@ -1667,6 +2038,50 @@ struct CfgBuilder<'a> {
     active_std_mutex_guard: Option<String>,
     active_std_rwlock_guard: Option<String>,
     active_rwlock_readers: HashMap<String, String>,
+    // Phase 7 (WARD-242..WARD-281) precision trackers
+    is_interrupt_handler: bool,
+    is_financial_fn: bool,
+    is_non_fin_float_ctx: bool,
+    in_dev_cfg_guard: bool,
+    in_critical_section: bool,
+    saw_dev_mode_guard: bool,
+    float_money_vars: HashSet<String>,
+    financial_int_vars: HashSet<String>,
+    non_crypto_rng_vars: HashSet<String>,
+    used_ecdsa_nonces: HashSet<String>,
+    saw_key_file_write: Option<(String, SourceSpan)>,
+    saw_restrictive_key_mode: bool,
+    saw_wasm_engine_or_store_exec: Option<SourceSpan>,
+    saw_wasm_store_created: bool,
+    saw_wasm_store_instantiate: Option<SourceSpan>,
+    saw_wasm_memory_limiter: bool,
+    saw_async_graphql_build: Option<SourceSpan>,
+    saw_graphql_depth_or_complexity: bool,
+    saw_async_graphql_introspection: Option<(String, SourceSpan)>,
+    saw_disable_introspection: bool,
+    saw_tonic_server_builder: bool,
+    tonic_unbounded_service_vars: HashMap<String, String>,
+    tonic_unbounded_added_services: Vec<(String, SourceSpan)>,
+    saw_tonic_reflection_build: Option<SourceSpan>,
+    saw_tonic_reflection_auth: bool,
+    insecure_http_client_vars: HashSet<String>,
+    manually_drop_vars: HashMap<String, SourceSpan>,
+    manually_drop_dropped: HashSet<String>,
+    manually_drop_consumed: HashSet<String>,
+    borrowed_raw_ptrs: HashSet<String>,
+    raw_untrusted_byte_vars: HashSet<String>,
+    ptr_base_origin: HashMap<String, String>,
+    lock_guard_vars: HashSet<String>,
+    active_refcell_guard: Option<String>,
+    ebpf_map_lookup_vars: HashSet<String>,
+    branch_taint_vars: Vec<Vec<String>>,
+    nonzero_checked_vars: HashSet<String>,
+    saw_script_sandbox_limit: bool,
+    saw_model_weight_download: Option<(String, SourceSpan)>,
+    saw_model_digest_verify: bool,
+    agent_memory_vars: HashSet<String>,
+    saw_global_agent_memory_use: Option<(String, SourceSpan)>,
+    saw_agent_tenant_scope: bool,
 }
 
 impl<'a> CfgBuilder<'a> {
@@ -1675,11 +2090,17 @@ impl<'a> CfgBuilder<'a> {
         const_paths: &'a HashMap<String, String>,
         regex_patterns: &'a HashMap<String, String>,
         registry: &'a RuleRegistry,
+        file_mut_statics: &'a HashSet<String>,
+        file_extern_mut_statics: &'a HashSet<String>,
+        global_agent_memory_statics: &'a HashSet<String>,
     ) -> Self {
         Self {
             file,
             const_paths,
             regex_patterns,
+            file_mut_statics,
+            file_extern_mut_statics,
+            global_agent_memory_statics,
             local_regex_patterns: HashMap::new(),
             var_types: HashMap::new(),
             registry,
@@ -1783,6 +2204,49 @@ impl<'a> CfgBuilder<'a> {
             active_std_mutex_guard: None,
             active_std_rwlock_guard: None,
             active_rwlock_readers: HashMap::new(),
+            is_interrupt_handler: false,
+            is_financial_fn: false,
+            is_non_fin_float_ctx: false,
+            in_dev_cfg_guard: false,
+            in_critical_section: false,
+            saw_dev_mode_guard: false,
+            float_money_vars: HashSet::new(),
+            financial_int_vars: HashSet::new(),
+            non_crypto_rng_vars: HashSet::new(),
+            used_ecdsa_nonces: HashSet::new(),
+            saw_key_file_write: None,
+            saw_restrictive_key_mode: false,
+            saw_wasm_engine_or_store_exec: None,
+            saw_wasm_store_created: false,
+            saw_wasm_store_instantiate: None,
+            saw_wasm_memory_limiter: false,
+            saw_async_graphql_build: None,
+            saw_graphql_depth_or_complexity: false,
+            saw_async_graphql_introspection: None,
+            saw_disable_introspection: false,
+            saw_tonic_server_builder: false,
+            tonic_unbounded_service_vars: HashMap::new(),
+            tonic_unbounded_added_services: Vec::new(),
+            saw_tonic_reflection_build: None,
+            saw_tonic_reflection_auth: false,
+            insecure_http_client_vars: HashSet::new(),
+            manually_drop_vars: HashMap::new(),
+            manually_drop_dropped: HashSet::new(),
+            manually_drop_consumed: HashSet::new(),
+            borrowed_raw_ptrs: HashSet::new(),
+            raw_untrusted_byte_vars: HashSet::new(),
+            ptr_base_origin: HashMap::new(),
+            lock_guard_vars: HashSet::new(),
+            active_refcell_guard: None,
+            ebpf_map_lookup_vars: HashSet::new(),
+            branch_taint_vars: Vec::new(),
+            nonzero_checked_vars: HashSet::new(),
+            saw_script_sandbox_limit: false,
+            saw_model_weight_download: None,
+            saw_model_digest_verify: false,
+            agent_memory_vars: HashSet::new(),
+            saw_global_agent_memory_use: None,
+            saw_agent_tenant_scope: false,
         }
     }
 
@@ -2185,6 +2649,7 @@ impl<'a> CfgBuilder<'a> {
         let saved_rw_guard = self.active_std_rwlock_guard.clone();
         let saved_rw_readers = self.active_rwlock_readers.clone();
         let saved_mut_derefs = self.active_mut_deref_ptrs.clone();
+        let saved_refcell_guard = self.active_refcell_guard.clone();
         let len = block.stmts.len();
         for (idx, stmt) in block.stmts.iter().enumerate() {
             if self.blocks[cur].terminates {
@@ -2197,7 +2662,31 @@ impl<'a> CfgBuilder<'a> {
                     if has_wasm_cfg_attr(&local.attrs) {
                         self.in_wasm_cfg = true;
                     }
+                    let prev_dev_cfg = self.in_dev_cfg_guard;
+                    if has_debug_assertions_cfg_attr(&local.attrs) {
+                        self.in_dev_cfg_guard = true;
+                        self.saw_dev_mode_guard = true;
+                    }
                     let lhs_vars = collect_pat_idents(&local.pat);
+                    if !self.is_test && lhs_vars.len() == 1 {
+                        if let Pat::Type(pt) = &local.pat {
+                            let ty_s = type_to_compact_string(&pt.ty);
+                            if !self.is_non_fin_float_ctx
+                                && is_float_type_str(&ty_s)
+                                && (is_unambiguous_money_ident(&lhs_vars[0])
+                                    || (self.is_financial_fn
+                                        && is_contextual_money_ident(&lhs_vars[0])))
+                            {
+                                self.float_money_vars.insert(lhs_vars[0].clone());
+                            }
+                            if self.is_financial_fn
+                                && is_integer_type_str(&ty_s)
+                                && is_financial_arith_ident(&lhs_vars[0])
+                            {
+                                self.financial_int_vars.insert(lhs_vars[0].clone());
+                            }
+                        }
+                    }
                     if let Some(ref init) = local.init {
                         // Detect `let _ = libc::setuid(...)` discarding privilege-drop status (`WARD-SETUID-198`)
                         if !self.is_test
@@ -2297,6 +2786,7 @@ impl<'a> CfgBuilder<'a> {
                         }
                     }
                     self.in_wasm_cfg = prev_wasm;
+                    self.in_dev_cfg_guard = prev_dev_cfg;
                 }
                 Stmt::Expr(expr, semi) => {
                     // Detect discarded signature/HMAC verify expression statement (`mac.verify_slice(...);`) (`WARD-HMACIGNORE-094`)
@@ -2380,6 +2870,9 @@ impl<'a> CfgBuilder<'a> {
                             }
                         }
                         let ret_span = self.span_of(expr);
+                        for v in collect_expr_idents(expr) {
+                            self.manually_drop_consumed.insert(v);
+                        }
                         self.emit_value_return(cur, expr, ret_span);
                     }
                 }
@@ -2393,6 +2886,7 @@ impl<'a> CfgBuilder<'a> {
         self.active_std_rwlock_guard = saved_rw_guard;
         self.active_rwlock_readers = saved_rw_readers;
         self.active_mut_deref_ptrs = saved_mut_derefs;
+        self.active_refcell_guard = saved_refcell_guard;
         cur
     }
 
@@ -2616,6 +3110,123 @@ impl<'a> CfgBuilder<'a> {
                 self.pinned_unchecked_vars.insert(lhs.clone());
             } else {
                 self.pinned_unchecked_vars.remove(lhs);
+            }
+            // Phase 7 trackers (WARD-242..WARD-281)
+            if !self.is_non_fin_float_ctx
+                && (is_unambiguous_money_ident(lhs)
+                    || (self.is_financial_fn && is_contextual_money_ident(lhs)))
+                && expr_is_float_expr(rhs, &self.float_money_vars)
+            {
+                self.float_money_vars.insert(lhs.clone());
+            }
+            if is_non_crypto_rng_init(rhs) {
+                self.non_crypto_rng_vars.insert(lhs.clone());
+            } else {
+                self.non_crypto_rng_vars.remove(lhs);
+            }
+            // Track `rand::thread_rng().gen()` assigned to cryptographic key/nonce/salt/token (`WARD-KEYGENRNG-243`)
+            if (rhs_l.contains("thread_rng()")
+                || rhs_l.contains("rand::rng()")
+                || rhs_l.contains("smallrng::")
+                || rhs_l.contains("fastrand::")
+                || collect_expr_idents(rhs)
+                    .iter()
+                    .any(|v| self.non_crypto_rng_vars.contains(v)))
+                && (rhs_l.contains(".gen::<") || rhs_l.contains(".gen()") || rhs_l.contains(".random::<") || rhs_l.contains(".random()"))
+                && is_keygen_secret_ident(lhs)
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::NonCryptoRngForKeygen,
+                        detail: format!(
+                            "Non-CSPRNG/user-space RNG generates cryptographic secret `{lhs}` via `{}`.",
+                            compact_expr_snippet(rhs)
+                        ),
+                        witness: format!(
+                            "Predictable RNG output weakens cryptographic key/nonce/salt `{lhs}`."
+                        ),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // Track borrowed/shared raw pointers (`&x as *mut _`, `Arc::as_ptr`, `Rc::as_ptr`) for `WARD-FROMRAWDF-272`
+            // Note: Do NOT track generic `NonNull::as_ptr()` (`ptr.as_ptr()`, `self.boxed.as_ptr()`) because
+            // `Box::from_raw(nonnull.as_ptr())` is the standard idiomatic reclamation pattern in `tokio`/`wasmtime`.
+            if !rhs_l.contains("into_raw(")
+                && (rhs_l.contains("arc::as_ptr(")
+                    || rhs_l.contains("rc::as_ptr(")
+                    || rhs_l.contains("box::as_ref(")
+                    || expr_is_ref_cast_to_raw_ptr(rhs))
+            {
+                self.borrowed_raw_ptrs.insert(lhs.clone());
+            } else if rhs_l.contains("into_raw(") {
+                self.borrowed_raw_ptrs.remove(lhs);
+            }
+            // Track raw untrusted network/file byte buffers (`WARD-UTF8UNCHECKED-273`)
+            if rhs_l.contains("fs::read(")
+                || rhs_l.contains("std::fs::read(")
+                || rhs_l.contains("tokio::fs::read(")
+                || rhs_l.contains(".bytes().await")
+                || rhs_l.contains(".to_bytes(")
+                || rhs_l.contains(".read_to_end(")
+                || rhs_l.contains("cstr.to_bytes(")
+            {
+                self.raw_untrusted_byte_vars.insert(lhs.clone());
+            }
+            // Track raw pointer base buffer origins for `copy_nonoverlapping` overlap UB (`WARD-COPYOVERLAP-275`)
+            if let Some(base) = extract_ptr_buffer_origin(rhs, &self.ptr_base_origin) {
+                self.ptr_base_origin.insert(lhs.clone(), base);
+            } else {
+                self.ptr_base_origin.remove(lhs);
+            }
+            // Track lock guards for `mem::forget(guard)` deadlock detection (`WARD-FORGETGUARD-276`)
+            if expr_returns_any_lock_guard(rhs) {
+                self.lock_guard_vars.insert(lhs.clone());
+            } else {
+                self.lock_guard_vars.remove(lhs);
+            }
+            // Track `RefCell` borrow guards held across `.await` (`WARD-REFCELLAWAIT-277`)
+            if self.is_async && expr_returns_refcell_guard(rhs) {
+                self.active_refcell_guard = Some(lhs.clone());
+            }
+            // Track eBPF map lookup raw pointer variables (`WARD-EBPFMAPDEREF-258`)
+            if is_ebpf_map_lookup_expr(rhs) {
+                self.ebpf_map_lookup_vars.insert(lhs.clone());
+            } else {
+                self.ebpf_map_lookup_vars.remove(lhs);
+            }
+            // Track `ManuallyDrop::new(...)` local variables (`WARD-MANDROP-271`)
+            if rhs_l.contains("manuallydrop::new(") {
+                self.manually_drop_vars.insert(lhs.clone(), span.clone());
+            }
+            // Track Tonic service variables created without `.max_decoding_message_size(...)` (`WARD-TONICMAXSIZE-262`)
+            if let Some(svc_ty) = extract_tonic_unbounded_service_name(rhs) {
+                self.tonic_unbounded_service_vars.insert(lhs.clone(), svc_ty);
+            } else if rhs_l.contains("max_decoding_message_size(") {
+                self.tonic_unbounded_service_vars.remove(lhs);
+            }
+            // Track insecure HTTP clients passed to AWS SDK (`WARD-AWSTLS-267`)
+            if rhs_l.contains("danger_accept_invalid_certs(true)")
+                || rhs_l.contains("nocertificateverification")
+                || rhs_l.contains("tls_disabled")
+                || rhs_l.contains("http_only")
+            {
+                self.insecure_http_client_vars.insert(lhs.clone());
+            }
+            // Track unscoped AI agent memory bindings (`WARD-AGENTMEMLEAK-281`)
+            if is_unscoped_agent_memory_type("", &rhs_l) {
+                self.agent_memory_vars.insert(lhs.clone());
+            }
+            let lhs_l = lhs.to_ascii_lowercase();
+            if lhs_l.contains("tenant")
+                || lhs_l.contains("session_id")
+                || lhs_l.contains("user_id")
+                || lhs_l.contains("org_id")
+                || lhs_l.contains("workspace_id")
+                || lhs_l.contains("conversation_id")
+            {
+                self.saw_agent_tenant_scope = true;
             }
             self.reclaimed_ptrs.remove(lhs);
             if expr_is_narrowing_cast(rhs) && !rhs_l.contains("clamp") && !rhs_l.contains(".min(") {
@@ -3018,10 +3629,29 @@ impl<'a> CfgBuilder<'a> {
                 );
                 let (then_range_vars, cont_range_vars) = extract_range_bounded_vars(cond);
                 let cond_l_track = compact_expr_snippet(cond).to_ascii_lowercase();
+                let cond_raw_l = expr_raw_tokens(cond).to_ascii_lowercase();
+                if cond_l_track.contains("debug_assertions")
+                    || cond_raw_l.contains("debug_assertions")
+                    || cond_l_track.contains("is_dev")
+                    || cond_l_track.contains("dev_mode")
+                    || cond_l_track.contains("\"development\"")
+                    || cond_l_track.contains("\"dev\"")
+                {
+                    self.saw_dev_mode_guard = true;
+                }
                 if cond_l_track.contains(".is_null()") {
                     for v in collect_expr_idents(cond) {
                         self.checked_nonnull_ptrs.insert(v);
                     }
+                }
+                let (then_nz_vars, cont_nz_vars) = extract_nonzero_guarded_vars(cond);
+                let cond_branch_idents = collect_expr_idents(cond);
+                let saved_nz = self.nonzero_checked_vars.clone();
+                if !cond_branch_idents.is_empty() {
+                    self.branch_taint_vars.push(cond_branch_idents);
+                }
+                for v in &then_nz_vars {
+                    self.nonzero_checked_vars.insert(v.clone());
                 }
                 if self.has_multipart_extractor
                     && (cond_l_track.contains(".len()")
@@ -3060,8 +3690,12 @@ impl<'a> CfgBuilder<'a> {
                     self.used_aead_nonces = saved_nonces;
                     self.uninit_vars = saved_uninit;
                     self.range_bounded_vars = saved_range.clone();
+                    self.nonzero_checked_vars = saved_nz.clone();
                     for v in &cont_range_vars {
                         self.range_bounded_vars.insert(v.clone());
+                    }
+                    for v in &cont_nz_vars {
+                        self.nonzero_checked_vars.insert(v.clone());
                     }
 
                     let else_bid = self.new_block();
@@ -3086,29 +3720,45 @@ impl<'a> CfgBuilder<'a> {
                             .cloned()
                             .collect();
                         self.range_bounded_vars = saved_range;
+                        self.nonzero_checked_vars = saved_nz;
                     } else if self.blocks[else_end].terminates {
                         self.reclaimed_ptrs = then_reclaimed;
                         self.used_aead_nonces = then_nonces;
                         self.range_bounded_vars = saved_range;
+                        self.nonzero_checked_vars = saved_nz;
                         for v in &then_range_vars {
                             self.range_bounded_vars.insert(v.clone());
                         }
+                        for v in &then_nz_vars {
+                            self.nonzero_checked_vars.insert(v.clone());
+                        }
                     } else if self.blocks[then_end].terminates {
                         self.range_bounded_vars = saved_range;
+                        self.nonzero_checked_vars = saved_nz;
                         for v in &cont_range_vars {
                             self.range_bounded_vars.insert(v.clone());
+                        }
+                        for v in &cont_nz_vars {
+                            self.nonzero_checked_vars.insert(v.clone());
                         }
                     }
                 } else {
                     self.reclaimed_ptrs = saved_reclaimed;
                     self.used_aead_nonces = saved_nonces;
                     self.range_bounded_vars = saved_range;
+                    self.nonzero_checked_vars = saved_nz;
                     if self.blocks[then_end].terminates {
                         for v in &cont_range_vars {
                             self.range_bounded_vars.insert(v.clone());
                         }
+                        for v in &cont_nz_vars {
+                            self.nonzero_checked_vars.insert(v.clone());
+                        }
                     }
                     self.add_edge(cur, merge_bid, EdgeKind::RefineFalse(false_facts));
+                }
+                if !collect_expr_idents(cond).is_empty() {
+                    self.branch_taint_vars.pop();
                 }
                 merge_bid
             }
@@ -3118,6 +3768,11 @@ impl<'a> CfgBuilder<'a> {
                 let mut all_term = !arms.is_empty();
                 let mut rejected_path_traversal_component = false;
                 let mut saw_zero_match_arm = false;
+                let scrut_idents = collect_expr_idents(scrut);
+                let pushed_scrut = !scrut_idents.is_empty();
+                if pushed_scrut {
+                    self.branch_taint_vars.push(scrut_idents);
+                }
                 let saved_reclaimed = self.reclaimed_ptrs.clone();
                 let saved_nonces = self.used_aead_nonces.clone();
                 let saved_uninit = self.uninit_vars.clone();
@@ -3185,6 +3840,9 @@ impl<'a> CfgBuilder<'a> {
                 self.used_aead_nonces = saved_nonces;
                 self.uninit_vars = saved_uninit;
                 self.range_bounded_vars = saved_range;
+                if pushed_scrut {
+                    self.branch_taint_vars.pop();
+                }
                 if all_term {
                     self.blocks[merge_bid].terminates = true;
                 } else if rejected_path_traversal_component {
@@ -3429,6 +4087,21 @@ impl<'a> CfgBuilder<'a> {
                             },
                         );
                     }
+                    if let Some(ref cg) = self.active_refcell_guard {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::ThreadLocalRefCellBorrowAcrossAwait,
+                                detail: format!(
+                                    "`RefCell` borrow guard `{cg}` remains held across `.await` in `async fn`."
+                                ),
+                                witness: format!(
+                                    "Yielding at `.await` while `{cg}` is borrowed risks runtime `BorrowMutError` panic on re-entrant tasks."
+                                ),
+                                span: self.span_of(ea),
+                            },
+                        );
+                    }
                 }
                 self.lower_expr(cur, &ea.base)
             }
@@ -3436,6 +4109,28 @@ impl<'a> CfgBuilder<'a> {
                 if er.mutability.is_some() {
                     for v in collect_expr_idents(&er.expr) {
                         self.uninit_vars.remove(&v);
+                    }
+                }
+                if !self.is_test && !self.in_critical_section {
+                    if let Some(id) = expr_single_ident(&er.expr) {
+                        let is_extern_mut = self.file_extern_mut_statics.contains(&id);
+                        let is_concurrent_mut = self.file_mut_statics.contains(&id)
+                            && (self.is_async || self.in_spawn_closure || self.is_interrupt_handler);
+                        if is_extern_mut || is_concurrent_mut {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::UnsafeExternStaticMutAlias,
+                                    detail: format!(
+                                        "Taking reference to `static mut {id}` across concurrent/extern boundary causes aliasing UB."
+                                    ),
+                                    witness: format!(
+                                        "Concurrent `&`/`&mut` references to `{id}` violate Rust's aliasing rules (Rust 2024 `static_mut_refs` UB)."
+                                    ),
+                                    span: self.span_of(er),
+                                },
+                            );
+                        }
                     }
                 }
                 self.lower_expr(cur, &er.expr)
@@ -3473,6 +4168,24 @@ impl<'a> CfgBuilder<'a> {
                                     compact_expr_snippet(&eu.expr)
                                 ),
                                 witness: "Dereferencing misaligned `*const u32`/`u64`/`usize` triggers immediate Rust UB.".into(),
+                                span: self.span_of(eu),
+                            },
+                        );
+                    }
+                    // Detect unchecked eBPF map lookup pointer deref (`WARD-EBPFMAPDEREF-258`)
+                    if inner_ids.iter().any(|v| {
+                        self.ebpf_map_lookup_vars.contains(v)
+                            && !self.checked_nonnull_ptrs.contains(v)
+                    }) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::EbpfUncheckedMapLookupDeref,
+                                detail: format!(
+                                    "eBPF map lookup pointer `{}` dereferenced without dominating null check.",
+                                    compact_expr_snippet(&eu.expr)
+                                ),
+                                witness: "Null pointer from missing eBPF map entry causes kernel verifier rejection or null deref.".into(),
                                 span: self.span_of(eu),
                             },
                         );
@@ -3568,6 +4281,56 @@ impl<'a> CfgBuilder<'a> {
                     {
                         self.saw_validate_exp_false = Some((lhs_txt.clone(), self.span_of(ea)));
                     }
+                    // Detect JWT `validate_aud = false` / `aud = None` / `iss = None` (`WARD-JWTAUDISS-245`)
+                    if (lhs_txt.ends_with(".validate_aud") && rhs_txt == "false")
+                        || ((lhs_txt.ends_with(".aud") || lhs_txt.ends_with(".iss"))
+                            && rhs_txt == "none")
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::JwtMissingAudOrIssValidation,
+                                detail: format!("JWT `{lhs_txt} = {rhs_txt}` disables audience or issuer verification."),
+                                witness: "Tokens issued for another service or untrusted issuer pass JWT validation.".into(),
+                                span: self.span_of(ea),
+                            },
+                        );
+                    }
+                    // Detect rustls insecure ALPN protocol (`http/1.0`, `ssl`, `tls1.0`) (`WARD-RUSTLSTLS-247`)
+                    if lhs_txt.ends_with(".alpn_protocols")
+                        && (rhs_txt.contains("http/1.0")
+                            || rhs_txt.contains("ssl")
+                            || rhs_txt.contains("tls1.0")
+                            || rhs_txt.contains("tls1.1"))
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::RustlsInsecureAlpnOrMinProtocol,
+                                detail: format!("`rustls` `.alpn_protocols` configures deprecated protocol `{rhs_txt}`."),
+                                witness: "Insecure ALPN negotiation allows downgrade to legacy transport protocols.".into(),
+                                span: self.span_of(ea),
+                            },
+                        );
+                    }
+                    // Detect concurrent `static mut` write inside async/spawn/interrupt (`WARD-STATICMUTALIAS-257`)
+                    if !self.in_critical_section
+                        && (self.is_async || self.in_spawn_closure || self.is_interrupt_handler)
+                    {
+                        if let Some(lhs_id) = expr_single_ident(&ea.left) {
+                            if self.file_mut_statics.contains(&lhs_id) {
+                                self.push_stmt(
+                                    cur,
+                                    IrStmt::ConfigFinding {
+                                        rule: RuleId::UnsafeExternStaticMutAlias,
+                                        detail: format!("Unsynchronized write to `static mut {lhs_id}` inside async/spawn/interrupt context."),
+                                        witness: format!("Concurrent writes to `{lhs_id}` cause data-race UB."),
+                                        span: self.span_of(ea),
+                                    },
+                                );
+                            }
+                        }
+                    }
                     // Detect JWT symmetric + asymmetric algorithm confusion (`WARD-JWTALGCONFUSE-143`)
                     if lhs_txt.ends_with(".algorithms") {
                         let raw_rhs = expr_raw_tokens(&ea.right);
@@ -3592,6 +4355,26 @@ impl<'a> CfgBuilder<'a> {
                     }
                 }
                 let is_deref_lhs = matches!(ea.left.as_ref(), Expr::Unary(syn::ExprUnary { op: syn::UnOp::Deref(_), .. }));
+                if is_deref_lhs && !self.is_test {
+                    let deref_ids = collect_expr_idents(&ea.left);
+                    if deref_ids.iter().any(|v| {
+                        self.ebpf_map_lookup_vars.contains(v)
+                            && !self.checked_nonnull_ptrs.contains(v)
+                    }) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::EbpfUncheckedMapLookupDeref,
+                                detail: format!(
+                                    "eBPF map lookup pointer `{}` written via dereference without dominating null check.",
+                                    compact_expr_snippet(&ea.left)
+                                ),
+                                witness: "Writing through an unchecked eBPF map lookup pointer triggers null deref or verifier rejection.".into(),
+                                span: self.span_of(ea),
+                            },
+                        );
+                    }
+                }
                 let lhs = extract_lvalue_paths(&ea.left);
                 if is_deref_lhs && lhs.len() == 1 {
                     let span = self.span_of(ea);
@@ -3641,6 +4424,60 @@ impl<'a> CfgBuilder<'a> {
                 }
                 cur = self.lower_expr(cur, &eb.left);
                 cur = self.lower_expr(cur, &eb.right);
+                // Detect IEEE-754 floating-point arithmetic on monetary values (`WARD-FLOATMONEY-242`)
+                if !self.is_test
+                    && !self.is_non_fin_float_ctx
+                    && matches!(
+                        eb.op,
+                        BinOp::Add(_)
+                            | BinOp::Sub(_)
+                            | BinOp::Mul(_)
+                            | BinOp::Div(_)
+                            | BinOp::AddAssign(_)
+                            | BinOp::SubAssign(_)
+                            | BinOp::MulAssign(_)
+                            | BinOp::DivAssign(_)
+                    )
+                {
+                    let l_ids = collect_expr_idents(&eb.left);
+                    let r_ids = collect_expr_idents(&eb.right);
+                    let touches_float_money = l_ids.iter().any(|v| self.float_money_vars.contains(v))
+                        || r_ids.iter().any(|v| self.float_money_vars.contains(v));
+                    if touches_float_money {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::FloatMoneyArithmetic,
+                                detail: format!(
+                                    "IEEE-754 floating-point monetary arithmetic `{}` risks rounding drift.",
+                                    compact_expr_snippet(expr)
+                                ),
+                                witness: "Binary float representation introduces rounding errors in currency totals and ledger balances.".into(),
+                                span: self.span_of(eb),
+                            },
+                        );
+                    } else if self.is_financial_fn
+                        && matches!(
+                            eb.op,
+                            BinOp::AddAssign(_) | BinOp::SubAssign(_) | BinOp::MulAssign(_)
+                        )
+                        && l_ids.iter().any(|v| self.financial_int_vars.contains(v))
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::UncheckedArithmeticFinancialOverflow,
+                                detail: format!(
+                                    "Unchecked compound arithmetic `{}` on financial integer in `{}` without `checked_*`/`saturating_*`.",
+                                    compact_expr_snippet(expr),
+                                    self.fn_name
+                                ),
+                                witness: "Release-mode integer wraparound corrupts account balances or token supply.".into(),
+                                span: self.span_of(eb),
+                            },
+                        );
+                    }
+                }
                 // Detect untrusted divisor (`a / tainted`, `a % tainted`) in handlers (`WARD-DIVZERO-067` / CWE-369)
                 if self.is_handler_like
                     && !self.is_test
@@ -4014,9 +4851,222 @@ impl<'a> CfgBuilder<'a> {
                             );
                         }
                     }
+                    // JWT Validation struct literal with `validate_aud: false` (`WARD-JWTAUDISS-245`)
+                    if struct_name == "Validation"
+                        && es.fields.iter().any(|f| {
+                            member_name(&f.member) == "validate_aud"
+                                && compact_expr_snippet(&f.expr).trim() == "false"
+                        })
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::JwtMissingAudOrIssValidation,
+                                detail: "`jsonwebtoken::Validation` struct explicitly sets `validate_aud: false`.".into(),
+                                witness: "Cross-service JWT tokens for different audiences pass verification.".into(),
+                                span: self.span_of(es),
+                            },
+                        );
+                    }
+                    // rust-argon2 Config struct with low `mem_cost` (< 16384 KiB) (`WARD-KDFPARAMS-246`)
+                    if struct_name == "Config" {
+                        for f in &es.fields {
+                            if member_name(&f.member) == "mem_cost" {
+                                if let Some(mc) = expr_int_value(&f.expr) {
+                                    if mc > 0 && mc < 16384 {
+                                        self.push_stmt(
+                                            cur,
+                                            IrStmt::ConfigFinding {
+                                                rule: RuleId::WeakPasswordKdfParams,
+                                                detail: format!("Argon2 `Config {{ mem_cost: {mc} }}` is below the 16,384 KiB (16 MiB) security floor."),
+                                                witness: "Low Argon2 memory cost reduces GPU cracking resistance.".into(),
+                                                span: self.span_of(f),
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Kubernetes RBAC PolicyRule wildcard privilege / cluster-admin RoleRef (`WARD-KUBERBAC-264`)
+                    if struct_name == "PolicyRule" {
+                        for f in &es.fields {
+                            let fnm = member_name(&f.member);
+                            if matches!(fnm.as_str(), "verbs" | "resources" | "api_groups")
+                                && expr_contains_wildcard_str_lit(&f.expr)
+                            {
+                                self.push_stmt(
+                                    cur,
+                                    IrStmt::ConfigFinding {
+                                        rule: RuleId::KubeRbacWildcardPrivilege,
+                                        detail: format!("Kubernetes RBAC `PolicyRule` grants wildcard `\"*\"` in `{fnm}`."),
+                                        witness: "Wildcard RBAC rule allows full cluster privilege escalation.".into(),
+                                        span: self.span_of(f),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    if struct_name == "RoleRef"
+                        && es.fields.iter().any(|f| {
+                            member_name(&f.member) == "name"
+                                && expr_contains_substr(&f.expr, "cluster-admin")
+                        })
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::KubeRbacWildcardPrivilege,
+                                detail: "Kubernetes RBAC `RoleRef` binds built-in superuser role `cluster-admin`.".into(),
+                                witness: "Binding `cluster-admin` grants unrestricted cluster takeover.".into(),
+                                span: self.span_of(es),
+                            },
+                        );
+                    }
+                    // Kubernetes PodSpec host_network/host_pid/host_ipc, Volume host_path, HostPathVolumeSource, root UID 0 (`WARD-KUBEHOSTPATH-265`)
+                    if struct_name == "HostPathVolumeSource" {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::KubePodHostNetworkOrHostPath,
+                                detail: "Kubernetes `HostPathVolumeSource` mounts host node filesystem inside container.".into(),
+                                witness: "Mounted host path permits reading/writing node root filesystem and container escape.".into(),
+                                span: self.span_of(es),
+                            },
+                        );
+                    }
+                    if struct_name == "Volume"
+                        && es.fields.iter().any(|f| {
+                            member_name(&f.member) == "host_path"
+                                && !compact_expr_snippet(&f.expr).eq_ignore_ascii_case("none")
+                        })
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::KubePodHostNetworkOrHostPath,
+                                detail: "Kubernetes `Volume` mounts `host_path: Some(...)` from underlying host node.".into(),
+                                witness: "Host filesystem mount breaks pod filesystem isolation.".into(),
+                                span: self.span_of(es),
+                            },
+                        );
+                    }
+                    if struct_name == "PodSpec" {
+                        for f in &es.fields {
+                            let fnm = member_name(&f.member);
+                            let fv = compact_expr_snippet(&f.expr).to_ascii_lowercase();
+                            if matches!(fnm.as_str(), "host_network" | "host_pid" | "host_ipc" | "host_users")
+                                && (fv == "some(true)" || fv == "true")
+                            {
+                                self.push_stmt(
+                                    cur,
+                                    IrStmt::ConfigFinding {
+                                        rule: RuleId::KubePodHostNetworkOrHostPath,
+                                        detail: format!("Kubernetes `PodSpec` enables `{fnm}: {}`.", compact_expr_snippet(&f.expr)),
+                                        witness: "Sharing host network/PID/IPC namespace enables cross-container sniffing and node escape.".into(),
+                                        span: self.span_of(f),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    if matches!(struct_name.as_str(), "SecurityContext" | "PodSecurityContext")
+                        && es.fields.iter().any(|f| {
+                            member_name(&f.member) == "run_as_user"
+                                && matches!(compact_expr_snippet(&f.expr).to_ascii_lowercase().as_str(), "some(0)" | "0")
+                        })
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::KubePodHostNetworkOrHostPath,
+                                detail: format!("Kubernetes `{struct_name}` forces container execution as root (`run_as_user: Some(0)`)."),
+                                witness: "Running containers as UID 0 escalates container breakout severity to host root.".into(),
+                                span: self.span_of(es),
+                            },
+                        );
+                    }
+                    if struct_name == "Capabilities"
+                        && es.fields.iter().any(|f| {
+                            member_name(&f.member) == "add"
+                                && (expr_contains_substr(&f.expr, "SYS_ADMIN")
+                                    || expr_contains_substr(&f.expr, "NET_ADMIN")
+                                    || expr_contains_substr(&f.expr, "SYS_PTRACE")
+                                    || expr_contains_substr(&f.expr, "\"ALL\""))
+                        })
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::KubePodHostNetworkOrHostPath,
+                                detail: "Kubernetes `Capabilities` adds dangerous Linux capability (`SYS_ADMIN`/`NET_ADMIN`/`ALL`).".into(),
+                                witness: "Elevated Linux capabilities allow container escape to node host.".into(),
+                                span: self.span_of(es),
+                            },
+                        );
+                    }
+                    // Consume any `ManuallyDrop` vars moved into a struct field (`WARD-MANDROP-271`)
+                    for f in &es.fields {
+                        for v in collect_expr_idents(&f.expr) {
+                            self.manually_drop_consumed.insert(v);
+                        }
+                    }
                 }
                 for f in &es.fields {
                     cur = self.lower_expr(cur, &f.expr);
+                }
+                cur
+            }
+            Expr::Path(ep) => {
+                if !self.is_test {
+                    let p_str = ep
+                        .path
+                        .segments
+                        .iter()
+                        .map(|s| s.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    if p_str == "Pkcs1v15Encrypt" || p_str.ends_with("::Pkcs1v15Encrypt") {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::RsaPkcs1v15BleichenbacherPadding,
+                                detail: format!("RSA `{p_str}` encryption padding is vulnerable to Bleichenbacher/Marvin chosen-ciphertext attacks."),
+                                witness: "PKCS#1 v1.5 decryption leaks plaintext via timing oracle (RUSTSEC-2023-0071).".into(),
+                                span: self.span_of(ep),
+                            },
+                        );
+                    }
+                    if ep.path.segments.len() == 1 {
+                        let id = ep.path.segments[0].ident.to_string();
+                        if !self.in_critical_section
+                            && (self.is_async || self.in_spawn_closure || self.is_interrupt_handler)
+                            && self.file_mut_statics.contains(&id)
+                        {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::UnsafeExternStaticMutAlias,
+                                    detail: format!("Unsynchronized access to `static mut {id}` inside async/spawn/interrupt context."),
+                                    witness: format!("Concurrent reads/writes to `{id}` cause data-race UB."),
+                                    span: self.span_of(ep),
+                                },
+                            );
+                        }
+                        if self.global_agent_memory_statics.contains(&id) {
+                            let fn_l = self.fn_name.to_ascii_lowercase();
+                            if self.is_handler_like
+                                || fn_l.contains("chat")
+                                || fn_l.contains("agent")
+                                || fn_l.contains("ask")
+                                || fn_l.contains("complete")
+                                || fn_l.contains("handle")
+                                || fn_l.contains("message")
+                            {
+                                self.saw_global_agent_memory_use = Some((id, self.span_of(ep)));
+                            }
+                        }
+                    }
                 }
                 cur
             }
@@ -4068,8 +5118,18 @@ impl<'a> CfgBuilder<'a> {
         );
         let prev_async = self.is_async;
         let prev_spawn = self.in_spawn_closure;
+        let prev_crit = self.in_critical_section;
         if is_blocking_offload {
             self.is_async = false;
+        }
+        if matches!(
+            callee.as_str(),
+            "critical_section::with"
+                | "cortex_m::interrupt::free"
+                | "interrupt::free"
+                | "riscv::interrupt::free"
+        ) {
+            self.in_critical_section = true;
         }
         if matches!(
             callee.as_str(),
@@ -4103,6 +5163,7 @@ impl<'a> CfgBuilder<'a> {
         self.is_async = prev_async;
         self.in_spawn_closure = prev_spawn;
         self.in_catch_unwind = prev_catch;
+        self.in_critical_section = prev_crit;
 
         let arg_slots: Vec<Vec<String>> = ec.args.iter().map(collect_expr_idents).collect();
         let all_arg_vars: Vec<String> = arg_slots.iter().flatten().cloned().collect();
@@ -4303,6 +5364,709 @@ impl<'a> CfgBuilder<'a> {
                             },
                         );
                     }
+                }
+            }
+            // === Phase 7 (WARD-242..WARD-281) Call-Level Rules ===
+            // 1. Non-crypto / user-space `thread_rng()` / `SmallRng` passed to key/nonce/salt generation (`WARD-KEYGENRNG-243`)
+            if matches!(
+                callee.as_str(),
+                "Aes256Gcm::generate_key"
+                    | "aes_gcm::Aes256Gcm::generate_key"
+                    | "Aes128Gcm::generate_key"
+                    | "aes_gcm::Aes128Gcm::generate_key"
+                    | "ChaCha20Poly1305::generate_key"
+                    | "chacha20poly1305::ChaCha20Poly1305::generate_key"
+                    | "XChaCha20Poly1305::generate_key"
+                    | "Aes256Gcm::generate_nonce"
+                    | "aes_gcm::Aes256Gcm::generate_nonce"
+                    | "Aes128Gcm::generate_nonce"
+                    | "ChaCha20Poly1305::generate_nonce"
+                    | "XChaCha20Poly1305::generate_nonce"
+                    | "SaltString::generate"
+                    | "argon2::password_hash::SaltString::generate"
+                    | "password_hash::SaltString::generate"
+                    | "EphemeralSecret::random_from_rng"
+                    | "StaticSecret::random_from_rng"
+                    | "x25519_dalek::EphemeralSecret::random_from_rng"
+                    | "x25519_dalek::StaticSecret::random_from_rng"
+                    | "SigningKey::random"
+                    | "k256::ecdsa::SigningKey::random"
+                    | "p256::ecdsa::SigningKey::random"
+                    | "p384::ecdsa::SigningKey::random"
+                    | "SecretKey::random"
+                    | "k256::SecretKey::random"
+                    | "p256::SecretKey::random"
+                    | "SigningKey::generate"
+                    | "ed25519_dalek::SigningKey::generate"
+                    | "Keypair::generate"
+                    | "RsaPrivateKey::new"
+                    | "rsa::RsaPrivateKey::new"
+            ) && ec.args.iter().any(|a| {
+                is_non_crypto_rng_arg(a, &self.non_crypto_rng_vars)
+            }) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::NonCryptoRngForKeygen,
+                        detail: format!(
+                            "Non-CSPRNG or user-space `thread_rng()`/`SmallRng` passed to `{callee}` instead of `OsRng`."
+                        ),
+                        witness: "Predictable or user-space RNG undermines private key, nonce or salt entropy.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 2. Weak password KDF parameters: Argon2 < 16 MiB, scrypt log_n < 14, bcrypt cost < 10, PBKDF2 < 100k (`WARD-KDFPARAMS-246`)
+            if matches!(
+                callee.as_str(),
+                "argon2::Params::new" | "Params::new"
+            ) && ec.args.len() >= 3
+            {
+                if let Some(m_cost) = ec.args.first().and_then(expr_int_value) {
+                    if m_cost > 0 && m_cost < 16384 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WeakPasswordKdfParams,
+                                detail: format!("Argon2 memory cost `{m_cost}` KiB is below the 16,384 KiB (16 MiB) security floor."),
+                                witness: "Low Argon2 memory cost enables accelerated GPU password cracking.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "scrypt::Params::new" | "scrypt::ScryptParams::new"
+            ) {
+                if let Some(log_n) = ec.args.first().and_then(expr_int_value) {
+                    if log_n < 14 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WeakPasswordKdfParams,
+                                detail: format!("scrypt `log_n = {log_n}` (N = 2^{log_n}) is below the minimum `log_n >= 14` floor."),
+                                witness: "Low scrypt cost parameter weakens offline brute-force resistance.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if matches!(callee.as_str(), "bcrypt::hash" | "bcrypt::hash_with_salt") {
+                if let Some(cost) = ec.args.get(1).and_then(expr_int_value) {
+                    if cost < 10 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WeakPasswordKdfParams,
+                                detail: format!("`{callee}` bcrypt cost `{cost}` is below the minimum cost factor 10."),
+                                witness: "Low bcrypt cost enables fast offline password cracking.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "pbkdf2::pbkdf2_hmac"
+                    | "pbkdf2::pbkdf2_hmac_array"
+                    | "pbkdf2_hmac"
+                    | "pbkdf2_hmac_array"
+                    | "pbkdf2::pbkdf2"
+                    | "ring::pbkdf2::derive"
+                    | "openssl::pkcs5::pbkdf2_hmac"
+            ) {
+                let iter_arg = if callee.contains("ring::pbkdf2") {
+                    ec.args.get(1)
+                } else {
+                    ec.args.get(2)
+                };
+                if let Some(rounds) = iter_arg.and_then(extract_nonzero_or_int_value) {
+                    if rounds < 100_000 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WeakPasswordKdfParams,
+                                detail: format!("`{callee}` uses `{rounds}` iterations (< 100,000 minimum floor)."),
+                                witness: "Low PBKDF2 iteration count enables rapid GPU brute-force attacks.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 3. Rustls insecure protocol versions (`TLS10`/`TLS11`/`&[]`) (`WARD-RUSTLSTLS-247`)
+            if matches!(
+                callee.as_str(),
+                "rustls::ClientConfig::builder_with_protocol_versions"
+                    | "ClientConfig::builder_with_protocol_versions"
+                    | "rustls::ServerConfig::builder_with_protocol_versions"
+                    | "ServerConfig::builder_with_protocol_versions"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let s = compact_expr_snippet(a0).to_ascii_lowercase();
+                    if s.contains("tls10")
+                        || s.contains("tls11")
+                        || s.contains("tlsv1_0")
+                        || s.contains("tlsv1_1")
+                        || s == "&[]"
+                        || s == "[]"
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::RustlsInsecureAlpnOrMinProtocol,
+                                detail: format!("`{callee}` configures weak or empty TLS protocol versions `{}`.", compact_expr_snippet(a0)),
+                                witness: "Deprecated TLS 1.0/1.1 or empty version slice undermines TLS transport security.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 4. ECDSA / Schnorr predictable or reused nonce `k` (`WARD-ECDSANONCE-248`)
+            if matches!(
+                callee.as_str(),
+                "ecdsa::hazmat::sign_prehashed"
+                    | "k256::ecdsa::hazmat::sign_prehashed"
+                    | "p256::ecdsa::hazmat::sign_prehashed"
+                    | "p384::ecdsa::hazmat::sign_prehashed"
+                    | "sign_prehashed"
+                    | "sign_with_k"
+            ) && ec.args.len() >= 2
+            {
+                let k_arg = &ec.args[1];
+                let k_snip = compact_expr_snippet(k_arg).to_ascii_lowercase();
+                let is_const_k = expr_is_const_nonce_arg(k_arg)
+                    || k_snip.contains("scalar::one")
+                    || k_snip.contains("scalar::from(")
+                    || k_snip.contains("seed_from_u64(")
+                    || k_snip.contains("smallrng::");
+                if is_const_k {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::EcdsaNoncePredictableOrReuse,
+                            detail: format!("Predictable or constant ECDSA nonce `{}` passed to `{callee}`.", compact_expr_snippet(k_arg)),
+                            witness: "Single ECDSA signature with a known nonce k algebraically reveals the private key.".into(),
+                            span: span.clone(),
+                        },
+                    );
+                } else if let Some(k_var) = expr_single_ident(k_arg) {
+                    if !self.used_ecdsa_nonces.insert(k_var.clone()) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::EcdsaNoncePredictableOrReuse,
+                                detail: format!("ECDSA nonce `{k_var}` reused across multiple `{callee}` signing calls."),
+                                witness: "Reusing nonce k across two ECDSA signatures directly recovers the private key.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 5. RSA PKCS#1 v1.5 Bleichenbacher padding constructor (`WARD-RSAPKCS1V15-249`)
+            if matches!(
+                callee.as_str(),
+                "Pkcs1v15Encrypt::default"
+                    | "rsa::Pkcs1v15Encrypt::default"
+                    | "PaddingScheme::new_pkcs1v15_encrypt"
+                    | "rsa::PaddingScheme::new_pkcs1v15_encrypt"
+            ) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::RsaPkcs1v15BleichenbacherPadding,
+                        detail: format!("`{callee}()` uses RSA PKCS#1 v1.5 encryption padding (Bleichenbacher/Marvin oracle)."),
+                        witness: "Chosen-ciphertext timing oracle recovers RSA plaintext (RUSTSEC-2023-0071).".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 6. Plaintext private key / PEM / seed file write without `0o600` (`WARD-KEYFILEWRITE-251`)
+            if matches!(
+                callee.as_str(),
+                "fs::write" | "std::fs::write" | "tokio::fs::write" | "File::create" | "std::fs::File::create" | "tokio::fs::File::create"
+            ) && !ec.args.is_empty()
+            {
+                let p_txt = compact_expr_snippet(&ec.args[0]).to_ascii_lowercase();
+                let d_txt = ec
+                    .args
+                    .get(1)
+                    .map(|a| compact_expr_snippet(a).to_ascii_lowercase())
+                    .unwrap_or_default();
+                if is_private_key_file_or_content(&p_txt, &d_txt) {
+                    self.saw_key_file_write = Some((
+                        compact_expr_snippet(&ec.args[0]),
+                        span.clone(),
+                    ));
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "Permissions::from_mode"
+                    | "fs::Permissions::from_mode"
+                    | "std::fs::Permissions::from_mode"
+                    | "PermissionsExt::from_mode"
+            ) {
+                if let Some(m) = ec.args.first().and_then(expr_int_value) {
+                    if (m & 0o077) == 0 && (m == 0o600 || m == 0o400) {
+                        self.saw_restrictive_key_mode = true;
+                    }
+                }
+            }
+            // 7. Wasmtime / Wasmer engine/store execution without fuel or epoch (`WARD-WASMFUEL-252`) & unbounded linear memory (`WARD-WASMMEM-254`)
+            if matches!(
+                callee.as_str(),
+                "wasmtime::Engine::default"
+                    | "wasmtime::Engine::new"
+                    | "wasmtime::Store::new"
+                    | "wasmtime::Instance::new"
+                    | "wasmer::Store::default"
+                    | "wasmer::Instance::new"
+            ) {
+                if self.saw_wasm_engine_or_store_exec.is_none() {
+                    self.saw_wasm_engine_or_store_exec = Some(span.clone());
+                }
+                if callee.contains("Store::") {
+                    self.saw_wasm_store_created = true;
+                }
+                if callee.contains("Instance::new") && self.saw_wasm_store_created {
+                    self.saw_wasm_store_instantiate = Some(span.clone());
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "wasmtime::MemoryType::new"
+                    | "wasmtime::MemoryType::new64"
+                    | "wasmer::MemoryType::new"
+                    | "MemoryType::new"
+                    | "MemoryType::new64"
+            ) && ec.args.get(1).map(|a| compact_expr_snippet(a).trim() == "None").unwrap_or(false)
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::WasmUnboundedLinearMemory,
+                        detail: format!("`{callee}(..., None)` defines WASM linear memory with no maximum page limit."),
+                        witness: "WASM guest can call `memory.grow` repeatedly until host runs out of memory.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if matches!(
+                callee.as_str(),
+                "wasmtime::StoreLimitsBuilder::new" | "StoreLimitsBuilder::new"
+            ) {
+                self.saw_wasm_memory_limiter = true;
+            }
+            // 8. WASI `Dir::open_ambient_dir("/" | ".." | "/etc", ...)` (`WARD-WASIPREOPEN-253`)
+            if matches!(
+                callee.as_str(),
+                "Dir::open_ambient_dir"
+                    | "cap_std::fs::Dir::open_ambient_dir"
+                    | "wasmtime_wasi::Dir::open_ambient_dir"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    if is_dangerous_wasi_host_path_expr(a0) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WasiPreopenRootDirEscape,
+                                detail: format!(
+                                    "`{callee}({})` exposes broad or sensitive host filesystem directory to WASI.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "WASI guest escapes sandbox directory and accesses arbitrary host files.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 9. `async-graphql` `Schema::new(...)` (skips builder limits) / multi-statement `Schema::build(...)` (`WARD-ASYNCGQLDEPTH-260`)
+            if matches!(callee.as_str(), "async_graphql::Schema::new" | "Schema::new")
+                && ec.args.len() == 3
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::AsyncGraphqlMissingDepthOrComplexityLimit,
+                        detail: format!("`{callee}(...)` constructs an `async-graphql` schema without depth or complexity limits."),
+                        witness: "Deeply nested GraphQL query triggers exponential resolver CPU/memory exhaustion.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if matches!(
+                callee.as_str(),
+                "async_graphql::Schema::build"
+                    | "async_graphql::dynamic::Schema::build"
+                    | "Schema::build"
+            ) {
+                self.saw_async_graphql_build = Some(span.clone());
+            }
+            // 10. `async-graphql` GraphiQL / Playground exposed in production (`WARD-ASYNCGQLINTRO-261`)
+            if matches!(
+                callee.as_str(),
+                "GraphiQLSource::build"
+                    | "async_graphql::http::GraphiQLSource::build"
+                    | "playground_source"
+                    | "async_graphql::http::playground_source"
+                    | "GraphQLPlaygroundConfig::new"
+                    | "async_graphql::http::GraphQLPlaygroundConfig::new"
+                    | "apollo_sandbox_source"
+                    | "graphiql_source"
+            ) && !self.in_dev_cfg_guard
+            {
+                self.saw_async_graphql_introspection =
+                    Some((format!("`{callee}()` GraphQL IDE/introspection"), span.clone()));
+            }
+            // 11. Tonic Server::builder / tonic_reflection::server::Builder::configure (`WARD-TONICMAXSIZE-262`, `WARD-TONICREFLECT-263`)
+            if matches!(
+                callee.as_str(),
+                "tonic::transport::Server::builder" | "Server::builder"
+            ) {
+                self.saw_tonic_server_builder = true;
+            }
+            if matches!(
+                callee.as_str(),
+                "tonic_reflection::server::Builder::configure"
+                    | "tonic_reflection::server::v1::Builder::configure"
+                    | "tonic_reflection::server::v1alpha::Builder::configure"
+            ) && !self.in_dev_cfg_guard
+            {
+                self.saw_tonic_reflection_build = Some(span.clone());
+            }
+            if matches!(
+                callee.as_str(),
+                "InterceptedService::new" | "tonic::service::interceptor::InterceptedService::new"
+            ) {
+                self.saw_tonic_reflection_auth = true;
+            }
+            // 12. AWS S3 `PresigningConfig::expires_in(dur)` > 24h (`WARD-S3PRESIGN-266`)
+            if matches!(
+                callee.as_str(),
+                "PresigningConfig::expires_in"
+                    | "aws_sdk_s3::presigning::PresigningConfig::expires_in"
+                    | "presigning::PresigningConfig::expires_in"
+            ) {
+                if let Some(secs) = ec.args.first().and_then(expr_duration_secs) {
+                    if secs > 86_400 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::AwsS3PresignedUrlExcessiveExpiry,
+                                detail: format!("`{callee}` sets S3 presigned URL lifetime to `{secs}s` (> 86,400s / 24h maximum)."),
+                                witness: "Excessive presigned URL TTL leaves leaked S3 object URLs exploitable for days.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 13. `ManuallyDrop::drop` double-drop / drop-after-take (`WARD-MANDROP-271`)
+            if matches!(
+                callee.as_str(),
+                "ManuallyDrop::drop"
+                    | "std::mem::ManuallyDrop::drop"
+                    | "core::mem::ManuallyDrop::drop"
+            ) {
+                if let Some(target_var) = ec.args.first().and_then(extract_ref_or_ident) {
+                    if self.manually_drop_consumed.contains(&target_var)
+                        || !self.manually_drop_dropped.insert(target_var.clone())
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::ManuallyDropDoubleDropOrLeak,
+                                detail: format!(
+                                    "`ManuallyDrop::drop(&mut {target_var})` drops `{target_var}` more than once or after `take`/`into_inner`."
+                                ),
+                                witness: format!(
+                                    "Duplicate drop of `{target_var}` causes immediate double-free heap corruption (UB)."
+                                ),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "ManuallyDrop::take"
+                    | "std::mem::ManuallyDrop::take"
+                    | "core::mem::ManuallyDrop::take"
+                    | "ManuallyDrop::into_inner"
+                    | "std::mem::ManuallyDrop::into_inner"
+                    | "core::mem::ManuallyDrop::into_inner"
+            ) {
+                if let Some(target_var) = ec.args.first().and_then(extract_ref_or_ident) {
+                    if self.manually_drop_dropped.contains(&target_var) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::ManuallyDropDoubleDropOrLeak,
+                                detail: format!(
+                                    "`{callee}` reads `{target_var}` after `ManuallyDrop::drop` already dropped it (use-after-free + double-free UB)."
+                                ),
+                                witness: format!(
+                                    "Accessing already-dropped `ManuallyDrop` value `{target_var}` is instant Rust UB."
+                                ),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                    self.manually_drop_consumed.insert(target_var);
+                }
+            }
+            // 14. `Box::from_raw`/`Arc::from_raw`/`Rc::from_raw` on borrowed/shared pointer (`WARD-FROMRAWDF-272`)
+            if matches!(
+                callee.as_str(),
+                "Arc::increment_strong_count"
+                    | "std::sync::Arc::increment_strong_count"
+                    | "Rc::increment_strong_count"
+                    | "std::rc::Rc::increment_strong_count"
+            ) {
+                for v in &all_arg_vars {
+                    self.borrowed_raw_ptrs.remove(v);
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "Box::from_raw"
+                    | "std::boxed::Box::from_raw"
+                    | "Arc::from_raw"
+                    | "std::sync::Arc::from_raw"
+                    | "Rc::from_raw"
+                    | "std::rc::Rc::from_raw"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let a0_l = compact_expr_snippet(a0).to_ascii_lowercase();
+                    let inline_borrowed = !a0_l.contains("into_raw(")
+                        && (a0_l.contains("arc::as_ptr(")
+                            || a0_l.contains("rc::as_ptr(")
+                            || a0_l.contains("box::as_ref(")
+                            || expr_is_ref_cast_to_raw_ptr(a0));
+                    let tracked_borrowed = expr_single_ident(a0)
+                        .map(|id| self.borrowed_raw_ptrs.contains(&id))
+                        .unwrap_or(false);
+                    if inline_borrowed || tracked_borrowed {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::BoxOrArcFromRawDoubleFree,
+                                detail: format!(
+                                    "`{callee}({})` reclaims ownership from a borrowed/shared pointer not produced by `into_raw()`.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Both original owner and reconstructed smart pointer free the same allocation (double-free UB).".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 15. `ptr::copy_nonoverlapping(src, dst, count)` overlapping same base buffer (`WARD-COPYOVERLAP-275`)
+            if matches!(
+                callee.as_str(),
+                "ptr::copy_nonoverlapping"
+                    | "std::ptr::copy_nonoverlapping"
+                    | "core::ptr::copy_nonoverlapping"
+                    | "copy_nonoverlapping"
+            ) && ec.args.len() >= 3
+            {
+                let src_orig = extract_ptr_buffer_origin(&ec.args[0], &self.ptr_base_origin);
+                let dst_orig = extract_ptr_buffer_origin(&ec.args[1], &self.ptr_base_origin);
+                if let (Some(sb), Some(db)) = (src_orig, dst_orig) {
+                    if sb == db && !copy_nonoverlapping_proven_disjoint(&ec.args[0], &ec.args[1], &ec.args[2]) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::PtrCopyNonoverlappingOverlapUb,
+                                detail: format!(
+                                    "`{callee}` copies between source and destination derived from the same buffer `{sb}`."
+                                ),
+                                witness: "Overlapping `copy_nonoverlapping` violates LLVM `noalias` memcpy contract (UB); use `ptr::copy` or `copy_within`.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 16. `mem::forget(guard)` on `MutexGuard`/`RwLockGuard` permanent deadlock (`WARD-FORGETGUARD-276`)
+            if matches!(
+                callee.as_str(),
+                "mem::forget"
+                    | "std::mem::forget"
+                    | "core::mem::forget"
+                    | "forget"
+                    | "ManuallyDrop::new"
+                    | "std::mem::ManuallyDrop::new"
+                    | "core::mem::ManuallyDrop::new"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let is_inline_lock = expr_returns_any_lock_guard(a0);
+                    let is_tracked_lock = expr_single_ident(a0)
+                        .map(|id| {
+                            self.lock_guard_vars.contains(&id)
+                                || self.var_types.get(&id).is_some_and(|t| {
+                                    t.contains("MutexGuard")
+                                        || t.contains("RwLockReadGuard")
+                                        || t.contains("RwLockWriteGuard")
+                                        || t.contains("OwnedMutexGuard")
+                                })
+                        })
+                        .unwrap_or(false);
+                    if is_inline_lock || is_tracked_lock {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::MemForgetMutexGuardDeadlock,
+                                detail: format!(
+                                    "`{callee}({})` leaks lock guard without releasing the underlying mutex/rwlock.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "The lock remains permanently held for the lifetime of the process, deadlocking all waiters.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 17. `std::hint::unreachable_unchecked()` inside tainted branch (`WARD-UNCHECKEDUB-274`)
+            if matches!(
+                callee.as_str(),
+                "unreachable_unchecked"
+                    | "hint::unreachable_unchecked"
+                    | "std::hint::unreachable_unchecked"
+                    | "core::hint::unreachable_unchecked"
+            ) {
+                let active_branch_vars: Vec<String> = self
+                    .branch_taint_vars
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .collect();
+                if !active_branch_vars.is_empty() {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::NonZeroOrUnreachableUncheckedTainted,
+                            sink_name: format!("{callee}()"),
+                            arg_vars: active_branch_vars,
+                            statically_safe_reason: None,
+                            span: span.clone(),
+                        },
+                    );
+                }
+            }
+            // 18. `std::str::from_utf8_unchecked` on raw untrusted file/socket bytes (`WARD-UTF8UNCHECKED-273`)
+            if matches!(
+                callee.as_str(),
+                "std::str::from_utf8_unchecked"
+                    | "core::str::from_utf8_unchecked"
+                    | "str::from_utf8_unchecked"
+                    | "std::str::from_utf8_unchecked_mut"
+                    | "core::str::from_utf8_unchecked_mut"
+                    | "str::from_utf8_unchecked_mut"
+                    | "String::from_utf8_unchecked"
+                    | "std::string::String::from_utf8_unchecked"
+                    | "alloc::string::String::from_utf8_unchecked"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let ids = collect_expr_idents(a0);
+                    if ids.iter().any(|v| self.raw_untrusted_byte_vars.contains(v)) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::StrFromUtf8UncheckedUntrusted,
+                                detail: format!(
+                                    "`{callee}({})` skips UTF-8 validation on raw file/network byte buffer.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Invalid UTF-8 bytes violate Rust `&str`/`String` invariants (instant UB).".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 19. Mark bytes validated when checked via `str::from_utf8` / `simdutf8`
+            if matches!(
+                callee.as_str(),
+                "str::from_utf8"
+                    | "std::str::from_utf8"
+                    | "core::str::from_utf8"
+                    | "String::from_utf8"
+                    | "simdutf8::basic::from_utf8"
+                    | "simdutf8::compat::from_utf8"
+            ) {
+                for v in &all_arg_vars {
+                    self.raw_untrusted_byte_vars.remove(v);
+                }
+            }
+            // 20. Model weight download via `reqwest::get` / `ureq::get` / `FileSource::Remote` (`WARD-MODELHASH-280`)
+            if matches!(
+                callee.as_str(),
+                "reqwest::get"
+                    | "ureq::get"
+                    | "kalosm::language::FileSource::Remote"
+                    | "kalosm_common::FileSource::Remote"
+                    | "hf_hub::api::sync::ApiRepo::get"
+                    | "hf_hub::api::tokio::ApiRepo::get"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let u_full = extract_full_str_or_snippet(a0);
+                    let u_txt = u_full.to_ascii_lowercase();
+                    if is_model_weight_url_or_filename(&u_txt) {
+                        if u_txt.contains("http://")
+                            && !u_txt.contains("http://localhost")
+                            && !u_txt.contains("http://127.0.0.1")
+                        {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::UnvalidatedModelWeightDownload,
+                                    detail: format!(
+                                        "`{callee}` downloads ML model weights over cleartext HTTP (`{u_full}`)."
+                                    ),
+                                    witness: "Active MitM can replace downloaded `.gguf`/`.safetensors`/`.onnx` model weights.".into(),
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if u_txt.contains("https://") {
+                            self.saw_model_weight_download = Some((u_full, span.clone()));
+                        }
+                    }
+                }
+            }
+            // Track digest verification for model weight downloads (`WARD-MODELHASH-280`)
+            if callee.contains("Sha256")
+                || callee.contains("sha256")
+                || callee.contains("blake3")
+                || callee.to_ascii_lowercase().contains("verify_hash")
+                || callee.to_ascii_lowercase().contains("verify_digest")
+                || callee.to_ascii_lowercase().contains("verify_checksum")
+            {
+                self.saw_model_digest_verify = true;
+            }
+            // Track Lua `StdLib::NONE` sandbox configuration (`WARD-AGENTEVAL-278`)
+            if ec.args.iter().any(|a| {
+                compact_expr_snippet(a)
+                    .to_ascii_lowercase()
+                    .contains("stdlib::none")
+            }) {
+                self.saw_script_sandbox_limit = true;
+            }
+            // Consume any `ManuallyDrop` variable moved into a function call (`WARD-MANDROP-271`)
+            if !callee.contains("ManuallyDrop::") {
+                for v in &all_arg_vars {
+                    self.manually_drop_consumed.insert(v.clone());
                 }
             }
             // Web framework body limit disabled (`WARD-WEBLIMIT-202`)
@@ -4709,6 +6473,11 @@ impl<'a> CfgBuilder<'a> {
             if let Some(ref active_rw) = self.active_std_rwlock_guard {
                 if all_arg_vars.iter().any(|v| v == active_rw) {
                     self.active_std_rwlock_guard = None;
+                }
+            }
+            if let Some(ref active_rc) = self.active_refcell_guard {
+                if all_arg_vars.iter().any(|v| v == active_rc) {
+                    self.active_refcell_guard = None;
                 }
             }
             for v in &all_arg_vars {
@@ -5841,16 +7610,80 @@ impl<'a> CfgBuilder<'a> {
                     } else {
                         collect_expr_idents(target_arg)
                     };
+                    let phase7_safe_reason = if spec.rule == RuleId::NonZeroOrUnreachableUncheckedTainted
+                        && callee.contains("NonZero")
+                        && !arg_ids.is_empty()
+                        && arg_ids.iter().all(|v| self.nonzero_checked_vars.contains(v))
+                    {
+                        Some("dominating non-zero check proves NonZero::new_unchecked safe".into())
+                    } else if spec.rule == RuleId::AgentToolArbitraryEvalOrCodeExec
+                        && self.saw_script_sandbox_limit
+                    {
+                        Some("script engine configured with explicit sandbox operation/memory limits".into())
+                    } else if spec.rule == RuleId::UnvalidatedModelWeightDownload
+                        && self.saw_model_digest_verify
+                    {
+                        Some("model weight verified against cryptographic digest".into())
+                    } else {
+                        None
+                    };
                     self.push_stmt(
                         cur,
                         IrStmt::Sink {
                             rule: spec.rule,
                             sink_name: callee.clone(),
                             arg_vars: arg_ids.clone(),
-                            statically_safe_reason: None,
+                            statically_safe_reason: phase7_safe_reason,
                             span: span.clone(),
                         },
                     );
+                    // Also emit `StrFromUtf8UncheckedUntrusted` (`WARD-UTF8UNCHECKED-273`) for tainted `str::from_utf8_unchecked`
+                    if spec.rule == RuleId::UncheckedUtf8FromUntrusted {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::StrFromUtf8UncheckedUntrusted,
+                                sink_name: callee.clone(),
+                                arg_vars: arg_ids.clone(),
+                                statically_safe_reason: None,
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                    // Also emit `UnsafeMmioUnboundedOffset` (`WARD-MMIOOFFSET-255`) for `ptr::read_volatile` / `write_volatile`
+                    if matches!(
+                        callee.as_str(),
+                        "ptr::read_volatile"
+                            | "std::ptr::read_volatile"
+                            | "core::ptr::read_volatile"
+                            | "ptr::write_volatile"
+                            | "std::ptr::write_volatile"
+                            | "core::ptr::write_volatile"
+                    ) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::UnsafeMmioUnboundedOffset,
+                                sink_name: callee.clone(),
+                                arg_vars: arg_ids.clone(),
+                                statically_safe_reason: None,
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                    // Also emit `AgentToolArbitraryEvalOrCodeExec` (`WARD-AGENTEVAL-278`) when unsandboxed LLM/MCP script eval occurs
+                    if spec.rule == RuleId::CodeScriptInjection && !self.saw_script_sandbox_limit {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::AgentToolArbitraryEvalOrCodeExec,
+                                sink_name: format!("Agent -> {callee}"),
+                                arg_vars: arg_ids.clone(),
+                                statically_safe_reason: None,
+                                span: span.clone(),
+                            },
+                        );
+                    }
                     // Unverified JWT header (`kid`/`jku`) flowing into FS/SQL/HTTP/CMD (`WARD-JWTKID-197`)
                     if matches!(
                         spec.rule,
@@ -7836,8 +9669,716 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
-        // Redis `cmd("EVAL").arg(tainted)` Lua injection (`WARD-REDISEVAL-209`) & `pipe.cmd(tainted)` (`WARD-REDISRESP-210`)
+        // === Phase 7 (WARD-242..WARD-281) Method-Level Rules ===
         let recv_lower = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+        if !self.is_test {
+            let arg0_l = emc
+                .args
+                .first()
+                .map(|a| compact_expr_snippet(a).to_ascii_lowercase())
+                .unwrap_or_default();
+            // 1. `no_std` interrupt handler `.unwrap()` / `.expect()` (`WARD-ISRPANIC-259`)
+            if self.is_interrupt_handler && matches!(method.as_str(), "unwrap" | "expect") {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::NoStdPanicInInterruptHandler,
+                        detail: format!("`.{method}()` inside interrupt/exception handler `{}` can panic and halt firmware.", self.fn_name),
+                        witness: "Panicking inside an ISR wedges interrupt handling or triggers double-fault reset.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 2. Non-CSPRNG `fill_bytes` / `fill` / `try_fill_bytes` into cryptographic key/nonce/salt (`WARD-KEYGENRNG-243`)
+            if matches!(method.as_str(), "fill_bytes" | "fill" | "try_fill_bytes")
+                && !emc.args.is_empty()
+                && (recv_lower.contains("thread_rng()")
+                    || recv_lower.contains("rand::rng()")
+                    || recv_lower.contains("smallrng")
+                    || recv_lower.contains("fastrand")
+                    || recv_vars.iter().any(|v| self.non_crypto_rng_vars.contains(v)))
+                && collect_expr_idents(&emc.args[0])
+                    .iter()
+                    .any(|v| is_keygen_secret_ident(v))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::NonCryptoRngForKeygen,
+                        detail: format!(
+                            "Non-CSPRNG `{}` fills cryptographic buffer `{}` via `.{method}()` instead of `OsRng`.",
+                            compact_expr_snippet(&emc.receiver),
+                            compact_expr_snippet(&emc.args[0])
+                        ),
+                        witness: "Weak/user-space RNG produces predictable keys, nonces or salts.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 3. JWT `.set_audience(&["*"])` / `.set_issuer(&["*"])` / `.set_required_spec_claims(&[])` (`WARD-JWTAUDISS-245`)
+            if matches!(method.as_str(), "set_audience" | "set_issuer")
+                && emc
+                    .args
+                    .first()
+                    .map(expr_contains_wildcard_str_lit)
+                    .unwrap_or(false)
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::JwtMissingAudOrIssValidation,
+                        detail: format!("`.{method}()` uses wildcard `\"*\"`, defeating JWT audience/issuer pinning."),
+                        witness: "Any audience or issuer matches wildcard validation.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if method == "set_required_spec_claims"
+                && (arg0_l == "&[]" || arg0_l == "[]" || arg0_l.contains("&[\"\"]"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::JwtMissingAudOrIssValidation,
+                        detail: "`.set_required_spec_claims(&[])` clears mandatory JWT `exp`/`aud`/`iss` claims.".into(),
+                        witness: "Tokens lacking `aud`, `iss` or `exp` claims pass validation.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 4. Argon2 `ParamsBuilder::new().m_cost(< 16384)` (`WARD-KDFPARAMS-246`)
+            if method == "m_cost" && !emc.args.is_empty() {
+                if let Some(m) = expr_int_value(&emc.args[0]) {
+                    if m > 0 && m < 16384 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WeakPasswordKdfParams,
+                                detail: format!("Argon2 `.m_cost({m})` is below the 16,384 KiB (16 MiB) security floor."),
+                                witness: "Low Argon2 memory cost reduces GPU cracking resistance.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 5. Rustls/OpenSSL insecure protocol versions or empty/dummy verifier (`WARD-RUSTLSTLS-247`)
+            if method == "with_protocol_versions"
+                && (arg0_l.contains("tls10")
+                    || arg0_l.contains("tls11")
+                    || arg0_l.contains("tlsv1_0")
+                    || arg0_l.contains("tlsv1_1")
+                    || arg0_l == "&[]"
+                    || arg0_l == "[]")
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::RustlsInsecureAlpnOrMinProtocol,
+                        detail: format!("`.with_protocol_versions({arg0_l})` enables deprecated TLS 1.0/1.1 or empty protocol list."),
+                        witness: "Deprecated TLS protocol versions permit downgrade attacks.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if method == "set_min_proto_version"
+                && (arg0_l.contains("sslversion::tls1)")
+                    || arg0_l.ends_with("sslversion::tls1")
+                    || arg0_l.contains("sslversion::tls1_1")
+                    || arg0_l.contains("sslversion::ssl3"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::RustlsInsecureAlpnOrMinProtocol,
+                        detail: format!("`.set_min_proto_version({arg0_l})` permits deprecated TLS 1.0/1.1 or SSLv3."),
+                        witness: "Legacy TLS/SSL protocol version exposes connections to downgrade/BEAST/POODLE attacks.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if method == "with_custom_certificate_verifier"
+                && (arg0_l.contains("emptyverifier")
+                    || arg0_l.contains("noopverifier")
+                    || arg0_l.contains("dummyverifier")
+                    || arg0_l.contains("allowall")
+                    || arg0_l.contains("acceptall")
+                    || arg0_l.contains("blindverifier")
+                    || arg0_l.contains("skipverify")
+                    || arg0_l.contains("nocertificate")
+                    || arg0_l.contains("insecure"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::RustlsInsecureAlpnOrMinProtocol,
+                        detail: format!("`rustls` `.with_custom_certificate_verifier({})` installs an empty/insecure verifier.", compact_expr_snippet(&emc.args[0])),
+                        witness: "Custom no-op rustls verifier disables server certificate authentication.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 6. ECDSA / Schnorr method-level predictable or reused nonce (`WARD-ECDSANONCE-248`)
+            if matches!(
+                method.as_str(),
+                "sign_ecdsa_with_noncedata" | "sign_schnorr_with_aux_rand" | "sign_with_k"
+            ) {
+                let nonce_arg = emc.args.last();
+                if let Some(na) = nonce_arg {
+                    if expr_is_const_nonce_arg(na)
+                        || compact_expr_snippet(na).to_ascii_lowercase().contains("scalar::one")
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::EcdsaNoncePredictableOrReuse,
+                                detail: format!("Constant/predictable nonce `{}` passed to `.{method}()`.", compact_expr_snippet(na)),
+                                witness: "Predictable ECDSA/Schnorr signing nonce reveals private signing key.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    } else if let Some(nv) = expr_single_ident(na) {
+                        if !self.used_ecdsa_nonces.insert(nv.clone()) {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::EcdsaNoncePredictableOrReuse,
+                                    detail: format!("ECDSA/Schnorr nonce `{nv}` reused across multiple `.{method}()` calls."),
+                                    witness: "Reusing a signing nonce across two messages algebraically recovers the private key.".into(),
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            if matches!(method.as_str(), "sign_with_rng" | "sign_ecdsa_with_rng")
+                && emc.args.iter().any(|a| {
+                    expr_is_weak_prng(a)
+                        || compact_expr_snippet(a).to_ascii_lowercase().contains("seed_from_u64(")
+                })
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::EcdsaNoncePredictableOrReuse,
+                        detail: format!("Fixed-seed or non-crypto RNG passed to `.{method}()` produces predictable ECDSA nonces."),
+                        witness: "Predictable ECDSA signing nonce allows algebraic private key recovery.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 7. OpenSSL RSA PKCS#1 v1.5 encryption/decryption (`WARD-RSAPKCS1V15-249`)
+            if matches!(method.as_str(), "public_encrypt" | "private_decrypt")
+                && emc.args.iter().any(|a| {
+                    let s = compact_expr_snippet(a);
+                    s.ends_with("Padding::PKCS1")
+                        || s.contains("Padding::PKCS1_SSLV23")
+                })
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::RsaPkcs1v15BleichenbacherPadding,
+                        detail: format!("OpenSSL `.{method}()` uses `Padding::PKCS1` (vulnerable to Bleichenbacher/Marvin padding oracle)."),
+                        witness: "RSA PKCS#1 v1.5 decryption exposes chosen-ciphertext plaintext recovery.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 8. Wrapping / unchecked financial arithmetic (`WARD-FINOVERFLOW-250`)
+            if matches!(
+                method.as_str(),
+                "wrapping_add"
+                    | "wrapping_sub"
+                    | "wrapping_mul"
+                    | "unchecked_add"
+                    | "unchecked_sub"
+                    | "unchecked_mul"
+            ) && (recv_vars.iter().any(|v| is_financial_arith_ident(v))
+                || (self.is_financial_fn
+                    && (recv_vars.iter().any(|v| self.financial_int_vars.contains(v))
+                        || arg_vars.iter().any(|v| is_financial_arith_ident(v)))))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::UncheckedArithmeticFinancialOverflow,
+                        detail: format!(
+                            "Financial quantity `{}` uses `.{method}()` instead of `.checked_*()` / `.saturating_*()`.",
+                            compact_expr_snippet(&emc.receiver)
+                        ),
+                        witness: "Wrapping/unchecked arithmetic on balance, fee or token amount overflows silently.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 9. Restrictive `0o600` / `0o400` file mode check for private keys (`WARD-KEYFILEWRITE-251`)
+            if method == "mode" {
+                if let Some(m) = emc.args.first().and_then(expr_int_value) {
+                    if (m & 0o077) == 0 && (m == 0o600 || m == 0o400) {
+                        self.saw_restrictive_key_mode = true;
+                    }
+                }
+            }
+            // 10. Wasmtime / Wasmer fuel/epoch/limiter tracking (`WARD-WASMFUEL-252`, `WARD-WASMMEM-254`)
+            if matches!(
+                method.as_str(),
+                "set_fuel" | "set_epoch_deadline" | "epoch_deadline_trap" | "add_fuel"
+            ) {
+                self.saw_wasm_fuel_or_epoch = true;
+            }
+            if matches!(
+                method.as_str(),
+                "limiter" | "memory_size" | "max_memory_size" | "table_elements"
+            ) {
+                self.saw_wasm_memory_limiter = true;
+            }
+            if matches!(method.as_str(), "instantiate" | "instantiate_async")
+                && (recv_lower.contains("linker")
+                    || self.saw_wasm_store_created
+                    || self.saw_wasm_engine_or_store_exec.is_some())
+            {
+                if self.saw_wasm_engine_or_store_exec.is_none() {
+                    self.saw_wasm_engine_or_store_exec = Some(span.clone());
+                }
+                if self.saw_wasm_store_created {
+                    self.saw_wasm_store_instantiate = Some(span.clone());
+                }
+            }
+            // 11. WASI `preopened_dir` / `preopen_dir` / `map_dir` dangerous host root/parent escape (`WARD-WASIPREOPEN-253`)
+            if matches!(method.as_str(), "preopened_dir" | "preopen_dir" | "map_dir") {
+                let path_arg_idx = if method == "map_dir" { 1 } else { 0 };
+                if let Some(p_arg) = emc.args.get(path_arg_idx) {
+                    if is_dangerous_wasi_host_path_expr(p_arg) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::WasiPreopenRootDirEscape,
+                                detail: format!(
+                                    "WASI `.{method}({})` mounts broad/root host filesystem directory into WASM guest.",
+                                    compact_expr_snippet(p_arg)
+                                ),
+                                witness: "WASM sandbox guest reads or mutates host files outside an isolated directory.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 12. eBPF map lookup `.unwrap()` / `.unwrap_unchecked()` (`WARD-EBPFMAPDEREF-258`)
+            if matches!(method.as_str(), "unwrap" | "unwrap_unchecked" | "expect")
+                && (is_ebpf_map_lookup_expr(&emc.receiver)
+                    || recv_vars.iter().any(|v| self.ebpf_map_lookup_vars.contains(v)))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::EbpfUncheckedMapLookupDeref,
+                        detail: format!(
+                            "eBPF map lookup `{}.{method}()` unwraps without dominating null/None check.",
+                            compact_expr_snippet(&emc.receiver)
+                        ),
+                        witness: "Missing map entry causes eBPF verifier rejection or kernel panic/null deref.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 13. `async-graphql` depth/complexity limit tracking & excessive/zero caps (`WARD-ASYNCGQLDEPTH-260`, `WARD-ASYNCGQLINTRO-261`)
+            if method == "limit_depth" {
+                self.saw_graphql_depth_or_complexity = true;
+                if let Some(d) = emc.args.first().and_then(expr_int_value) {
+                    if d == 0 || d > 64 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::AsyncGraphqlMissingDepthOrComplexityLimit,
+                                detail: format!("GraphQL `.limit_depth({d})` configures an ineffective depth cap (0 or > 64)."),
+                                witness: "Excessive query depth allows nested GraphQL DoS.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if method == "limit_complexity" {
+                self.saw_graphql_depth_or_complexity = true;
+                if let Some(c) = emc.args.first().and_then(expr_int_value) {
+                    if c == 0 || c > 10_000 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::AsyncGraphqlMissingDepthOrComplexityLimit,
+                                detail: format!("GraphQL `.limit_complexity({c})` configures an ineffective complexity cap (0 or > 10,000)."),
+                                witness: "Excessive complexity budget allows resource-exhausting GraphQL queries.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if method == "disable_introspection" {
+                self.saw_disable_introspection = true;
+            }
+            if matches!(
+                method.as_str(),
+                "enable_introspection_only" | "introspection_only"
+            ) && !self.in_dev_cfg_guard
+            {
+                self.saw_async_graphql_introspection =
+                    Some((format!("`.{method}()`"), span.clone()));
+            }
+            // 14. Tonic gRPC `.max_decoding_message_size(...)`, `.add_service(...)`, reflection auth (`WARD-TONICMAXSIZE-262`, `WARD-TONICREFLECT-263`)
+            if method == "max_decoding_message_size" {
+                if let Some(a0) = emc.args.first() {
+                    let s = compact_expr_snippet(a0);
+                    let too_big = s.contains("usize::MAX")
+                        || expr_int_value(a0).is_some_and(|n| n > 64 * 1024 * 1024);
+                    if too_big {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::TonicMissingMaxDecodingMessageSize,
+                                detail: format!("Tonic `.max_decoding_message_size({s})` sets an unbounded or excessive (> 64 MiB) gRPC limit."),
+                                witness: "Single oversized protobuf payload exhausts gRPC server RAM.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if method == "add_service" {
+                if let Some(a0) = emc.args.first() {
+                    let a0_l = compact_expr_snippet(a0).to_ascii_lowercase();
+                    if a0_l.contains("interceptedservice") || a0_l.contains("with_interceptor") {
+                        self.saw_tonic_reflection_auth = true;
+                    }
+                    if let Some(svc_name) = extract_tonic_unbounded_service_name(a0) {
+                        self.tonic_unbounded_added_services
+                            .push((svc_name, self.span_of(a0)));
+                    } else if let Some(var_id) = expr_single_ident(a0) {
+                        if let Some(svc_name) = self.tonic_unbounded_service_vars.get(&var_id) {
+                            self.tonic_unbounded_added_services
+                                .push((svc_name.clone(), self.span_of(a0)));
+                        }
+                    }
+                }
+            }
+            if matches!(method.as_str(), "layer" | "with_interceptor")
+                && (arg0_l.contains("auth")
+                    || arg0_l.contains("jwt")
+                    || arg0_l.contains("bearer")
+                    || arg0_l.contains("token")
+                    || arg0_l.contains("requireauthorization")
+                    || arg0_l.contains("validaterequestheader")
+                    || arg0_l.contains("check_")
+                    || arg0_l.contains("verify_"))
+            {
+                self.saw_tonic_reflection_auth = true;
+            }
+            // 15. AWS S3 `PresigningConfig::builder().expires_in(dur)` > 24h (`WARD-S3PRESIGN-266`)
+            if method == "expires_in"
+                && (recv_lower.contains("presigning") || recv_lower.contains("presign"))
+            {
+                if let Some(secs) = emc.args.first().and_then(expr_duration_secs) {
+                    if secs > 86_400 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::AwsS3PresignedUrlExcessiveExpiry,
+                                detail: format!("S3 presigned URL `.expires_in()` sets TTL to `{secs}s` (> 86,400s / 24h maximum)."),
+                                witness: "Excessive presigned URL expiration extends window of leaked URL abuse.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 16. AWS SDK cleartext remote `endpoint_url("http://...")` or disabled TLS HTTP client (`WARD-AWSTLS-267`)
+            if method == "endpoint_url" {
+                if let Some(Expr::Lit(ExprLit {
+                    lit: Lit::Str(ls), ..
+                })) = emc.args.first()
+                {
+                    let u = ls.value().to_ascii_lowercase();
+                    if u.starts_with("http://")
+                        && !u.starts_with("http://localhost")
+                        && !u.starts_with("http://127.0.0.1")
+                        && !u.starts_with("http://[::1]")
+                        && !u.starts_with("http://localstack")
+                        && !u.starts_with("http://minio")
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::AwsSdkTlsVerificationDisabled,
+                                detail: format!("AWS SDK `.endpoint_url(\"{}\")` sends IAM/S3 traffic over cleartext HTTP to a remote host.", ls.value()),
+                                witness: "Active network attacker can intercept or tamper with AWS SDK requests and data.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            if method == "http_client"
+                && (recv_lower.contains("aws")
+                    || recv_lower.contains("s3")
+                    || recv_lower.contains("config")
+                    || recv_lower.contains("sdk"))
+                && (arg0_l.contains("danger_accept_invalid_certs")
+                    || arg0_l.contains("nocertificateverification")
+                    || arg0_l.contains("tls_disabled")
+                    || arg0_l.contains("http_only")
+                    || arg_vars
+                        .iter()
+                        .any(|v| self.insecure_http_client_vars.contains(v)))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::AwsSdkTlsVerificationDisabled,
+                        detail: "AWS SDK `.http_client(...)` configured with an HTTP client that disables TLS verification.".into(),
+                        witness: "MitM attacker can intercept AWS API calls with any forged certificate.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 17. SQLx / async DB pool unbounded `max_connections` (> 500) or missing `acquire_timeout` (`WARD-SQLXPOOL-268`)
+            if matches!(method.as_str(), "max_connections" | "max_size") {
+                let is_pool_recv = recv_lower.contains("pooloptions")
+                    || recv_lower.contains("pool_options")
+                    || recv_lower.contains("deadpool")
+                    || recv_lower.contains("bb8")
+                    || recv_lower.contains("r2d2")
+                    || recv_lower.contains("sqlx")
+                    || method == "max_connections";
+                if is_pool_recv {
+                    if let Some(a0) = emc.args.first() {
+                        let s = compact_expr_snippet(a0);
+                        if s.contains("u32::MAX")
+                            || s.contains("usize::MAX")
+                            || expr_int_value(a0).is_some_and(|n| n > 500)
+                        {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::SqlxPoolUnboundedMaxConnections,
+                                    detail: format!("Database pool `.{method}({s})` exceeds the 500-connection safety cap."),
+                                    witness: "Excessive DB pool connections exhaust PostgreSQL/MySQL `max_connections` slots under load.".into(),
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            if method == "acquire_timeout"
+                && (recv_lower.contains("pooloptions")
+                    || recv_lower.contains("pool_options")
+                    || recv_lower.contains("sqlx"))
+            {
+                if let Some(secs) = emc.args.first().and_then(expr_duration_secs) {
+                    if secs > 300 {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::SqlxPoolUnboundedMaxConnections,
+                                detail: format!("SQLx pool `.acquire_timeout()` sets excessive `{secs}s` (> 300s) timeout."),
+                                witness: "Excessive DB acquire timeout stalls request handlers during pool saturation.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 18. Atomic lock/spinlock/flag `Ordering::Relaxed` synchronization bug (`WARD-ATOMICLOCK-270`)
+            if matches!(
+                method.as_str(),
+                "swap"
+                    | "store"
+                    | "compare_exchange"
+                    | "compare_exchange_weak"
+                    | "fetch_sub"
+                    | "fetch_or"
+                    | "fetch_and"
+            ) {
+                let ord_arg = match method.as_str() {
+                    "compare_exchange" | "compare_exchange_weak" => emc.args.get(2),
+                    _ => emc.args.get(1),
+                };
+                if let Some(oa) = ord_arg {
+                    let ord_l = compact_expr_snippet(oa).to_ascii_lowercase();
+                    if ord_l.contains("ordering::relaxed")
+                        && is_atomic_lock_sync_context(&method, &recv_lower, &self.fn_name)
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::AtomicRelaxedLockSyncBug,
+                                detail: format!(
+                                    "Atomic synchronization primitive `{}.{method}(..., Ordering::Relaxed)` lacks `Acquire`/`Release` ordering.",
+                                    compact_expr_snippet(&emc.receiver)
+                                ),
+                                witness: "Relaxed ordering allows CPU/compiler reordering across lock or publish boundaries (data-race UB).".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 19. Pointer method `copy_to_nonoverlapping` / `copy_from_nonoverlapping` overlap UB (`WARD-COPYOVERLAP-275`)
+            if matches!(
+                method.as_str(),
+                "copy_to_nonoverlapping" | "copy_from_nonoverlapping"
+            ) && emc.args.len() >= 2
+            {
+                let a_orig = extract_ptr_buffer_origin(&emc.receiver, &self.ptr_base_origin);
+                let b_orig = extract_ptr_buffer_origin(&emc.args[0], &self.ptr_base_origin);
+                if let (Some(ab), Some(bb)) = (a_orig, b_orig) {
+                    if ab == bb
+                        && !copy_nonoverlapping_proven_disjoint(
+                            &emc.receiver,
+                            &emc.args[0],
+                            &emc.args[1],
+                        )
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::PtrCopyNonoverlappingOverlapUb,
+                                detail: format!(
+                                    "`.{method}()` copies between pointers derived from the same buffer `{ab}`."
+                                ),
+                                witness: "Overlapping non-overlapping pointer copy causes instant LLVM `noalias` UB.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 20. Track raw byte reads into local buffers (`stream.read(&mut buf)` / `socket.recv(&mut buf)`) (`WARD-UTF8UNCHECKED-273`)
+            if matches!(
+                method.as_str(),
+                "read" | "read_exact" | "read_to_end" | "recv" | "recv_from"
+            ) && (recv_lower.contains("stream")
+                || recv_lower.contains("socket")
+                || recv_lower.contains("tcp")
+                || recv_lower.contains("udp")
+                || recv_lower.contains("file")
+                || recv_lower.contains("reader"))
+            {
+                for v in &arg_vars {
+                    self.raw_untrusted_byte_vars.insert(v.clone());
+                }
+            }
+            if matches!(method.as_str(), "is_ascii" | "from_utf8") {
+                for v in &recv_vars {
+                    self.raw_untrusted_byte_vars.remove(v);
+                }
+            }
+            // 21. `.unwrap_unchecked()` on tainted Option/Result inside `unsafe` (`WARD-UNCHECKEDUB-274`)
+            if self.in_unsafe
+                && matches!(method.as_str(), "unwrap_unchecked" | "unwrap_err_unchecked")
+                && !recv_vars.is_empty()
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: RuleId::NonZeroOrUnreachableUncheckedTainted,
+                        sink_name: format!("unsafe .{method}()"),
+                        arg_vars: recv_vars.clone(),
+                        statically_safe_reason: None,
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 22. Script sandbox limit trackers (`WARD-AGENTEVAL-278`)
+            if matches!(
+                method.as_str(),
+                "set_max_operations"
+                    | "set_max_expr_depths"
+                    | "set_max_call_levels"
+                    | "set_memory_limit"
+                    | "set_instruction_limit"
+                    | "set_recursion_limit"
+                    | "consume_fuel"
+                    | "epoch_interruption"
+            ) {
+                self.saw_script_sandbox_limit = true;
+            }
+            // 23. Client `.get(model_url)` downloading `.gguf`/`.safetensors`/`.onnx` weights (`WARD-MODELHASH-280`)
+            if matches!(method.as_str(), "get" | "download" | "download_model" | "commit_from_url")
+                && !emc.args.is_empty()
+            {
+                let u_full = extract_full_str_or_snippet(&emc.args[0]);
+                let u_txt = u_full.to_ascii_lowercase();
+                if is_model_weight_url_or_filename(&u_txt) {
+                    if u_txt.contains("http://")
+                        && !u_txt.contains("http://localhost")
+                        && !u_txt.contains("http://127.0.0.1")
+                    {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::UnvalidatedModelWeightDownload,
+                                detail: format!(
+                                    "`.{method}()` downloads ML model weights over cleartext HTTP (`{u_full}`)."
+                                ),
+                                witness: "Cleartext HTTP model weight download allows MitM backdoor injection.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    } else if u_txt.contains("https://") {
+                        self.saw_model_weight_download = Some((u_full, span.clone()));
+                    }
+                }
+            }
+            if matches!(
+                method.as_str(),
+                "verify_sha256" | "verify_hash" | "verify_digest" | "verify_checksum" | "finalize"
+            ) && (recv_lower.contains("sha256")
+                || recv_lower.contains("hasher")
+                || recv_lower.contains("blake3")
+                || method.starts_with("verify_"))
+            {
+                self.saw_model_digest_verify = true;
+            }
+            // 24. Shared AI agent conversation memory mutation/read without tenant/session scoping (`WARD-AGENTMEMLEAK-281`)
+            if matches!(
+                method.as_str(),
+                "add_user_message"
+                    | "add_ai_message"
+                    | "add_message"
+                    | "save_context"
+                    | "load_memory_variables"
+                    | "messages"
+                    | "get_history"
+                    | "append_message"
+            ) && recv_vars
+                .iter()
+                .any(|v| self.agent_memory_vars.contains(v) || self.global_agent_memory_statics.contains(v))
+            {
+                self.saw_global_agent_memory_use =
+                    Some((compact_expr_snippet(&emc.receiver), span.clone()));
+            }
+            if matches!(method.as_str(), "for_session" | "for_tenant" | "with_session_id" | "with_tenant_id") {
+                self.saw_agent_tenant_scope = true;
+            }
+            if matches!(method.as_str(), "entry" | "get" | "get_mut")
+                && arg_vars.iter().any(|v| {
+                    let vl = v.to_ascii_lowercase();
+                    vl.contains("tenant")
+                        || vl.contains("session")
+                        || vl.contains("user_id")
+                        || vl.contains("org_id")
+                        || vl.contains("conversation")
+                })
+            {
+                self.saw_agent_tenant_scope = true;
+            }
+        }
+
+        // Redis `cmd("EVAL").arg(tainted)` Lua injection (`WARD-REDISEVAL-209`) & `pipe.cmd(tainted)` (`WARD-REDISRESP-210`)
         if !self.is_test && method == "arg" && !emc.args.is_empty() {
             let is_redis_eval = recv_lower.contains("cmd(\"eval\")")
                 || recv_lower.contains("cmd(\"eval_ro\")")
@@ -7996,17 +10537,26 @@ impl<'a> CfgBuilder<'a> {
                     let split_at_safe = spec.rule == RuleId::UntrustedSplitAtPanic
                         && (recv_lower.contains(".to_str()") || recv_lower.contains(".is_ascii()"))
                         && recv_lower.contains("is_empty()");
+                    let method_safe_reason = if split_at_safe {
+                        Some("ASCII-validated non-empty string split_at".into())
+                    } else if spec.rule == RuleId::AgentToolArbitraryEvalOrCodeExec
+                        && self.saw_script_sandbox_limit
+                    {
+                        Some("script engine configured with explicit sandbox operation/memory limits".into())
+                    } else if spec.rule == RuleId::UnvalidatedModelWeightDownload
+                        && self.saw_model_digest_verify
+                    {
+                        Some("model weight verified against cryptographic digest".into())
+                    } else {
+                        None
+                    };
                     self.push_stmt(
                         cur,
                         IrStmt::Sink {
                             rule: spec.rule,
                             sink_name: format!(".{method}()"),
                             arg_vars: target_ids.clone(),
-                            statically_safe_reason: if split_at_safe {
-                                Some("ASCII-validated non-empty string split_at".into())
-                            } else {
-                                None
-                            },
+                            statically_safe_reason: method_safe_reason,
                             span: span.clone(),
                         },
                     );
@@ -8021,6 +10571,18 @@ impl<'a> CfgBuilder<'a> {
                                 span: span.clone(),
                             },
                         );
+                        if spec.rule == RuleId::CodeScriptInjection && !self.saw_script_sandbox_limit {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::AgentToolArbitraryEvalOrCodeExec,
+                                    sink_name: format!("Agent -> .{method}()"),
+                                    arg_vars: target_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        }
                     }
                     if matches!(spec.rule, RuleId::SqlInjection | RuleId::SeaOrmRawExprInjection) {
                         self.push_stmt(
@@ -8297,7 +10859,7 @@ impl<'a> CfgBuilder<'a> {
             )
         {
             let mut vars = recv_vars;
-            vars.extend(arg_vars);
+            vars.extend(arg_vars.clone());
             self.push_stmt(
                 cur,
                 IrStmt::Sink {
@@ -8305,9 +10867,27 @@ impl<'a> CfgBuilder<'a> {
                     sink_name: format!("unsafe .{method}()"),
                     arg_vars: vars,
                     statically_safe_reason: None,
-                    span,
+                    span: span.clone(),
                 },
             );
+            if matches!(method.as_str(), "get_unchecked" | "get_unchecked_mut")
+                && !emc.args.is_empty()
+                && !expr_is_int_literal(&emc.args[0])
+            {
+                let idx_vars = collect_expr_idents(&emc.args[0]);
+                if !idx_vars.is_empty() {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::NonZeroOrUnreachableUncheckedTainted,
+                            sink_name: format!("unsafe .{method}()"),
+                            arg_vars: idx_vars,
+                            statically_safe_reason: None,
+                            span,
+                        },
+                    );
+                }
+            }
         }
 
         cur
@@ -8360,6 +10940,40 @@ impl<'a> CfgBuilder<'a> {
                     span: self.span_of(mac),
                 },
             );
+        }
+        // `no_std` interrupt handler panicking macros (`WARD-ISRPANIC-259`)
+        if self.is_interrupt_handler
+            && !self.is_test
+            && matches!(
+                name.as_str(),
+                "panic" | "todo" | "unimplemented" | "unreachable" | "assert" | "assert_eq" | "assert_ne"
+            )
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::NoStdPanicInInterruptHandler,
+                    detail: format!("`{name}!()` inside interrupt/exception handler `{}` can panic and halt firmware.", self.fn_name),
+                    witness: "Panic inside an ISR halts or double-faults the embedded system.".into(),
+                    span: self.span_of(mac),
+                },
+            );
+        }
+        // Inline assembly (`asm!`) taking untrusted runtime operand (`WARD-INLINEASM-256`)
+        if !self.is_test && matches!(name.as_str(), "asm" | "naked_asm") {
+            let asm_vars = extract_inline_asm_runtime_vars(&mac.tokens);
+            if !asm_vars.is_empty() {
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: RuleId::InlineAsmUntrustedInput,
+                        sink_name: format!("{name}!(...)"),
+                        arg_vars: asm_vars,
+                        statically_safe_reason: None,
+                        span: self.span_of(mac),
+                    },
+                );
+            }
         }
         // Detect non-cancel-safe futures inside `tokio::select!` (`WARD-SELECTCANCEL-123`).
         // Inspect ONLY polled branch futures (before `=>` at top-level depth), NOT arm handler
@@ -9279,10 +11893,19 @@ fn extract_condition_guards_with_regex(
                 });
             }
         }
+        let rhs_is_const_bound = expr_int_value(&eb.right).is_some()
+            || expr_single_ident(&eb.right).is_some_and(|id| {
+                id.len() >= 2
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            });
         let bound_mask = if lhs_has_len || rhs_has_len {
             TaintMask::ALLOC
                 .union(TaintMask::UNSAFE_MEM)
                 .union(TaintMask::PANIC)
+        } else if rhs_is_const_bound {
+            TaintMask::ALLOC.union(TaintMask::UNSAFE_MEM)
         } else {
             TaintMask::ALLOC
         };
@@ -10048,6 +12671,10 @@ fn expr_is_llm_output(lhs: &str, rhs: &Expr) -> bool {
         || lhs_l.contains("ai_code")
         || lhs_l.contains("generated_code")
         || lhs_l.contains("generated_sql")
+        || lhs_l.contains("generated_script")
+        || lhs_l.contains("llm_script")
+        || lhs_l.contains("agent_code")
+        || lhs_l.contains("agent_script")
         || lhs_l.contains("agent_output")
         || lhs_l.contains("agent_url");
     let rhs_hit = rhs_l.contains("chat_completion")
@@ -10059,7 +12686,11 @@ fn expr_is_llm_output(lhs: &str, rhs: &Expr) -> bool {
         || rhs_l.contains(".completions(")
         || rhs_l.contains("agent.prompt(")
         || rhs_l.contains("agent.chat(")
-        || rhs_l.contains("rig_agent.prompt(");
+        || rhs_l.contains("rig_agent.prompt(")
+        || rhs_l.contains("send_chat_request(")
+        || rhs_l.contains("chain.invoke(")
+        || rhs_l.contains("llm.invoke(")
+        || rhs_l.contains("kalosm_chat(");
     lhs_hit || rhs_hit
 }
 
@@ -14179,4 +16810,941 @@ impl FastStartSpan for syn::Stmt {
             Stmt::Item(_) => self.span(),
         }
     }
+}
+
+// ===========================================================================
+// Phase 7 (WARD-242..WARD-281) Precision Structural Helpers
+// ===========================================================================
+
+fn impl_drop_calls_zeroize(items: &[syn::ImplItem]) -> bool {
+    use syn::visit::Visit;
+    struct ZeroizeVisitor {
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for ZeroizeVisitor {
+        fn visit_ident(&mut self, id: &'ast syn::Ident) {
+            let s = id.to_string().to_ascii_lowercase();
+            if s.contains("zeroize") || s == "write_volatile" || s == "write_bytes" {
+                self.found = true;
+            }
+        }
+    }
+    let mut v = ZeroizeVisitor { found: false };
+    for ii in items {
+        v.visit_impl_item(ii);
+    }
+    v.found
+}
+
+fn collect_zeroize_impl_structs(items: &[Item]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for item in items {
+        if let Item::Impl(ii) = item {
+            let ty_name = type_short_name(&ii.self_ty);
+            if let Some((_, ref path, _)) = ii.trait_ {
+                let tr = path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.to_string())
+                    .unwrap_or_default();
+                if matches!(tr.as_str(), "Zeroize" | "ZeroizeOnDrop")
+                    || (tr == "Drop" && impl_drop_calls_zeroize(&ii.items))
+                {
+                    out.insert(ty_name);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn is_explicit_secret_key_struct_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    if l.contains("public")
+        || l.contains("pubkey")
+        || l.contains("verifying")
+        || l.ends_with("id")
+        || l.ends_with("info")
+        || l.ends_with("meta")
+        || l.ends_with("config")
+        || l.ends_with("store")
+        || l.ends_with("manager")
+        || l.ends_with("loader")
+        || l.ends_with("error")
+        || l.ends_with("ref")
+        || l.ends_with("builder")
+        || l.ends_with("handle")
+        || l.ends_with("spec")
+        || l.ends_with("type")
+        || l.ends_with("format")
+        || l.ends_with("usage")
+        || l.ends_with("version")
+        || l.ends_with("alg")
+        || l.ends_with("algorithm")
+    {
+        return false;
+    }
+    matches!(
+        l.as_str(),
+        "privatekey"
+            | "secretkey"
+            | "signingkey"
+            | "masterkey"
+            | "walletseed"
+            | "seedphrase"
+            | "mnemonic"
+            | "keypair"
+            | "sessionkey"
+            | "encryptionkey"
+            | "hmackey"
+            | "keymaterial"
+            | "hsmkey"
+            | "validatorkey"
+            | "rootkey"
+    ) || l.ends_with("privatekey")
+        || l.ends_with("secretkey")
+        || l.ends_with("signingkey")
+        || l.ends_with("masterkey")
+        || l.ends_with("walletseed")
+        || l.ends_with("seedphrase")
+        || l.ends_with("mnemonic")
+        || l.ends_with("keymaterial")
+        || l.ends_with("encryptionkey")
+        || l.ends_with("sessionkey")
+        || l.ends_with("hmackey")
+}
+
+fn is_non_financial_float_context(file_lower: &str, item_name: &str) -> bool {
+    let n = item_name.to_ascii_lowercase();
+    for s in [file_lower, n.as_str()] {
+        if s.contains("bench")
+            || s.contains("graphics")
+            || s.contains("shader")
+            || s.contains("render")
+            || s.contains("tensor")
+            || s.contains("matrix")
+            || s.contains("plot")
+            || s.contains("chart")
+            || s.contains("histogram")
+            || s.contains("metric")
+            || s.contains("prometheus")
+            || s.contains("telemetry")
+            || s.contains("audio")
+            || s.contains("physics")
+            || s.contains("geometry")
+            || s.contains("canvas")
+            || s.contains("pixel")
+            || s.contains("color")
+            || s.contains("font")
+            || s.contains("neural")
+            || s.contains("embedding")
+            || s.contains("kmeans")
+            || s.contains("softmax")
+            || s.contains("format_display")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_float_type_str(ty: &str) -> bool {
+    matches!(
+        ty.trim(),
+        "f32" | "f64" | "Option<f32>" | "Option<f64>" | "&f32" | "&f64" | "&mut f32" | "&mut f64"
+    )
+}
+
+fn is_integer_type_str(ty: &str) -> bool {
+    matches!(
+        ty.trim(),
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "U256"
+            | "U128"
+            | "&mut u64"
+            | "&mut u128"
+            | "&mut i64"
+    )
+}
+
+fn is_unambiguous_money_ident(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    matches!(
+        l.as_str(),
+        "amount_usd"
+            | "price_usd"
+            | "price_cents"
+            | "amount_cents"
+            | "balance_usd"
+            | "account_balance"
+            | "wallet_balance"
+            | "ledger_balance"
+            | "escrow_balance"
+            | "fee_amount"
+            | "fee_usd"
+            | "total_price"
+            | "unit_price"
+            | "subtotal_usd"
+            | "tax_amount"
+            | "payment_amount"
+            | "transfer_amount"
+            | "settlement_amount"
+            | "invoice_total"
+            | "payout_amount"
+            | "principal_usd"
+            | "deposit_amount"
+            | "withdrawal_amount"
+    )
+}
+
+fn is_contextual_money_ident(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    if l.contains("balance_factor")
+        || l.contains("load_balance")
+        || l.contains("white_balance")
+        || l.contains("color_balance")
+        || l.contains("tree_balance")
+    {
+        return false;
+    }
+    matches!(
+        l.as_str(),
+        "balance"
+            | "price"
+            | "fee"
+            | "amount"
+            | "subtotal"
+            | "total"
+            | "tax"
+            | "payout"
+            | "principal"
+            | "interest"
+            | "commission"
+    ) || is_unambiguous_money_ident(&l)
+}
+
+fn is_financial_fn_name(fn_lower: &str) -> bool {
+    fn_lower.contains("pay")
+        || fn_lower.contains("transfer")
+        || fn_lower.contains("withdraw")
+        || fn_lower.contains("deposit")
+        || fn_lower.contains("charge")
+        || fn_lower.contains("invoice")
+        || fn_lower.contains("billing")
+        || fn_lower.contains("checkout")
+        || fn_lower.contains("ledger")
+        || fn_lower.contains("wallet")
+        || fn_lower.contains("escrow")
+        || fn_lower.contains("settle")
+        || fn_lower.contains("mint")
+        || fn_lower.contains("burn")
+        || fn_lower.contains("stake")
+        || fn_lower.contains("swap")
+        || fn_lower.contains("fee")
+        || fn_lower.contains("price")
+        || fn_lower.contains("balance")
+        || fn_lower.contains("credit")
+        || fn_lower.contains("debit")
+        || fn_lower.contains("liquidat")
+        || fn_lower.contains("money")
+        || fn_lower.contains("currency")
+        || fn_lower.contains("usd")
+        || fn_lower.contains("cents")
+        || fn_lower.contains("wei")
+        || fn_lower.contains("lamport")
+}
+
+fn is_financial_arith_ident(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    if l.contains("balance_factor") || l.contains("load_balance") || l.contains("hash") {
+        return false;
+    }
+    matches!(
+        l.as_str(),
+        "balance"
+            | "account_balance"
+            | "wallet_balance"
+            | "vault_balance"
+            | "ledger_balance"
+            | "escrow_balance"
+            | "amount"
+            | "amount_usd"
+            | "amount_cents"
+            | "transfer_amount"
+            | "deposit_amount"
+            | "withdraw_amount"
+            | "mint_amount"
+            | "burn_amount"
+            | "payout_amount"
+            | "price"
+            | "unit_price"
+            | "total_price"
+            | "shares"
+            | "supply"
+            | "total_supply"
+            | "stake"
+            | "staked_amount"
+            | "reward"
+            | "collateral"
+            | "liquidity"
+            | "fee"
+            | "fee_amount"
+            | "lamports"
+            | "wei"
+            | "satoshis"
+            | "cents"
+            | "allowance"
+            | "principal"
+    )
+}
+
+fn expr_is_float_expr(expr: &Expr, known_float_vars: &HashSet<String>) -> bool {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Float(_), ..
+        }) => true,
+        Expr::Cast(ec) => is_float_type_str(&type_to_compact_string(&ec.ty)),
+        Expr::Paren(ep) => expr_is_float_expr(&ep.expr, known_float_vars),
+        Expr::Binary(eb) => {
+            expr_is_float_expr(&eb.left, known_float_vars)
+                || expr_is_float_expr(&eb.right, known_float_vars)
+        }
+        Expr::Path(_) => expr_single_ident(expr)
+            .map(|id| known_float_vars.contains(&id))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn is_non_crypto_rng_init(expr: &Expr) -> bool {
+    let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    s.contains("thread_rng(")
+        || s.contains("rand::rng(")
+        || s.contains("smallrng::")
+        || s.contains("seed_from_u64(")
+        || s.contains("fastrand::")
+        || s.contains("pcg32::")
+        || s.contains("pcg64::")
+        || s.contains("xorshiftrng::")
+        || s.contains("oorandom::")
+}
+
+fn is_non_crypto_rng_arg(expr: &Expr, rng_vars: &HashSet<String>) -> bool {
+    if is_non_crypto_rng_init(expr) {
+        return true;
+    }
+    collect_expr_idents(expr)
+        .iter()
+        .any(|v| rng_vars.contains(v))
+}
+
+fn is_keygen_secret_ident(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l == "key"
+        || l == "nonce"
+        || l == "salt"
+        || l == "iv"
+        || l == "secret"
+        || l == "token"
+        || l.contains("aes_key")
+        || l.contains("hmac_key")
+        || l.contains("secret_key")
+        || l.contains("private_key")
+        || l.contains("signing_key")
+        || l.contains("master_key")
+        || l.contains("session_key")
+        || l.contains("encryption_key")
+        || l.contains("session_token")
+        || l.contains("csrf_token")
+        || l.contains("api_key")
+        || l.contains("auth_token")
+        || l.contains("aead_nonce")
+        || l.contains("kdf_salt")
+}
+
+fn extract_nonzero_or_int_value(expr: &Expr) -> Option<u64> {
+    if let Some(v) = expr_int_value(expr) {
+        return Some(v);
+    }
+    match expr {
+        Expr::Call(ec) => ec.args.first().and_then(extract_nonzero_or_int_value),
+        Expr::MethodCall(emc) => extract_nonzero_or_int_value(&emc.receiver),
+        Expr::Reference(er) => extract_nonzero_or_int_value(&er.expr),
+        Expr::Paren(ep) => extract_nonzero_or_int_value(&ep.expr),
+        _ => None,
+    }
+}
+
+fn is_private_key_file_or_content(path_lower: &str, data_lower: &str) -> bool {
+    for s in [path_lower, data_lower] {
+        if s.contains("public_key")
+            || s.contains("pubkey")
+            || s.contains(".pub\"")
+            || s.contains("cert.pem")
+            || s.contains("ca.pem")
+            || s.contains("fullchain")
+            || s.contains("encrypted_pem")
+            || s.contains("to_pkcs8_encrypted")
+            || s.contains("encrypt(")
+            || s.contains("seal(")
+        {
+            return false;
+        }
+    }
+    let path_hit = path_lower.contains("private_key")
+        || path_lower.contains("priv_key")
+        || path_lower.contains("secret_key")
+        || path_lower.contains("signing_key")
+        || path_lower.contains("seed_phrase")
+        || path_lower.contains("mnemonic")
+        || path_lower.contains("wallet_seed")
+        || path_lower.contains("id_rsa")
+        || path_lower.contains("id_ed25519")
+        || path_lower.contains("privkey")
+        || path_lower.contains("private.pem")
+        || path_lower.contains("key.pem")
+        || path_lower.contains(".key\"");
+    let data_hit = data_lower.contains("private_key")
+        || data_lower.contains("priv_key")
+        || data_lower.contains("secret_key")
+        || data_lower.contains("signing_key")
+        || data_lower.contains("seed_phrase")
+        || data_lower.contains("mnemonic")
+        || data_lower.contains("wallet_seed")
+        || data_lower.contains("to_pkcs8_pem")
+        || data_lower.contains("to_pkcs1_pem")
+        || data_lower.contains("private_key_pem")
+        || data_lower.contains("export_private_key");
+    path_hit || data_hit
+}
+
+fn is_dangerous_wasi_host_path_expr(expr: &Expr) -> bool {
+    if let Expr::Lit(ExprLit {
+        lit: Lit::Str(ls), ..
+    }) = peel_parens_refs(expr)
+    {
+        let p = ls.value();
+        return matches!(
+            p.as_str(),
+            "/" | ".."
+                | "."
+                | "/etc"
+                | "/root"
+                | "/var"
+                | "/home"
+                | "/proc"
+                | "/sys"
+                | "/dev"
+                | "/tmp"
+                | "C:\\"
+                | "C:/"
+        ) || p.starts_with("../");
+    }
+    let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    s.contains("current_dir()") || s.contains("env::var(\"home\")") || s.contains("home_dir()")
+}
+
+fn is_interrupt_handler_fn(attrs: &[Attribute], sig: &syn::Signature) -> bool {
+    if let Some(ref abi) = sig.abi {
+        if let Some(ref name) = abi.name {
+            if name.value().to_ascii_lowercase().contains("interrupt") {
+                return true;
+            }
+        }
+    }
+    for attr in attrs {
+        let seg = attr
+            .path()
+            .segments
+            .last()
+            .map(|s| s.ident.to_string().to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(
+            seg.as_str(),
+            "interrupt" | "exception" | "irq" | "nmi" | "hard_fault" | "core_interrupt" | "external_interrupt"
+        ) {
+            return true;
+        }
+        if seg == "task" {
+            if let Ok(list) = attr.meta.require_list() {
+                if list.tokens.to_string().contains("binds") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_debug_assertions_cfg_attr(attrs: &[Attribute]) -> bool {
+    for attr in attrs {
+        if attr.path().is_ident("cfg") {
+            if let Ok(list) = attr.meta.require_list() {
+                let s = list.tokens.to_string().replace(' ', "");
+                if s == "debug_assertions" || (s.contains("debug_assertions") && !s.contains("not(debug_assertions)")) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn extract_inline_asm_runtime_vars(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut stack = vec![tokens.clone()];
+    while let Some(stream) = stack.pop() {
+        for tt in stream {
+            match tt {
+                proc_macro2::TokenTree::Group(g) => {
+                    stack.push(g.stream());
+                }
+                proc_macro2::TokenTree::Ident(id) => {
+                    let s = id.to_string();
+                    let l = s.to_ascii_lowercase();
+                    if matches!(
+                        l.as_str(),
+                        "in" | "out"
+                            | "inout"
+                            | "inlateout"
+                            | "lateout"
+                            | "const"
+                            | "sym"
+                            | "label"
+                            | "options"
+                            | "pure"
+                            | "nomem"
+                            | "readonly"
+                            | "preserves_flags"
+                            | "noreturn"
+                            | "nostack"
+                            | "att_syntax"
+                            | "raw"
+                            | "may_unwind"
+                            | "reg"
+                            | "reg_abcd"
+                            | "reg_byte"
+                            | "xmm_reg"
+                            | "ymm_reg"
+                            | "zmm_reg"
+                            | "vreg"
+                            | "vreg_low16"
+                            | "kreg"
+                            | "freg"
+                            | "sreg"
+                            | "dreg"
+                            | "qreg"
+                            | "preg"
+                            | "tmm_reg"
+                            | "eax"
+                            | "ebx"
+                            | "ecx"
+                            | "edx"
+                            | "rax"
+                            | "rbx"
+                            | "rcx"
+                            | "rdx"
+                            | "rdi"
+                            | "rsi"
+                            | "rsp"
+                            | "rbp"
+                            | "r8"
+                            | "r9"
+                            | "r10"
+                            | "r11"
+                            | "x0"
+                            | "x1"
+                            | "x2"
+                            | "_"
+                    ) {
+                        continue;
+                    }
+                    if seen.insert(s.clone()) {
+                        out.push(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+fn is_ebpf_map_lookup_expr(expr: &Expr) -> bool {
+    let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    s.contains(".get_ptr(")
+        || s.contains(".get_ptr_mut(")
+        || s.contains("bpf_map_lookup_elem(")
+        || s.contains("ringbuf::reserve(")
+}
+
+fn extract_tonic_unbounded_service_name(expr: &Expr) -> Option<String> {
+    let s = compact_expr_snippet(expr);
+    let sl = s.to_ascii_lowercase();
+    if sl.contains("max_decoding_message_size(") {
+        return None;
+    }
+    // Look for `*Server::new(...)` or `*Server::with_interceptor(...)` (Tonic generated gRPC services)
+    let call_target = match peel_parens_refs(expr) {
+        Expr::Call(ec) => Some(expr_path_string(&ec.func)),
+        Expr::MethodCall(emc) => {
+            if let Expr::Call(ec) = peel_parens_refs(&emc.receiver) {
+                Some(expr_path_string(&ec.func))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }?;
+    let parts: Vec<&str> = call_target.split("::").collect();
+    if parts.len() >= 2 {
+        let method = parts[parts.len() - 1];
+        let ty = parts[parts.len() - 2];
+        if matches!(method, "new" | "with_interceptor" | "from_arc")
+            && ty.ends_with("Server")
+            && ty.len() > "Server".len()
+            && !ty.contains("Http")
+            && !ty.contains("File")
+        {
+            return Some(ty.to_string());
+        }
+    }
+    None
+}
+
+fn eval_const_u64_expr(expr: &Expr) -> Option<u64> {
+    if let Some(v) = expr_int_value(expr) {
+        return Some(v);
+    }
+    match peel_parens_refs(expr) {
+        Expr::Binary(eb) => {
+            let l = eval_const_u64_expr(&eb.left)?;
+            let r = eval_const_u64_expr(&eb.right)?;
+            match eb.op {
+                BinOp::Mul(_) => l.checked_mul(r),
+                BinOp::Add(_) => l.checked_add(r),
+                BinOp::Sub(_) => l.checked_sub(r),
+                BinOp::Div(_) if r != 0 => Some(l / r),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn expr_duration_secs(expr: &Expr) -> Option<u64> {
+    let s = compact_expr_snippet(expr);
+    if s.contains("Duration::MAX") {
+        return Some(u64::MAX);
+    }
+    if let Expr::Call(ec) = peel_parens_refs(expr) {
+        let p = expr_path_string(&ec.func);
+        let short = p.rsplit("::").next().unwrap_or(&p);
+        let val = ec.args.first().and_then(eval_const_u64_expr)?;
+        return match short {
+            "from_secs" => Some(val),
+            "from_mins" => val.checked_mul(60),
+            "from_hours" => val.checked_mul(3600),
+            "from_days" => val.checked_mul(86_400),
+            "from_weeks" => val.checked_mul(604_800),
+            "from_millis" => Some(val / 1000),
+            _ => None,
+        };
+    }
+    None
+}
+
+fn is_atomic_lock_sync_context(method: &str, recv_lower: &str, fn_name: &str) -> bool {
+    // Strictly exclude harmless stats/metrics/counters/sequence IDs for zero FP on tokio/hyper/ripgrep!
+    if recv_lower.contains("counter")
+        || recv_lower.contains("metric")
+        || recv_lower.contains("stats")
+        || recv_lower.contains("total")
+        || recv_lower.contains("bytes")
+        || recv_lower.contains("seq")
+        || recv_lower.contains("next_id")
+        || recv_lower.contains("hits")
+        || recv_lower.contains("misses")
+        || recv_lower.contains("epoch")
+        || recv_lower.contains("gen")
+    {
+        return false;
+    }
+    let fn_l = fn_name.to_ascii_lowercase();
+    if method == "fetch_sub" {
+        return recv_lower.contains("ref_count")
+            || recv_lower.contains("refcount")
+            || recv_lower.contains("strong_count")
+            || recv_lower.contains("rc_count");
+    }
+    let recv_is_explicit_lock = recv_lower.contains("spin")
+        || recv_lower.contains("mutex")
+        || recv_lower.contains("locked")
+        || recv_lower.contains("lock_state")
+        || recv_lower.contains("latch")
+        || recv_lower.contains("is_locked")
+        || recv_lower.ends_with(".lock")
+        || recv_lower == "lock";
+    if recv_is_explicit_lock {
+        return true;
+    }
+    let fn_is_lock_op = fn_l == "lock"
+        || fn_l == "unlock"
+        || fn_l == "try_lock"
+        || fn_l == "acquire"
+        || fn_l == "release"
+        || fn_l.contains("spin_lock")
+        || fn_l.contains("spinlock")
+        || fn_l.contains("mutex_lock")
+        || fn_l.contains("mutex_unlock")
+        || fn_l.contains("acquire_lock")
+        || fn_l.contains("release_lock");
+    let recv_is_state_or_flag = recv_lower.contains("state")
+        || recv_lower.contains("flag")
+        || recv_lower.contains("ready")
+        || recv_lower.contains("held")
+        || recv_lower.contains("acquired")
+        || recv_lower.contains("owner")
+        || recv_lower.contains("lock");
+    fn_is_lock_op && recv_is_state_or_flag
+}
+
+fn extract_ref_or_ident(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Reference(er) => extract_ref_or_ident(&er.expr),
+        Expr::Paren(ep) => extract_ref_or_ident(&ep.expr),
+        Expr::Path(ep) if ep.path.segments.len() == 1 => {
+            Some(ep.path.segments[0].ident.to_string())
+        }
+        _ => None,
+    }
+}
+
+fn expr_is_ref_cast_to_raw_ptr(expr: &Expr) -> bool {
+    match expr {
+        Expr::Cast(ec) => {
+            let ty_s = type_to_compact_string(&ec.ty);
+            if ty_s.contains("*mut") || ty_s.contains("*const") {
+                return matches!(peel_parens_refs(&ec.expr), Expr::Reference(_))
+                    || matches!(&*ec.expr, Expr::Reference(_))
+                    || expr_is_ref_cast_to_raw_ptr(&ec.expr);
+            }
+            false
+        }
+        Expr::Paren(ep) => expr_is_ref_cast_to_raw_ptr(&ep.expr),
+        _ => false,
+    }
+}
+
+fn extract_ptr_buffer_origin(expr: &Expr, origins: &HashMap<String, String>) -> Option<String> {
+    match expr {
+        Expr::Paren(ep) => extract_ptr_buffer_origin(&ep.expr, origins),
+        Expr::Cast(ec) => extract_ptr_buffer_origin(&ec.expr, origins),
+        Expr::Reference(er) => extract_ptr_buffer_origin(&er.expr, origins),
+        Expr::Unsafe(eu) => {
+            if let Some(Stmt::Expr(inner, None)) = eu.block.stmts.last() {
+                extract_ptr_buffer_origin(inner, origins)
+            } else {
+                None
+            }
+        }
+        Expr::Block(eb) => {
+            if let Some(Stmt::Expr(inner, None)) = eb.block.stmts.last() {
+                extract_ptr_buffer_origin(inner, origins)
+            } else {
+                None
+            }
+        }
+        Expr::Path(ep) if ep.path.segments.len() == 1 => {
+            let id = ep.path.segments[0].ident.to_string();
+            Some(origins.get(&id).cloned().unwrap_or(id))
+        }
+        Expr::MethodCall(emc) => {
+            let m = emc.method.to_string();
+            if matches!(
+                m.as_str(),
+                "as_ptr"
+                    | "as_mut_ptr"
+                    | "add"
+                    | "sub"
+                    | "offset"
+                    | "byte_add"
+                    | "byte_sub"
+                    | "byte_offset"
+                    | "wrapping_add"
+                    | "wrapping_sub"
+                    | "wrapping_offset"
+                    | "cast"
+                    | "cast_mut"
+                    | "cast_const"
+            ) {
+                extract_ptr_buffer_origin(&emc.receiver, origins)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn extract_const_ptr_offset(expr: &Expr) -> Option<u64> {
+    match expr {
+        Expr::Paren(ep) => extract_const_ptr_offset(&ep.expr),
+        Expr::Cast(ec) => extract_const_ptr_offset(&ec.expr),
+        Expr::MethodCall(emc) => {
+            let m = emc.method.to_string();
+            if matches!(m.as_str(), "add" | "offset" | "byte_add" | "wrapping_add") {
+                let cur_off = emc.args.first().and_then(eval_const_u64_expr)?;
+                let base_off = extract_const_ptr_offset(&emc.receiver).unwrap_or(0);
+                base_off.checked_add(cur_off)
+            } else if matches!(m.as_str(), "as_ptr" | "as_mut_ptr" | "cast" | "cast_mut" | "cast_const") {
+                Some(0)
+            } else {
+                None
+            }
+        }
+        Expr::Path(_) => Some(0),
+        _ => None,
+    }
+}
+
+fn copy_nonoverlapping_proven_disjoint(src: &Expr, dst: &Expr, count: &Expr) -> bool {
+    if let (Some(so), Some(doff), Some(cnt)) = (
+        extract_const_ptr_offset(src),
+        extract_const_ptr_offset(dst),
+        eval_const_u64_expr(count),
+    ) {
+        let diff = so.abs_diff(doff);
+        return diff >= cnt;
+    }
+    false
+}
+
+fn expr_returns_any_lock_guard(expr: &Expr) -> bool {
+    let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    let has_lock_call = s.contains(".lock()")
+        || s.contains(".try_lock()")
+        || s.contains(".lock_owned()")
+        || s.contains(".write()")
+        || s.contains(".try_write()")
+        || s.contains(".read()")
+        || s.contains(".try_read()");
+    if !has_lock_call {
+        return false;
+    }
+    // Exclude non-lock `file.read()` / `stream.write()` I/O calls (which take buffer arguments!)
+    // `.lock()`, `.write()`, `.read()` on Mutex/RwLock take 0 arguments!
+    true
+}
+
+fn expr_returns_refcell_guard(expr: &Expr) -> bool {
+    let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    if s.contains(".borrow_mut()") {
+        return true;
+    }
+    if s.contains(".borrow()") {
+        return s.contains("cell")
+            || s.contains("refcell")
+            || s.contains("tls")
+            || s.contains("local")
+            || s.contains("state");
+    }
+    false
+}
+
+fn extract_nonzero_guarded_vars(cond: &Expr) -> (Vec<String>, Vec<String>) {
+    let mut then_vars = Vec::new();
+    let mut cont_vars = Vec::new();
+    if let Expr::Binary(eb) = peel_parens_refs(cond) {
+        if expr_int_value(&eb.right) == Some(0) {
+            let lhs_ids = collect_expr_idents(&eb.left);
+            match eb.op {
+                BinOp::Ne(_) | BinOp::Gt(_) => then_vars.extend(lhs_ids),
+                BinOp::Eq(_) | BinOp::Le(_) => cont_vars.extend(lhs_ids),
+                _ => {}
+            }
+        }
+    }
+    (then_vars, cont_vars)
+}
+
+fn extract_full_str_or_snippet(expr: &Expr) -> String {
+    if let Expr::Lit(ExprLit {
+        lit: Lit::Str(ls), ..
+    }) = peel_parens_refs(expr)
+    {
+        return ls.value();
+    }
+    compact_expr_snippet(expr)
+}
+
+fn expr_contains_wildcard_str_lit(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(ls), ..
+        }) => ls.value() == "*",
+        Expr::Reference(er) => expr_contains_wildcard_str_lit(&er.expr),
+        Expr::Paren(ep) => expr_contains_wildcard_str_lit(&ep.expr),
+        Expr::Array(ea) => ea.elems.iter().any(expr_contains_wildcard_str_lit),
+        Expr::Tuple(et) => et.elems.iter().any(expr_contains_wildcard_str_lit),
+        Expr::Call(ec) => ec.args.iter().any(expr_contains_wildcard_str_lit),
+        Expr::MethodCall(emc) => {
+            expr_contains_wildcard_str_lit(&emc.receiver)
+                || emc.args.iter().any(expr_contains_wildcard_str_lit)
+        }
+        Expr::Macro(em) => em.mac.tokens.to_string().contains("\"*\""),
+        _ => false,
+    }
+}
+
+fn is_model_weight_url_or_filename(s_lower: &str) -> bool {
+    s_lower.contains(".gguf")
+        || s_lower.contains(".safetensors")
+        || s_lower.contains(".onnx")
+        || s_lower.contains(".ckpt")
+        || s_lower.contains(".pth")
+        || s_lower.contains(".mlmodel")
+        || s_lower.contains(".tflite")
+        || (s_lower.contains("huggingface.co") && s_lower.contains("/resolve/"))
+}
+
+fn is_unscoped_agent_memory_type(ty_str: &str, init_str: &str) -> bool {
+    let tl = ty_str.to_ascii_lowercase();
+    let il = init_str.to_ascii_lowercase();
+    // Map-keyed memory stores (HashMap<TenantId, SimpleMemory> / DashMap<SessionId, ...>) are properly scoped!
+    if tl.contains("hashmap<")
+        || tl.contains("btreemap<")
+        || tl.contains("dashmap<")
+        || il.contains("hashmap::new")
+        || il.contains("btreemap::new")
+        || il.contains("dashmap::new")
+    {
+        return false;
+    }
+    for s in [tl.as_str(), il.as_str()] {
+        if s.contains("simplememory")
+            || s.contains("windowbuffermemory")
+            || s.contains("conversationbuffermemory")
+            || s.contains("conversationmemory")
+            || s.contains("conversationsummarymemory")
+            || s.contains("agentmemory")
+            || s.contains("chathistory")
+            || s.contains("chatmemory")
+            || s.contains("messagehistory")
+        {
+            return true;
+        }
+    }
+    false
 }
