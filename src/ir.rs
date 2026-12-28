@@ -412,6 +412,46 @@ pub enum RuleId {
     VectorDbFilterInjection,
     UnvalidatedModelWeightDownload,
     AgentMemoryCrossTenantLeak,
+    // Phase 8 Expansion (WARD-282 through WARD-320): AI Agent/MCP JSON-RPC & .mcp.json Supply Chain, Systems/Crypto/Async/FFI/Cloud Rust CWEs
+    McpJsonRpcArgsToCommand,
+    McpJsonRpcArgsToFsTraversal,
+    McpJsonRpcArgsToSsrf,
+    McpJsonRpcArgsToSql,
+    HardcodedAgentPlatformKey,
+    PromptTemplateFormatInjection,
+    UnboundedJsonRpcStreamDeser,
+    McpConfigUnpinnedRemoteExec,
+    McpConfigPlaintextEnvSecret,
+    McpConfigShellInterpolatedCommand,
+    McpConfigUnicodeTagSmuggling,
+    McpConfigNonTlsRemoteUrl,
+    McpConfigBroadHostPathExposure,
+    McpSamplingUnvalidatedPrompt,
+    McpTokenPassthroughConfusedDeputy,
+    AgentSubprocessEnvInheritance,
+    NativeTlsAndQuicSkipVerify,
+    JwtInsecureUnverifiedPayloadUse,
+    UnsaltedFastHashOnPassword,
+    TempFileNonAtomicCreationToctou,
+    UnboundedStreamReadToEndDos,
+    U64ToUsizeOrU32AllocTruncation,
+    CStrFromPtrUnboundedOrNullUb,
+    FromRawPartsMutNullOrUnalignedUb,
+    CorsOriginReflectionWithCredentials,
+    BincodeLengthPrefixAllocBomb,
+    XmlOrYamlEntityAndAliasBomb,
+    HkdfDomainSeparationCollision,
+    RustlsEarlyDataReplayUnchecked,
+    UnboundedSpawnBlockingInLoop,
+    SecurityAuditChannelSilentDrop,
+    AwsStsAssumeRoleMissingExternalId,
+    AwsImdsV1UnauthenticatedFetch,
+    KubeSecretExposedInContainerArgs,
+    TonicClientCleartextRemoteEndpoint,
+    Http2UnboundedStreamsOrWindowSize,
+    ForwardedHostHeaderUrlPoisoning,
+    UntrustedIntToRawPtrDereference,
+    FfiCAllocatorFreedByRustBoxOrVec,
 }
 
 impl RuleId {
@@ -697,6 +737,45 @@ impl RuleId {
         Self::VectorDbFilterInjection,
         Self::UnvalidatedModelWeightDownload,
         Self::AgentMemoryCrossTenantLeak,
+        Self::McpJsonRpcArgsToCommand,
+        Self::McpJsonRpcArgsToFsTraversal,
+        Self::McpJsonRpcArgsToSsrf,
+        Self::McpJsonRpcArgsToSql,
+        Self::HardcodedAgentPlatformKey,
+        Self::PromptTemplateFormatInjection,
+        Self::UnboundedJsonRpcStreamDeser,
+        Self::McpConfigUnpinnedRemoteExec,
+        Self::McpConfigPlaintextEnvSecret,
+        Self::McpConfigShellInterpolatedCommand,
+        Self::McpConfigUnicodeTagSmuggling,
+        Self::McpConfigNonTlsRemoteUrl,
+        Self::McpConfigBroadHostPathExposure,
+        Self::McpSamplingUnvalidatedPrompt,
+        Self::McpTokenPassthroughConfusedDeputy,
+        Self::AgentSubprocessEnvInheritance,
+        Self::NativeTlsAndQuicSkipVerify,
+        Self::JwtInsecureUnverifiedPayloadUse,
+        Self::UnsaltedFastHashOnPassword,
+        Self::TempFileNonAtomicCreationToctou,
+        Self::UnboundedStreamReadToEndDos,
+        Self::U64ToUsizeOrU32AllocTruncation,
+        Self::CStrFromPtrUnboundedOrNullUb,
+        Self::FromRawPartsMutNullOrUnalignedUb,
+        Self::CorsOriginReflectionWithCredentials,
+        Self::BincodeLengthPrefixAllocBomb,
+        Self::XmlOrYamlEntityAndAliasBomb,
+        Self::HkdfDomainSeparationCollision,
+        Self::RustlsEarlyDataReplayUnchecked,
+        Self::UnboundedSpawnBlockingInLoop,
+        Self::SecurityAuditChannelSilentDrop,
+        Self::AwsStsAssumeRoleMissingExternalId,
+        Self::AwsImdsV1UnauthenticatedFetch,
+        Self::KubeSecretExposedInContainerArgs,
+        Self::TonicClientCleartextRemoteEndpoint,
+        Self::Http2UnboundedStreamsOrWindowSize,
+        Self::ForwardedHostHeaderUrlPoisoning,
+        Self::UntrustedIntToRawPtrDereference,
+        Self::FfiCAllocatorFreedByRustBoxOrVec,
     ];
 
     pub fn from_code(input: &str) -> Option<Self> {
@@ -990,6 +1069,45 @@ impl RuleId {
             Self::VectorDbFilterInjection => "WARD-VECDBFILTER-279",
             Self::UnvalidatedModelWeightDownload => "WARD-MODELHASH-280",
             Self::AgentMemoryCrossTenantLeak => "WARD-AGENTMEMLEAK-281",
+            Self::McpJsonRpcArgsToCommand => "WARD-MCPJSONCMD-282",
+            Self::McpJsonRpcArgsToFsTraversal => "WARD-MCPJSONFS-283",
+            Self::McpJsonRpcArgsToSsrf => "WARD-MCPJSONSSRF-284",
+            Self::McpJsonRpcArgsToSql => "WARD-MCPJSONSQL-285",
+            Self::HardcodedAgentPlatformKey => "WARD-AGENTKEY-286",
+            Self::PromptTemplateFormatInjection => "WARD-PROMPTFMT-287",
+            Self::UnboundedJsonRpcStreamDeser => "WARD-MCPRPCSIZE-288",
+            Self::McpConfigUnpinnedRemoteExec => "WARD-MCPNPX-289",
+            Self::McpConfigPlaintextEnvSecret => "WARD-MCPENVSEC-290",
+            Self::McpConfigShellInterpolatedCommand => "WARD-MCPSHELL-291",
+            Self::McpConfigUnicodeTagSmuggling => "WARD-MCPUNICODE-292",
+            Self::McpConfigNonTlsRemoteUrl => "WARD-MCPCLEARTEXT-293",
+            Self::McpConfigBroadHostPathExposure => "WARD-MCPFSROOT-294",
+            Self::McpSamplingUnvalidatedPrompt => "WARD-MCPSAMPLING-295",
+            Self::McpTokenPassthroughConfusedDeputy => "WARD-MCPOAUTH-296",
+            Self::AgentSubprocessEnvInheritance => "WARD-AGENTSANDBOX-297",
+            Self::NativeTlsAndQuicSkipVerify => "WARD-TLSCLIENT-298",
+            Self::JwtInsecureUnverifiedPayloadUse => "WARD-JWTCLAIMS-299",
+            Self::UnsaltedFastHashOnPassword => "WARD-PWFASTHASH-300",
+            Self::TempFileNonAtomicCreationToctou => "WARD-TMPTOCTOU-301",
+            Self::UnboundedStreamReadToEndDos => "WARD-READTOEND-302",
+            Self::U64ToUsizeOrU32AllocTruncation => "WARD-LENCAST-303",
+            Self::CStrFromPtrUnboundedOrNullUb => "WARD-CSTRPTR-304",
+            Self::FromRawPartsMutNullOrUnalignedUb => "WARD-RAWPARTSMUT-305",
+            Self::CorsOriginReflectionWithCredentials => "WARD-CORSMIRROR-306",
+            Self::BincodeLengthPrefixAllocBomb => "WARD-BINCODEBOMB-307",
+            Self::XmlOrYamlEntityAndAliasBomb => "WARD-XMLYAMLBOMB-308",
+            Self::HkdfDomainSeparationCollision => "WARD-HKDFEMPTY-309",
+            Self::RustlsEarlyDataReplayUnchecked => "WARD-TLS13EARLY-310",
+            Self::UnboundedSpawnBlockingInLoop => "WARD-TOKIOBLOCKING-311",
+            Self::SecurityAuditChannelSilentDrop => "WARD-AUDITDROP-312",
+            Self::AwsStsAssumeRoleMissingExternalId => "WARD-STSCONFUSED-313",
+            Self::AwsImdsV1UnauthenticatedFetch => "WARD-IMDSV1-314",
+            Self::KubeSecretExposedInContainerArgs => "WARD-KUBESECRETCLI-315",
+            Self::TonicClientCleartextRemoteEndpoint => "WARD-GRPCTLS-316",
+            Self::Http2UnboundedStreamsOrWindowSize => "WARD-HTTP2LIMIT-317",
+            Self::ForwardedHostHeaderUrlPoisoning => "WARD-FWDHOST-318",
+            Self::UntrustedIntToRawPtrDereference => "WARD-INTTOPTR-319",
+            Self::FfiCAllocatorFreedByRustBoxOrVec => "WARD-ALLOCMISMATCH-320",
         }
     }
 
@@ -1276,6 +1394,45 @@ impl RuleId {
             Self::VectorDbFilterInjection => "CWE-943",
             Self::UnvalidatedModelWeightDownload => "CWE-494",
             Self::AgentMemoryCrossTenantLeak => "CWE-639",
+            Self::McpJsonRpcArgsToCommand => "CWE-78",
+            Self::McpJsonRpcArgsToFsTraversal => "CWE-22",
+            Self::McpJsonRpcArgsToSsrf => "CWE-918",
+            Self::McpJsonRpcArgsToSql => "CWE-89",
+            Self::HardcodedAgentPlatformKey => "CWE-798",
+            Self::PromptTemplateFormatInjection => "CWE-1336",
+            Self::UnboundedJsonRpcStreamDeser => "CWE-770",
+            Self::McpConfigUnpinnedRemoteExec => "CWE-829",
+            Self::McpConfigPlaintextEnvSecret => "CWE-798",
+            Self::McpConfigShellInterpolatedCommand => "CWE-78",
+            Self::McpConfigUnicodeTagSmuggling => "CWE-116",
+            Self::McpConfigNonTlsRemoteUrl => "CWE-319",
+            Self::McpConfigBroadHostPathExposure => "CWE-732",
+            Self::McpSamplingUnvalidatedPrompt => "CWE-74",
+            Self::McpTokenPassthroughConfusedDeputy => "CWE-441",
+            Self::AgentSubprocessEnvInheritance => "CWE-200",
+            Self::NativeTlsAndQuicSkipVerify => "CWE-295",
+            Self::JwtInsecureUnverifiedPayloadUse => "CWE-347",
+            Self::UnsaltedFastHashOnPassword => "CWE-916",
+            Self::TempFileNonAtomicCreationToctou => "CWE-377",
+            Self::UnboundedStreamReadToEndDos => "CWE-770",
+            Self::U64ToUsizeOrU32AllocTruncation => "CWE-197",
+            Self::CStrFromPtrUnboundedOrNullUb => "CWE-476",
+            Self::FromRawPartsMutNullOrUnalignedUb => "CWE-787",
+            Self::CorsOriginReflectionWithCredentials => "CWE-942",
+            Self::BincodeLengthPrefixAllocBomb => "CWE-502",
+            Self::XmlOrYamlEntityAndAliasBomb => "CWE-776",
+            Self::HkdfDomainSeparationCollision => "CWE-326",
+            Self::RustlsEarlyDataReplayUnchecked => "CWE-294",
+            Self::UnboundedSpawnBlockingInLoop => "CWE-400",
+            Self::SecurityAuditChannelSilentDrop => "CWE-778",
+            Self::AwsStsAssumeRoleMissingExternalId => "CWE-287",
+            Self::AwsImdsV1UnauthenticatedFetch => "CWE-918",
+            Self::KubeSecretExposedInContainerArgs => "CWE-526",
+            Self::TonicClientCleartextRemoteEndpoint => "CWE-319",
+            Self::Http2UnboundedStreamsOrWindowSize => "CWE-400",
+            Self::ForwardedHostHeaderUrlPoisoning => "CWE-601",
+            Self::UntrustedIntToRawPtrDereference => "CWE-822",
+            Self::FfiCAllocatorFreedByRustBoxOrVec => "CWE-762",
         }
     }
 
@@ -1339,7 +1496,8 @@ impl RuleId {
             | Self::UnprotectedSessionCookieJar
             | Self::KafkaUnauthenticatedBrokerConfig
             | Self::JwtMissingAudOrIssValidation
-            | Self::TonicReflectionUnauthenticated => "Auth & Session",
+            | Self::TonicReflectionUnauthenticated
+            | Self::JwtInsecureUnverifiedPayloadUse => "Auth & Session",
             Self::TimingSideChannel
             | Self::DisabledTlsVerification
             | Self::WeakCryptoHash
@@ -1374,7 +1532,11 @@ impl RuleId {
             | Self::RustlsInsecureAlpnOrMinProtocol
             | Self::EcdsaNoncePredictableOrReuse
             | Self::RsaPkcs1v15BleichenbacherPadding
-            | Self::UncheckedArithmeticFinancialOverflow => "Crypto & TLS",
+            | Self::UncheckedArithmeticFinancialOverflow
+            | Self::NativeTlsAndQuicSkipVerify
+            | Self::UnsaltedFastHashOnPassword
+            | Self::HkdfDomainSeparationCollision
+            | Self::RustlsEarlyDataReplayUnchecked => "Crypto & TLS",
             Self::UnsafeTaintedReach
             | Self::UninitializedMemoryUb
             | Self::CStringUseAfterFree
@@ -1430,7 +1592,12 @@ impl RuleId {
             | Self::BoxOrArcFromRawDoubleFree
             | Self::StrFromUtf8UncheckedUntrusted
             | Self::NonZeroOrUnreachableUncheckedTainted
-            | Self::PtrCopyNonoverlappingOverlapUb => "Unsafe & FFI",
+            | Self::PtrCopyNonoverlappingOverlapUb
+            | Self::U64ToUsizeOrU32AllocTruncation
+            | Self::CStrFromPtrUnboundedOrNullUb
+            | Self::FromRawPartsMutNullOrUnalignedUb
+            | Self::UntrustedIntToRawPtrDereference
+            | Self::FfiCAllocatorFreedByRustBoxOrVec => "Unsafe & FFI",
             Self::PathTraversal
             | Self::ZipSlipTraversal
             | Self::UnboundedDeserialization
@@ -1449,7 +1616,10 @@ impl RuleId {
             | Self::PathNullByteInjection
             | Self::PrivateKeyWorldReadablePerms
             | Self::UntrustedPickleDeser
-            | Self::WasiPreopenRootDirEscape => "FS & Deser",
+            | Self::WasiPreopenRootDirEscape
+            | Self::TempFileNonAtomicCreationToctou
+            | Self::BincodeLengthPrefixAllocBomb
+            | Self::XmlOrYamlEntityAndAliasBomb => "FS & Deser",
             Self::Ssrf
             | Self::OpenRedirect
             | Self::PermissiveCors
@@ -1472,7 +1642,11 @@ impl RuleId {
             | Self::DirectoryListingEnabled
             | Self::WebFrameworkWildcardCors
             | Self::WebStaticDirRootExposure
-            | Self::AsyncGraphqlIntrospectionInProd => "Web & Network",
+            | Self::AsyncGraphqlIntrospectionInProd
+            | Self::CorsOriginReflectionWithCredentials
+            | Self::TonicClientCleartextRemoteEndpoint
+            | Self::Http2UnboundedStreamsOrWindowSize
+            | Self::ForwardedHostHeaderUrlPoisoning => "Web & Network",
             Self::KubernetesPrivilegedContainer
             | Self::DockerPrivilegedOrSockMount
             | Self::S3PublicBucketAcl
@@ -1480,7 +1654,10 @@ impl RuleId {
             | Self::KubeRbacWildcardPrivilege
             | Self::KubePodHostNetworkOrHostPath
             | Self::AwsS3PresignedUrlExcessiveExpiry
-            | Self::AwsSdkTlsVerificationDisabled => "Cloud & Infra",
+            | Self::AwsSdkTlsVerificationDisabled
+            | Self::AwsStsAssumeRoleMissingExternalId
+            | Self::AwsImdsV1UnauthenticatedFetch
+            | Self::KubeSecretExposedInContainerArgs => "Cloud & Infra",
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::DisabledBodyLimit
@@ -1514,7 +1691,10 @@ impl RuleId {
             | Self::TonicMissingMaxDecodingMessageSize
             | Self::SqlxPoolUnboundedMaxConnections
             | Self::MemForgetMutexGuardDeadlock
-            | Self::ThreadLocalRefCellBorrowAcrossAwait => "Async & DoS",
+            | Self::ThreadLocalRefCellBorrowAcrossAwait
+            | Self::UnboundedStreamReadToEndDos
+            | Self::UnboundedSpawnBlockingInLoop
+            | Self::SecurityAuditChannelSilentDrop => "Async & DoS",
             Self::HardcodedSecret
             | Self::CleartextSecretLogging
             | Self::DebugDeriveOnSecretStruct
@@ -1551,7 +1731,23 @@ impl RuleId {
             | Self::AgentToolArbitraryEvalOrCodeExec
             | Self::VectorDbFilterInjection
             | Self::UnvalidatedModelWeightDownload
-            | Self::AgentMemoryCrossTenantLeak => "AI & MCP",
+            | Self::AgentMemoryCrossTenantLeak
+            | Self::McpJsonRpcArgsToCommand
+            | Self::McpJsonRpcArgsToFsTraversal
+            | Self::McpJsonRpcArgsToSsrf
+            | Self::McpJsonRpcArgsToSql
+            | Self::HardcodedAgentPlatformKey
+            | Self::PromptTemplateFormatInjection
+            | Self::UnboundedJsonRpcStreamDeser
+            | Self::McpConfigUnpinnedRemoteExec
+            | Self::McpConfigPlaintextEnvSecret
+            | Self::McpConfigShellInterpolatedCommand
+            | Self::McpConfigUnicodeTagSmuggling
+            | Self::McpConfigNonTlsRemoteUrl
+            | Self::McpConfigBroadHostPathExposure
+            | Self::McpSamplingUnvalidatedPrompt
+            | Self::McpTokenPassthroughConfusedDeputy
+            | Self::AgentSubprocessEnvInheritance => "AI & MCP",
             Self::BuildScriptSupplyChain
             | Self::UnpinnedCargoDependency
             | Self::BuildScriptSecretExfil
@@ -1848,6 +2044,45 @@ impl RuleId {
             Self::VectorDbFilterInjection => "String-formatted filter expression from untrusted input passed to vector DB (`lancedb`/`qdrant`/`meilisearch`)",
             Self::UnvalidatedModelWeightDownload => "ML model weight file (`.gguf`/`.safetensors`/`.onnx`) downloaded over HTTP or without SHA-256 verification",
             Self::AgentMemoryCrossTenantLeak => "Shared global AI agent conversation memory accessed in handler without tenant or session scoping",
+            Self::McpJsonRpcArgsToCommand => "Unsanitized MCP JSON-RPC tools/call arguments reach OS command execution",
+            Self::McpJsonRpcArgsToFsTraversal => "Unsanitized MCP JSON-RPC tools/call arguments reach filesystem path sink",
+            Self::McpJsonRpcArgsToSsrf => "Unsanitized MCP JSON-RPC tools/call arguments reach outbound HTTP SSRF sink",
+            Self::McpJsonRpcArgsToSql => "Unsanitized MCP JSON-RPC tools/call arguments reach dynamic SQL sink",
+            Self::HardcodedAgentPlatformKey => "Hardcoded AI, LLM or agent platform API key literal in code or process env",
+            Self::PromptTemplateFormatInjection => "Untrusted input used as dynamic prompt template format string",
+            Self::UnboundedJsonRpcStreamDeser => "Unbounded stdio or SSE JSON-RPC frame deserialization without byte limit",
+            Self::McpConfigUnpinnedRemoteExec => "MCP configuration executes unpinned remote package (npx -y / uvx / bunx)",
+            Self::McpConfigPlaintextEnvSecret => "MCP configuration embeds plaintext API key or secret in env or headers",
+            Self::McpConfigShellInterpolatedCommand => "MCP configuration invokes shell interpreter (sh -c / cmd /c) or shell metacharacters",
+            Self::McpConfigUnicodeTagSmuggling => "Invisible Unicode Tag (U+E0000..U+E007F) or bidi smuggling in MCP tool metadata",
+            Self::McpConfigNonTlsRemoteUrl => "MCP configuration connects to remote MCP server over non-TLS http:// or ws://",
+            Self::McpConfigBroadHostPathExposure => "MCP configuration exposes host root, credential directories or permission bypass flag",
+            Self::McpSamplingUnvalidatedPrompt => "Untrusted MCP sampling/createMessage request forwarded to LLM without approval guard",
+            Self::McpTokenPassthroughConfusedDeputy => "MCP server forwards inbound client Authorization token verbatim to upstream API",
+            Self::AgentSubprocessEnvInheritance => "AI agent or MCP tool spawns child process without .env_clear() secret isolation",
+            Self::NativeTlsAndQuicSkipVerify => "TLS, QUIC or SMTP client disables peer certificate or hostname verification",
+            Self::JwtInsecureUnverifiedPayloadUse => "JWT payload claims manually base64-decoded or trusted without signature verification",
+            Self::UnsaltedFastHashOnPassword => "Password hashed directly with fast unsalted digest (MD5, SHA-1, SHA-256 or BLAKE3)",
+            Self::TempFileNonAtomicCreationToctou => "Non-atomic env::temp_dir().join(...) file creation risks local symlink/TOCTOU hijack",
+            Self::UnboundedStreamReadToEndDos => "Unbounded read_to_end or BodyExt::collect on network/request stream without byte cap",
+            Self::U64ToUsizeOrU32AllocTruncation => "Narrowing u64 as usize or as u32 length cast before heap allocation risks truncation",
+            Self::CStrFromPtrUnboundedOrNullUb => "CStr::from_ptr called on nullable or unvalidated FFI pointer without .is_null() guard",
+            Self::FromRawPartsMutNullOrUnalignedUb => "slice::from_raw_parts_mut called on null, unaligned or unguarded FFI pointer",
+            Self::CorsOriginReflectionWithCredentials => "CORS mirrors arbitrary Origin header (mirror_request / predicate(true)) with credentials",
+            Self::BincodeLengthPrefixAllocBomb => "Unbounded bincode length-prefix deserialization on untrusted bytes risks OOM bomb",
+            Self::XmlOrYamlEntityAndAliasBomb => "Untrusted XML or YAML stream parsed without .take() byte cap or alias expansion limit",
+            Self::HkdfDomainSeparationCollision => "Multiple HKDF .expand() calls reuse identical info context label, deriving duplicate keys",
+            Self::RustlsEarlyDataReplayUnchecked => "TLS 1.3 0-RTT early data enabled on server without anti-replay guard",
+            Self::UnboundedSpawnBlockingInLoop => "Unbounded tokio::task::spawn_blocking inside handler loop exhausts blocking thread pool",
+            Self::SecurityAuditChannelSilentDrop => "Security or audit event silently discarded via let _ = audit_tx.try_send(...)",
+            Self::AwsStsAssumeRoleMissingExternalId => "AWS STS assume_role with untrusted role_arn lacks .external_id(...) confused-deputy guard",
+            Self::AwsImdsV1UnauthenticatedFetch => "Direct AWS IMDSv1 169.254.169.254/latest/meta-data request without IMDSv2 session token",
+            Self::KubeSecretExposedInContainerArgs => "Kubernetes Container passes secret token or password in CLI args or command",
+            Self::TonicClientCleartextRemoteEndpoint => "Tonic gRPC Endpoint connects to remote server over cleartext http:// without TLS",
+            Self::Http2UnboundedStreamsOrWindowSize => "HTTP/2 server configures unbounded max_concurrent_streams or excessive frame size",
+            Self::ForwardedHostHeaderUrlPoisoning => "Untrusted X-Forwarded-Host header interpolated into redirect, OAuth callback or reset URL",
+            Self::UntrustedIntToRawPtrDereference => "Untrusted integer cast to raw pointer (as *const T / ptr::with_exposed_provenance) in unsafe",
+            Self::FfiCAllocatorFreedByRustBoxOrVec => "Pointer allocated by C libc::malloc/strdup reclaimed via Rust Box::from_raw or Vec::from_raw_parts",
         }
     }
 
@@ -1944,7 +2179,21 @@ impl RuleId {
             | Self::StrFromUtf8UncheckedUntrusted
             | Self::NonZeroOrUnreachableUncheckedTainted
             | Self::PtrCopyNonoverlappingOverlapUb
-            | Self::AgentToolArbitraryEvalOrCodeExec => Severity::Critical,
+            | Self::AgentToolArbitraryEvalOrCodeExec
+            | Self::McpJsonRpcArgsToCommand
+            | Self::McpJsonRpcArgsToFsTraversal
+            | Self::McpJsonRpcArgsToSsrf
+            | Self::McpJsonRpcArgsToSql
+            | Self::HardcodedAgentPlatformKey
+            | Self::McpConfigPlaintextEnvSecret
+            | Self::McpConfigShellInterpolatedCommand
+            | Self::McpConfigUnicodeTagSmuggling
+            | Self::NativeTlsAndQuicSkipVerify
+            | Self::JwtInsecureUnverifiedPayloadUse
+            | Self::CStrFromPtrUnboundedOrNullUb
+            | Self::FromRawPartsMutNullOrUnalignedUb
+            | Self::UntrustedIntToRawPtrDereference
+            | Self::FfiCAllocatorFreedByRustBoxOrVec => Severity::Critical,
             Self::PathTraversal
             | Self::OpenRedirect
             | Self::TimingSideChannel
@@ -2089,7 +2338,28 @@ impl RuleId {
             | Self::ThreadLocalRefCellBorrowAcrossAwait
             | Self::VectorDbFilterInjection
             | Self::UnvalidatedModelWeightDownload
-            | Self::AgentMemoryCrossTenantLeak => Severity::High,
+            | Self::AgentMemoryCrossTenantLeak
+            | Self::PromptTemplateFormatInjection
+            | Self::UnboundedJsonRpcStreamDeser
+            | Self::McpConfigUnpinnedRemoteExec
+            | Self::McpConfigNonTlsRemoteUrl
+            | Self::McpConfigBroadHostPathExposure
+            | Self::McpSamplingUnvalidatedPrompt
+            | Self::McpTokenPassthroughConfusedDeputy
+            | Self::AgentSubprocessEnvInheritance
+            | Self::UnsaltedFastHashOnPassword
+            | Self::TempFileNonAtomicCreationToctou
+            | Self::UnboundedStreamReadToEndDos
+            | Self::U64ToUsizeOrU32AllocTruncation
+            | Self::CorsOriginReflectionWithCredentials
+            | Self::BincodeLengthPrefixAllocBomb
+            | Self::XmlOrYamlEntityAndAliasBomb
+            | Self::HkdfDomainSeparationCollision
+            | Self::RustlsEarlyDataReplayUnchecked
+            | Self::AwsStsAssumeRoleMissingExternalId
+            | Self::AwsImdsV1UnauthenticatedFetch
+            | Self::TonicClientCleartextRemoteEndpoint
+            | Self::ForwardedHostHeaderUrlPoisoning => Severity::High,
             Self::RemotePanicDos
             | Self::DynamicRegexDos
             | Self::InsecureTempFile
@@ -2133,7 +2403,11 @@ impl RuleId {
             | Self::RigAgentUnboundedMultiTurn
             | Self::AsyncGraphqlIntrospectionInProd
             | Self::AwsS3PresignedUrlExcessiveExpiry
-            | Self::SqlxPoolUnboundedMaxConnections => Severity::Medium,
+            | Self::SqlxPoolUnboundedMaxConnections
+            | Self::UnboundedSpawnBlockingInLoop
+            | Self::SecurityAuditChannelSilentDrop
+            | Self::KubeSecretExposedInContainerArgs
+            | Self::Http2UnboundedStreamsOrWindowSize => Severity::Medium,
         }
     }
 
@@ -2220,6 +2494,18 @@ impl RuleId {
             Self::AgentToolArbitraryEvalOrCodeExec => TaintMask::LLM_OUT.union(TaintMask::MCP_TOOL),
             Self::VectorDbFilterInjection => TaintMask::NOSQL.union(TaintMask::SQLI).union(TaintMask::EXPR),
             Self::UnvalidatedModelWeightDownload => TaintMask::SSRF.union(TaintMask::MODEL),
+            Self::McpJsonRpcArgsToCommand => TaintMask::CMD,
+            Self::McpJsonRpcArgsToFsTraversal => TaintMask::PATH,
+            Self::McpJsonRpcArgsToSsrf => TaintMask::SSRF,
+            Self::McpJsonRpcArgsToSql => TaintMask::SQLI,
+            Self::PromptTemplateFormatInjection => TaintMask::PROMPT.union(TaintMask::SSTI),
+            Self::McpSamplingUnvalidatedPrompt => TaintMask::MCP_TOOL.union(TaintMask::PROMPT),
+            Self::U64ToUsizeOrU32AllocTruncation => TaintMask::ALLOC,
+            Self::BincodeLengthPrefixAllocBomb => TaintMask::DESER,
+            Self::XmlOrYamlEntityAndAliasBomb => TaintMask::DESER,
+            Self::AwsStsAssumeRoleMissingExternalId => TaintMask::SSRF,
+            Self::ForwardedHostHeaderUrlPoisoning => TaintMask::HEADER.union(TaintMask::REDIRECT),
+            Self::UntrustedIntToRawPtrDereference => TaintMask::UNSAFE_MEM,
             _ => TaintMask::EMPTY,
         }
     }
@@ -2415,6 +2701,8 @@ pub struct ProgramIr {
     pub routes: Vec<RouteIr>,
     pub hardcoded_secrets: Vec<HardcodedSecretIr>,
     pub module_findings: Vec<ModuleFindingIr>,
+    #[serde(default)]
+    pub module_proofs: Vec<ModuleProofIr>,
     #[serde(skip)]
     pub inline_suppressions: HashMap<PathBuf, HashMap<usize, HashSet<String>>>,
     #[serde(skip)]
@@ -2431,6 +2719,15 @@ pub struct ModuleFindingIr {
     pub witness: String,
     #[serde(default)]
     pub field_type: Option<String>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModuleProofIr {
+    pub rule: RuleId,
+    pub function: String,
+    pub subject: String,
+    pub proof_basis: String,
     pub span: SourceSpan,
 }
 

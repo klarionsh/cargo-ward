@@ -12,7 +12,7 @@ pub struct CustomSanitizerConfig {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WardConfig {
     /// Minimum severity to fail CI (`none`, `critical`, `high`, `medium`).
     #[serde(default)]
@@ -38,6 +38,29 @@ pub struct WardConfig {
     /// Extra custom sanitizers clearing specific taint classes.
     #[serde(default)]
     pub custom_sanitizers: Vec<CustomSanitizerConfig>,
+    /// Automatically verify `.mcp.json` / `mcp.json` / `claude_desktop_config.json` files in workspace (defaults to `true`).
+    #[serde(default = "default_check_mcp_configs")]
+    pub check_mcp_configs: bool,
+}
+
+const fn default_check_mcp_configs() -> bool {
+    true
+}
+
+impl Default for WardConfig {
+    fn default() -> Self {
+        Self {
+            fail_on: None,
+            ignore_rules: Vec::new(),
+            exclude_paths: Vec::new(),
+            extra_rulepacks: Vec::new(),
+            custom_auth_extractors: Vec::new(),
+            custom_auth_functions: Vec::new(),
+            custom_csrf_functions: Vec::new(),
+            custom_sanitizers: Vec::new(),
+            check_mcp_configs: true,
+        }
+    }
 }
 
 impl WardConfig {

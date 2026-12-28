@@ -126,7 +126,10 @@
     "authenticatedgrpc",
     "verifiedgraphqluser",
     "financialauth",
-    "walletsignerauth"
+    "walletsignerauth",
+    "verifiedmcpclient",
+    "mcpguardverifiedsession",
+    "verifiedjwtclaims"
   ],
   "auth_functions": [
     "resolve_session",
@@ -267,7 +270,12 @@
     "authorize_agent_session",
     "verify_agent_memory_owner",
     "require_sandbox_policy",
-    "check_k8s_subject_access"
+    "check_k8s_subject_access",
+    "verify_mcp_bearer",
+    "verify_klarion_receipt",
+    "verify_oidc_jwt",
+    "validate_bearer_jwt",
+    "check_mtls_client_cert"
   ],
   "csrf_functions": [
     "verify_csrf",
@@ -2078,6 +2086,404 @@
         "SCRIPT"
       ],
       "reason": "Lua StdLib::NONE sandbox restriction"
+    },
+    {
+      "pattern": "bincode::defaultoptions::new().with_limit(",
+      "clears": [
+        "DESER",
+        "ALLOC"
+      ],
+      "reason": "bounded bincode DefaultOptions byte limit"
+    },
+    {
+      "pattern": "bincode::options::with_limit(",
+      "clears": [
+        "DESER",
+        "ALLOC"
+      ],
+      "reason": "bounded bincode Options byte limit"
+    },
+    {
+      "pattern": "config::standard().with_limit",
+      "clears": [
+        "DESER",
+        "ALLOC"
+      ],
+      "reason": "bounded bincode v2 config::standard().with_limit"
+    },
+    {
+      "pattern": "http_body_util::limited::new(",
+      "clears": [
+        "ALLOC",
+        "DESER"
+      ],
+      "reason": "bounded HTTP body Limited wrapper"
+    },
+    {
+      "pattern": "limited::new(",
+      "clears": [
+        "ALLOC",
+        "DESER"
+      ],
+      "reason": "bounded stream reader wrapper"
+    },
+    {
+      "pattern": "u32::try_from(",
+      "clears": [
+        "ALLOC",
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked u32::try_from conversion"
+    },
+    {
+      "pattern": "u16::try_from(",
+      "clears": [
+        "ALLOC",
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked u16::try_from conversion"
+    },
+    {
+      "pattern": "i32::try_from(",
+      "clears": [
+        "ALLOC",
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "checked i32::try_from conversion"
+    },
+    {
+      "pattern": "cstr::from_bytes_until_nul(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "length-bounded CStr::from_bytes_until_nul"
+    },
+    {
+      "pattern": "cstr::from_bytes_with_nul(",
+      "clears": [
+        "UNSAFE_MEM",
+        "PANIC"
+      ],
+      "reason": "validated CStr::from_bytes_with_nul"
+    },
+    {
+      "pattern": "validate_mcp_tool_args(",
+      "clears": [
+        "CMD",
+        "PATH",
+        "SSRF",
+        "SQLI",
+        "MCP_TOOL"
+      ],
+      "reason": "validated MCP tools/call arguments"
+    },
+    {
+      "pattern": "sanitize_mcp_path(",
+      "clears": [
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "canonicalized workspace MCP path"
+    },
+    {
+      "pattern": "resolve_workspace_path(",
+      "clears": [
+        "PATH",
+        "MCP_TOOL"
+      ],
+      "reason": "workspace-jailed MCP path"
+    },
+    {
+      "pattern": "validate_mcp_url(",
+      "clears": [
+        "SSRF",
+        "MCP_TOOL"
+      ],
+      "reason": "egress-validated MCP URL"
+    },
+    {
+      "pattern": "validate_egress_url(",
+      "clears": [
+        "SSRF",
+        "WS_URL",
+        "DNS"
+      ],
+      "reason": "SSRF-validated outbound egress URL"
+    },
+    {
+      "pattern": "check_ssrf_allowlist(",
+      "clears": [
+        "SSRF",
+        "WS_URL",
+        "DNS"
+      ],
+      "reason": "SSRF host/IP allowlist check"
+    },
+    {
+      "pattern": "is_global_routable_ip(",
+      "clears": [
+        "SSRF",
+        "DNS"
+      ],
+      "reason": "RFC1918/loopback/metadata IP filter"
+    },
+    {
+      "pattern": "validate_sampling_request(",
+      "clears": [
+        "MCP_TOOL",
+        "PROMPT"
+      ],
+      "reason": "human-approved MCP sampling guard"
+    },
+    {
+      "pattern": "approve_mcp_sampling(",
+      "clears": [
+        "MCP_TOOL",
+        "PROMPT"
+      ],
+      "reason": "human-in-the-loop MCP sampling confirmation"
+    },
+    {
+      "pattern": "confirm_sampling_prompt(",
+      "clears": [
+        "MCP_TOOL",
+        "PROMPT"
+      ],
+      "reason": "confirmed MCP sampling prompt"
+    },
+    {
+      "pattern": "sanitize_prompt_template(",
+      "clears": [
+        "PROMPT",
+        "SSTI"
+      ],
+      "reason": "sanitized static prompt template"
+    },
+    {
+      "pattern": "escape_prompt_delimiters(",
+      "clears": [
+        "PROMPT",
+        "SSTI"
+      ],
+      "reason": "escaped prompt template delimiters"
+    },
+    {
+      "pattern": "strip_unicode_tags(",
+      "clears": [
+        "PROMPT",
+        "MCP_TOOL",
+        "HEADER"
+      ],
+      "reason": "stripped invisible Unicode Tag characters"
+    },
+    {
+      "pattern": "validate_forwarded_host(",
+      "clears": [
+        "HEADER",
+        "REDIRECT"
+      ],
+      "reason": "allowlisted X-Forwarded-Host header"
+    },
+    {
+      "pattern": "verify_trusted_host(",
+      "clears": [
+        "HEADER",
+        "REDIRECT"
+      ],
+      "reason": "verified public hostname allowlist"
+    },
+    {
+      "pattern": "validate_sts_role_arn(",
+      "clears": [
+        "SSRF"
+      ],
+      "reason": "validated AWS IAM role ARN"
+    },
+    {
+      "pattern": "verify_external_id(",
+      "clears": [
+        "SSRF"
+      ],
+      "reason": "verified AWS STS ExternalId confused-deputy token"
+    },
+    {
+      "pattern": "quick_xml::escape::escape(",
+      "clears": [
+        "XML",
+        "XSS"
+      ],
+      "reason": "escaped XML entity text"
+    },
+    {
+      "pattern": "xml::escape::escape_str_attribute(",
+      "clears": [
+        "XML"
+      ],
+      "reason": "escaped XML attribute string"
+    },
+    {
+      "pattern": "xml::escape::escape_str_pcdata(",
+      "clears": [
+        "XML"
+      ],
+      "reason": "escaped XML PCDATA string"
+    },
+    {
+      "pattern": "serde_yaml_bw::from_slice_with_budget(",
+      "clears": [
+        "DESER",
+        "XML"
+      ],
+      "reason": "budget-bounded YAML parser"
+    },
+    {
+      "pattern": "roxmltree::parsingoptions",
+      "clears": [
+        "XML",
+        "DESER"
+      ],
+      "reason": "bounded roxmltree entity limit"
+    },
+    {
+      "pattern": "cap_std::fs::dir::open(",
+      "clears": [
+        "PATH"
+      ],
+      "reason": "capability-confined cap_std directory open"
+    },
+    {
+      "pattern": "path_clean::clean(",
+      "clears": [
+        "PATH"
+      ],
+      "reason": "lexically cleaned relative path"
+    },
+    {
+      "pattern": "dunce::canonicalize(",
+      "clears": [
+        "PATH"
+      ],
+      "reason": "canonicalized filesystem path"
+    },
+    {
+      "pattern": "normpath::pathex::normalize(",
+      "clears": [
+        "PATH"
+      ],
+      "reason": "normalized verified filesystem path"
+    },
+    {
+      "pattern": "sqlparser::parser::parser::parse_sql(",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "AST-validated SQL statement"
+    },
+    {
+      "pattern": "sea_query::iden::to_string(",
+      "clears": [
+        "SQLI"
+      ],
+      "reason": "typed SeaQuery identifier"
+    },
+    {
+      "pattern": "qdrant_client::qdrant::condition::matches(",
+      "clears": [
+        "NOSQL",
+        "SQLI",
+        "EXPR"
+      ],
+      "reason": "typed Qdrant Condition::matches filter"
+    },
+    {
+      "pattern": "url::url::host_str(",
+      "clears": [
+        "REDIRECT"
+      ],
+      "reason": "parsed URL host inspection"
+    },
+    {
+      "pattern": "http::headervalue::from_str(",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "CRLF-rejecting HeaderValue::from_str"
+    },
+    {
+      "pattern": "axum::http::headervalue::from_str(",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "CRLF-rejecting Axum HeaderValue::from_str"
+    },
+    {
+      "pattern": "tonic::metadata::metadatavalue::try_from(",
+      "clears": [
+        "HEADER"
+      ],
+      "reason": "validated gRPC MetadataValue"
+    },
+    {
+      "pattern": "glob::pattern::escape(",
+      "clears": [
+        "PATH",
+        "REGEX"
+      ],
+      "reason": "escaped literal glob pattern"
+    },
+    {
+      "pattern": "regex_syntax::escape(",
+      "clears": [
+        "REGEX"
+      ],
+      "reason": "escaped literal regex syntax"
+    },
+    {
+      "pattern": "fancy_regex::escape(",
+      "clears": [
+        "REGEX"
+      ],
+      "reason": "escaped literal fancy_regex pattern"
+    },
+    {
+      "pattern": "ammonia::builder::new()",
+      "clears": [
+        "XSS",
+        "SVG"
+      ],
+      "reason": "configured Ammonia HTML/SVG sanitizer"
+    },
+    {
+      "pattern": "comrak::options::render",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "configured Comrak safe HTML render"
+    },
+    {
+      "pattern": "pulldown_cmark_escape::escape_html(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "escaped Markdown HTML output"
+    },
+    {
+      "pattern": "askama_escape::escape(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "Askama HTML entity escaping"
+    },
+    {
+      "pattern": "v_htmlescape::escape(",
+      "clears": [
+        "XSS"
+      ],
+      "reason": "SIMD HTML entity escaping"
     }
   ]
 }

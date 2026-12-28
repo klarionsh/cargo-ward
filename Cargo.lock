@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-ward"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "clap",
  "ed25519-dalek",

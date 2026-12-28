@@ -673,7 +673,7 @@ fn cli_cargo_subcommand_list_rules_explain_routes_klarion_policy_and_include_tes
     // 1. Cargo subcommand invocation (`cargo ward --stats` passes `ward` as argv[1])
     let sub_out = Command::new(bin).args(["ward", "--stats"]).output().unwrap();
     assert!(sub_out.status.success());
-    assert!(String::from_utf8_lossy(&sub_out.stdout).contains("Total CWE rules: 281"));
+    assert!(String::from_utf8_lossy(&sub_out.stdout).contains("Total CWE rules: 320"));
 
     // 2. --list-rules
     let list_out = Command::new(bin).args(["--list-rules"]).output().unwrap();
@@ -681,7 +681,8 @@ fn cli_cargo_subcommand_list_rules_explain_routes_klarion_policy_and_include_tes
     let list_str = String::from_utf8_lossy(&list_out.stdout);
     assert!(list_str.contains("WARD-SQLI-001"));
     assert!(list_str.contains("WARD-RELPROFILE-200"));
-    assert!(list_str.contains("Total built-in CWE rules: 281"));
+    assert!(list_str.contains("WARD-ALLOCMISMATCH-320"));
+    assert!(list_str.contains("Total built-in CWE rules: 320"));
 
     // 3. --explain by rule code, by CWE, and invalid code
     for query in ["WARD-SQLI-001", "CWE-89"] {

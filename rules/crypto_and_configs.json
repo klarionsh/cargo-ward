@@ -325,7 +325,13 @@
     "mbedtls::cipher::raw::CipherId::Des",
     "mbedtls::cipher::raw::CipherId::Des3",
     "mbedtls::cipher::raw::CipherId::Arc4",
-    "mbedtls::cipher::raw::CipherId::Blowfish"
+    "mbedtls::cipher::raw::CipherId::Blowfish",
+    "rc2::Rc2::new_from_slice",
+    "cast5::Cast5::new",
+    "idea::Idea::new",
+    "kuznyechik::Kuznyechik::new",
+    "sm4::Sm4::new",
+    "threefish::Threefish256::new"
   ],
   "db_uri_schemes": [
     [
@@ -775,6 +781,26 @@
     [
       "solace://",
       "Solace PubSub+ URI with embedded password"
+    ],
+    [
+      "clickhouse+https://",
+      "ClickHouse HTTPS URI with embedded password"
+    ],
+    [
+      "bolt+s://",
+      "Bolt TLS graph DB URI with embedded password"
+    ],
+    [
+      "scylla://",
+      "ScyllaDB URI with embedded password"
+    ],
+    [
+      "mcp+sse://",
+      "MCP SSE URI with embedded credential"
+    ],
+    [
+      "mcp+https://",
+      "MCP HTTPS URI with embedded credential"
     ]
   ]
 }

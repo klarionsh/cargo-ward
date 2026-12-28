@@ -2,12 +2,19 @@
 
 All notable changes to **cargo-ward** follow [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.8.2](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.2) (2026-12-28)
+
+### Features
+- Expanded built-in coverage from 281 to **320 CWE rules** (`WARD-001`..`WARD-320`) and **5,732 concrete matchers** (`3,107` crate sinks, `1,539` secret and DB-URI patterns, `591` sanitizers/auth guards and `495` structural matchers)
+- Added pure-Rust `.mcp.json` and `claude_desktop_config.json` static supply-chain verifier (`--mcp-config <path>` plus automatic workspace `.mcp.json` discovery) catching unpinned `npx -y`/`uvx`/`bunx` execution, plaintext `env`/`headers` secrets, `sh -c`/`cmd /c` shell wrappers, invisible Unicode Tag (`U+E0000..U+E007F`) prompt smuggling, non-TLS remote MCP URLs and broad host credential mounts with terminal and SARIF 2.1.0 output
+- Added AI Agent and MCP JSON-RPC `tools/call` taint verification (`WARD-282`..`WARD-288`, `WARD-295`..`WARD-297`), systems/FFI/crypto/async/cloud rules (`WARD-298`..`WARD-320`), 1-cycle `u128` ASCII bitmask sanitizer pre-filtering and 160 integration tests across 11 suites
+
 ## [0.8.1](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.1) (2026-12-26)
 
 ### CI & Release Automation
 - Upgraded CI to Node 24-native GitHub Actions (`actions/checkout@v7`), `Swatinem/rust-cache@v2`, strict `cargo clippy --all-targets --locked -- -D warnings` and `--fail-on medium` self-verification
 - Added automated cross-platform binary release workflow (Linux x86_64, macOS arm64/x86_64, Windows x86_64 + `SHA256SUMS.txt`)
-- Added `release-please` automated SemVer workflow (`fix:` -> patch `0.8.2`, `feat:` -> minor `0.9.0`), `VERSIONING.md` and `scripts/bump-version.sh`
+- Added `release-please` automated SemVer workflow (`fix:` -> patch `0.8.2`), `VERSIONING.md` and `scripts/bump-version.sh`
 
 ## [0.8.0](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.0) (2026-12-26)
 

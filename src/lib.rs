@@ -6,6 +6,7 @@ pub mod interproc;
 pub mod ir;
 pub mod klarion_export;
 pub mod lattice;
+pub mod mcp_config;
 pub mod prover;
 pub mod registry;
 pub mod rust_frontend;

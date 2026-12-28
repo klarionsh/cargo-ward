@@ -149,11 +149,20 @@ pub struct RuleRegistry {
     secret_patterns: Vec<SecretPatternSpec>,
     /// First-2-byte bucket index for fast secret prefix filtering.
     secret_buckets: HashMap<[u8; 2], Vec<usize>>,
-    secret_keywords: Vec<String>,
-    auth_extractors: Vec<String>,
-    auth_functions: Vec<String>,
-    csrf_functions: Vec<String>,
-    sanitizers: Vec<(String, TaintMask, String)>,
+    secret_keywords: Vec<(String, u128)>,
+    auth_extractors: Vec<(String, u128)>,
+    auth_functions: Vec<(String, u128)>,
+    csrf_functions: Vec<(String, u128)>,
+    sanitizers: Vec<(String, u128, TaintMask, String)>,
+}
+
+#[inline]
+fn ascii_char_mask(s: &str) -> u128 {
+    let mut m = 0u128;
+    for &b in s.as_bytes() {
+        m |= 1u128 << (b & 0x7F);
+    }
+    m
 }
 
 static BUILTIN_REGISTRY: OnceLock<RuleRegistry> = OnceLock::new();
@@ -184,10 +193,42 @@ impl RuleRegistry {
             db_uri_schemes: crypto.db_uri_schemes,
             secret_patterns: Vec::new(),
             secret_buckets: HashMap::new(),
-            secret_keywords: secrets.keywords,
-            auth_extractors: sans.auth_extractors,
-            auth_functions: sans.auth_functions,
-            csrf_functions: sans.csrf_functions,
+            secret_keywords: secrets
+                .keywords
+                .into_iter()
+                .map(|s| {
+                    let l = s.to_ascii_lowercase();
+                    let m = ascii_char_mask(&l);
+                    (l, m)
+                })
+                .collect(),
+            auth_extractors: sans
+                .auth_extractors
+                .into_iter()
+                .map(|s| {
+                    let l = s.to_ascii_lowercase();
+                    let m = ascii_char_mask(&l);
+                    (l, m)
+                })
+                .collect(),
+            auth_functions: sans
+                .auth_functions
+                .into_iter()
+                .map(|s| {
+                    let l = s.to_ascii_lowercase();
+                    let m = ascii_char_mask(&l);
+                    (l, m)
+                })
+                .collect(),
+            csrf_functions: sans
+                .csrf_functions
+                .into_iter()
+                .map(|s| {
+                    let l = s.to_ascii_lowercase();
+                    let m = ascii_char_mask(&l);
+                    (l, m)
+                })
+                .collect(),
             sanitizers: Vec::new(),
         };
 
@@ -214,13 +255,19 @@ impl RuleRegistry {
         let mut reg = Self::builtin().clone();
 
         for e in &config.custom_auth_extractors {
-            reg.auth_extractors.push(e.to_ascii_lowercase());
+            let l = e.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            reg.auth_extractors.push((l, m));
         }
         for f in &config.custom_auth_functions {
-            reg.auth_functions.push(f.to_ascii_lowercase());
+            let l = f.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            reg.auth_functions.push((l, m));
         }
         for c in &config.custom_csrf_functions {
-            reg.csrf_functions.push(c.to_ascii_lowercase());
+            let l = c.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            reg.csrf_functions.push((l, m));
         }
         for s in &config.custom_sanitizers {
             reg.push_sanitizer(SanitizerSpec {
@@ -283,16 +330,24 @@ impl RuleRegistry {
             self.push_secret_pattern(p);
         }
         for k in pack.secret_keywords {
-            self.secret_keywords.push(k.to_ascii_lowercase());
+            let l = k.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            self.secret_keywords.push((l, m));
         }
         for a in pack.auth_extractors {
-            self.auth_extractors.push(a.to_ascii_lowercase());
+            let l = a.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            self.auth_extractors.push((l, m));
         }
         for f in pack.auth_functions {
-            self.auth_functions.push(f.to_ascii_lowercase());
+            let l = f.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            self.auth_functions.push((l, m));
         }
         for c in pack.csrf_functions {
-            self.csrf_functions.push(c.to_ascii_lowercase());
+            let l = c.to_ascii_lowercase();
+            let m = ascii_char_mask(&l);
+            self.csrf_functions.push((l, m));
         }
         for s in pack.sanitizers {
             self.push_sanitizer(s);
@@ -311,8 +366,9 @@ impl RuleRegistry {
     fn push_sanitizer(&mut self, spec: SanitizerSpec) {
         let mask = parse_taint_mask_names(&spec.clears);
         if !mask.is_empty() {
-            self.sanitizers
-                .push((spec.pattern.to_ascii_lowercase(), mask, spec.reason));
+            let lower = spec.pattern.to_ascii_lowercase();
+            let cmask = ascii_char_mask(&lower);
+            self.sanitizers.push((lower, cmask, mask, spec.reason));
         }
     }
 
@@ -330,7 +386,7 @@ impl RuleRegistry {
                 + self.auth_functions.len()
                 + self.csrf_functions.len()
                 + self.sanitizers.len(),
-            structural_matchers: 435,
+            structural_matchers: 495,
         }
     }
 
@@ -357,22 +413,32 @@ impl RuleRegistry {
     }
 
     pub fn is_auth_extractor_type(&self, ty_lower: &str) -> bool {
-        self.auth_extractors.iter().any(|p| ty_lower.contains(p))
+        let em = ascii_char_mask(ty_lower);
+        self.auth_extractors
+            .iter()
+            .any(|(p, pm)| (em & *pm) == *pm && ty_lower.contains(p))
     }
 
     pub fn is_auth_function(&self, name_lower: &str) -> bool {
-        self.auth_functions.iter().any(|p| name_lower.contains(p))
+        let em = ascii_char_mask(name_lower);
+        self.auth_functions
+            .iter()
+            .any(|(p, pm)| (em & *pm) == *pm && name_lower.contains(p))
     }
 
     pub fn is_csrf_function(&self, name_lower: &str) -> bool {
-        self.csrf_functions.iter().any(|p| name_lower.contains(p))
+        let em = ascii_char_mask(name_lower);
+        self.csrf_functions
+            .iter()
+            .any(|(p, pm)| (em & *pm) == *pm && name_lower.contains(p))
     }
 
     pub fn match_sanitizer(&self, expr_lower: &str) -> (TaintMask, Option<String>) {
+        let em = ascii_char_mask(expr_lower);
         let mut mask = TaintMask::EMPTY;
         let mut first_reason: Option<String> = None;
-        for (pat, m, reason) in &self.sanitizers {
-            if expr_lower.contains(pat) {
+        for (pat, pm, m, reason) in &self.sanitizers {
+            if (em & *pm) == *pm && expr_lower.contains(pat) {
                 mask = mask.union(*m);
                 if first_reason.is_none() {
                     first_reason = Some(reason.clone());
@@ -437,28 +503,41 @@ impl RuleRegistry {
                     if suffix.len() >= 8 && shannon_entropy(suffix) < 2.5 {
                         continue;
                     }
-                    if pat.prefix.len() <= 3 {
-                        let is_snake_ident = suffix.contains('_')
-                            && suffix
-                                .bytes()
-                                .all(|b| b.is_ascii_lowercase() || b == b'_');
-                        if is_snake_ident || shannon_entropy(suffix) < 3.0 {
+                    if pat.prefix.len() <= 5
+                        && (pat.prefix.ends_with('_') || pat.prefix.ends_with('-'))
+                    {
+                        let is_snake_ident = (suffix.contains('_') || suffix.contains('-'))
+                            && suffix.bytes().all(|b| {
+                                b.is_ascii_lowercase()
+                                    || b.is_ascii_digit()
+                                    || b == b'_'
+                                    || b == b'-'
+                            });
+                        if is_snake_ident {
                             continue;
                         }
+                    }
+                    if pat.prefix.len() <= 3 && shannon_entropy(suffix) < 3.0 {
+                        continue;
                     }
                     return Some(pat.provider.clone());
                 }
             }
         }
+        if ident.is_empty() || val.len() < 24 || val.bytes().any(|b| b.is_ascii_whitespace()) {
+            return None;
+        }
         let lower = ident.to_ascii_lowercase();
-        let lower_val = val.to_ascii_lowercase();
-        if self.secret_keywords.iter().any(|kw| lower.contains(kw))
-            && val.len() >= 24
-            && !val.bytes().any(|b| b.is_ascii_whitespace())
-            && !is_placeholder_secret(&lower_val)
-            && shannon_entropy(val) >= 3.2
+        let im = ascii_char_mask(&lower);
+        if self
+            .secret_keywords
+            .iter()
+            .any(|(kw, km)| (im & *km) == *km && lower.contains(kw))
         {
-            return Some("Hardcoded high-entropy API/service secret".into());
+            let lower_val = val.to_ascii_lowercase();
+            if !is_placeholder_secret(&lower_val) && shannon_entropy(val) >= 3.2 {
+                return Some("Hardcoded high-entropy API/service secret".into());
+            }
         }
         None
     }
@@ -476,6 +555,9 @@ impl RuleRegistry {
     }
 
     pub fn detect_db_uri_password(&self, val: &str) -> Option<&str> {
+        if !val.contains("://") || !val.contains('@') {
+            return None;
+        }
         let lower = val.to_ascii_lowercase();
         for (scheme, label) in &self.db_uri_schemes {
             if let Some(rest) = lower.strip_prefix(scheme.as_str()) {

@@ -6,6 +6,7 @@ use cargo_ward::cert::{issue_certificate, verify_certificate, SignedProofCertifi
 use cargo_ward::config::WardConfig;
 use cargo_ward::ir::{RuleId, Severity};
 use cargo_ward::klarion_export::build_klarion_policy;
+use cargo_ward::mcp_config::{audit_explicit_mcp_target, verify_mcp_config_paths};
 use cargo_ward::prover::{
     attack_surface_summary, concrete_witness, cwe_help_uri, proof_guard_hints, remediation_for,
     rule_precision, rules_matching_explain_query, safe_rust_idiom, security_severity_score,
@@ -42,9 +43,12 @@ enum OutputFormat {
     about = "Deterministic taint, dominator-tree auth and panic-safety verifier for Rust codebases"
 )]
 struct Cli {
-    /// Target workspace or directory to verify (defaults to current directory)
-    #[arg(default_value = ".")]
-    path: PathBuf,
+    /// Target workspace or directory to verify (defaults to current directory when --mcp-config is not passed)
+    path: Option<PathBuf>,
+
+    /// Verify specific `.mcp.json` / `mcp.json` / `claude_desktop_config.json` file(s) or directory(ies)
+    #[arg(long = "mcp-config", value_name = "PATH")]
+    mcp_config: Vec<PathBuf>,
 
     /// Emit full JSON report to stdout (shorthand for --format json)
     #[arg(long)]
@@ -256,7 +260,8 @@ fn main() -> ExitCode {
     }
 
     if cli.init_config {
-        let target = cli.path.join("ward.toml");
+        let base_dir = cli.path.as_deref().unwrap_or_else(|| Path::new("."));
+        let target = base_dir.join("ward.toml");
         if target.exists() {
             eprintln!("error: `{}` already exists", target.display());
             return ExitCode::from(2);
@@ -296,11 +301,44 @@ fn main() -> ExitCode {
         }
     }
 
-    let root = cli.path.canonicalize().unwrap_or_else(|_| cli.path.clone());
-    if !root.exists() {
-        eprintln!("error: path `{}` does not exist", cli.path.display());
+    let mcp_only_mode = cli.path.is_none() && !cli.mcp_config.is_empty();
+    for mcp_p in &cli.mcp_config {
+        if !mcp_p.exists() {
+            eprintln!("error: MCP config path `{}` does not exist", mcp_p.display());
+            return ExitCode::from(2);
+        }
+    }
+
+    let raw_target_path = cli
+        .path
+        .clone()
+        .or_else(|| {
+            cli.mcp_config.first().map(|p| {
+                if p.is_dir() {
+                    p.clone()
+                } else {
+                    p.parent()
+                        .filter(|par| !par.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .to_path_buf()
+                }
+            })
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let root = raw_target_path
+        .canonicalize()
+        .unwrap_or_else(|_| raw_target_path.clone());
+    if !mcp_only_mode && !root.exists() {
+        eprintln!("error: path `{}` does not exist", raw_target_path.display());
         return ExitCode::from(2);
     }
+
+    let cfg_search_root = if root.is_file() {
+        root.parent().unwrap_or_else(|| Path::new("."))
+    } else {
+        root.as_path()
+    };
 
     let mut config = match cli.config {
         Some(ref cfg_path) => match WardConfig::load_from_file(cfg_path) {
@@ -310,7 +348,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
-        None => match WardConfig::load_from_root(&root) {
+        None => match WardConfig::load_from_root(cfg_search_root) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -328,8 +366,55 @@ fn main() -> ExitCode {
         }
     };
 
-    let (program, mut report) =
-        cargo_ward::analyze_path_with(&root, cli.include_tests, &config, &registry);
+    let canon_mcp_paths: Vec<PathBuf> = cli
+        .mcp_config
+        .iter()
+        .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+        .collect();
+
+    let (program, mut report) = if mcp_only_mode {
+        let (prog, rep) = verify_mcp_config_paths(&canon_mcp_paths, &config, &registry);
+        if !prog.parse_errors.is_empty() {
+            for err in &prog.parse_errors {
+                eprintln!("error: {err}");
+            }
+            return ExitCode::from(2);
+        }
+        (prog, rep)
+    } else if canon_mcp_paths.is_empty() {
+        cargo_ward::analyze_path_with(&root, cli.include_tests, &config, &registry)
+    } else {
+        let start = std::time::Instant::now();
+        let mut prog = cargo_ward::rust_frontend::parse_workspace_with_opts(
+            &root,
+            &config,
+            &registry,
+            cli.include_tests,
+        );
+        for mcp_p in &canon_mcp_paths {
+            audit_explicit_mcp_target(mcp_p, &root, &mut prog, &registry);
+        }
+        if !prog.parse_errors.is_empty()
+            && canon_mcp_paths.iter().any(|mp| {
+                let d = mp.display().to_string();
+                prog.parse_errors.iter().any(|e| e.contains(&d))
+            })
+        {
+            for err in &prog.parse_errors {
+                eprintln!("error: {err}");
+            }
+            return ExitCode::from(2);
+        }
+        let mut rep = cargo_ward::prover::verify_program_with(
+            &prog,
+            0,
+            cli.include_tests,
+            &config,
+            &registry,
+        );
+        rep.elapsed_ms = start.elapsed().as_millis();
+        (prog, rep)
+    };
 
     if let Some(ref git_ref) = cli.diff {
         match git_changed_files(&root, git_ref) {
@@ -456,7 +541,7 @@ fn main() -> ExitCode {
             let suppress_hint = cli.quiet
                 || cli.emit_klarion_policy.is_some()
                 || std::env::var("WARD_NO_HINT").as_deref() == Ok("1");
-            print_compiler_report(&report, &root, cli.show_proofs, suppress_hint);
+            print_compiler_report(&report, &root, cli.show_proofs, suppress_hint, mcp_only_mode);
         }
     }
 
@@ -498,6 +583,7 @@ fn print_compiler_report(
     root: &Path,
     show_proofs: bool,
     suppress_hint: bool,
+    mcp_only_mode: bool,
 ) {
     let is_tty = std::env::var_os("NO_COLOR").is_none();
     let (red, yellow, green, cyan, dim, bold, reset) = if is_tty {
@@ -595,14 +681,23 @@ fn print_compiler_report(
             routes_unsafe
         );
     }
-    println!(
-        "{dim}Checked {} Rust files ({} functions, {} routes, {} sinks) in {}ms · 0 network calls{reset}",
-        report.files_parsed,
-        report.functions_analyzed,
-        report.routes_analyzed,
-        report.sinks_checked,
-        report.elapsed_ms
-    );
+    if mcp_only_mode {
+        println!(
+            "{dim}Checked {} MCP config file(s) ({} checks) in {}ms · 0 network calls{reset}",
+            report.files_parsed,
+            report.sinks_checked,
+            report.elapsed_ms
+        );
+    } else {
+        println!(
+            "{dim}Checked {} Rust files ({} functions, {} routes, {} sinks) in {}ms · 0 network calls{reset}",
+            report.files_parsed,
+            report.functions_analyzed,
+            report.routes_analyzed,
+            report.sinks_checked,
+            report.elapsed_ms
+        );
+    }
 
     if !suppress_hint {
         if report.routes_analyzed > 0 {

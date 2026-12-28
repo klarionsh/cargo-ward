@@ -36,7 +36,7 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#verification-model">Verification Model</a> ·
-  <a href="#properties-verified-281-cwe-rules--5186-concrete-crate--secret-matchers">281 CWE Rules (5,186 Matchers)</a> ·
+  <a href="#properties-verified-320-cwe-rules--5732-concrete-crate--secret-matchers">320 CWE Rules (5,732 Matchers)</a> ·
   <a href="#40-repository-ecosystem-benchmark">40-Repo Benchmark (8.10M LoC)</a> ·
   <a href="BENCHMARKS.md">Full Benchmarks</a> ·
   <a href="#smart-rule-registry-wardtoml--custom-rulepacks">Smart Registry</a> ·
@@ -48,11 +48,11 @@
 
 `rustc` proves memory safety and type safety, not security trust boundaries. Dynamic SQL queries, `PathBuf::join` absolute-path overwrites, SSRF sinks, missing route authentication, non-constant-time secret comparisons, permissive CORS, unbounded `bincode`/`yaml`/`pickle` deserialization, Tokio `Mutex` deadlocks across `.await` and UTF-8 slice panics on untrusted input all compile cleanly.
 
-**`cargo-ward`** parses Rust workspaces directly in parallel across CPU cores via `syn`, constructs per-function CSR control-flow graphs and lazy Lengauer-Tarjan dominator/post-dominator trees, computes multi-hop field-sensitive interprocedural call-graph summaries, solves path-sensitive monotone dataflow equations to fixed point and reports proved unsafe witness paths with rustc-style inline source excerpts alongside proved safe invariants at **770k to 1.47M+ LoC/sec**.
+**`cargo-ward`** parses Rust workspaces directly in parallel across CPU cores via `syn`, constructs per-function CSR control-flow graphs and lazy Lengauer-Tarjan dominator/post-dominator trees, computes multi-hop field-sensitive interprocedural call-graph summaries, solves path-sensitive monotone dataflow equations to fixed point and reports proved unsafe witness paths with rustc-style inline source excerpts alongside proved safe invariants at **850k to 1.54M+ LoC/sec**.
 
 - **Zero build & zero execution:** parses Rust source files directly in parallel without `cargo build` or nightly toolchains
 - **100% offline & deterministic:** zero network calls, zero LLM tokens, identical proof output on every run
-- **281 built-in CWE rules & 5,186 concrete matchers:** covering SQLi, SeaORM, Redis, MongoDB, Kafka, SSTI, SSRF, XSS, unsafe/FFI/atomics soundness, Tokio async DoS, Rustls/RustCrypto/Web3 crypto, Wasmtime/eBPF/embedded, K8s/AWS/gRPC/GraphQL, AI/MCP agents and Cargo supply chain
+- **320 built-in CWE rules & 5,732 concrete matchers:** covering SQLi, SeaORM, Redis, MongoDB, Kafka, SSTI, SSRF, XSS, unsafe/FFI/atomics soundness, Tokio async DoS, Rustls/RustCrypto/Web3 crypto, Wasmtime/eBPF/embedded, K8s/AWS/gRPC/GraphQL, AI/MCP agents, `.mcp.json` configs and Cargo supply chain
 - **PR-ready CI workflows:** `--diff main` git-diff mode, line-shift-resilient `--baseline`, native GitHub Code Scanning `--format sarif` (SARIF 2.1.0), `--explain <RULE|CWE>`, `--format terminal|json|markdown|github` and Ed25519 Merkle proof certificates
 - **Static-to-runtime bridge:** exports discovered Axum and Actix routes directly into a fail-open Observe-mode [Klarion Guard](https://klarion.sh) policy
 
@@ -71,13 +71,17 @@ cargo install --git https://github.com/klarionsh/cargo-ward
 ## Usage
 
 ```bash
-# Verify the current Cargo workspace
+# Verify the current Cargo workspace (including any .mcp.json or mcp.json files)
 cargo ward
 
-# Show coverage breakdown across all 11 domains (281 CWE rules, 5,186 matchers)
+# Statistically and deterministically verify a standalone .mcp.json or claude_desktop_config.json
+cargo ward --mcp-config .mcp.json
+cargo ward --mcp-config ./claude_desktop_config.json --sarif mcp.sarif
+
+# Show coverage breakdown across all 11 domains (320 CWE rules, 5,732 matchers)
 cargo ward --stats
 
-# List all 281 built-in CWE rules and 5,186 concrete crate/secret matchers
+# List all 320 built-in CWE rules and 5,732 concrete crate/secret matchers
 cargo ward --list-rules
 
 # Explain any rule code or CWE with safe Rust idioms, proof-guard hints and registered crate sinks
@@ -146,23 +150,23 @@ Checked 40 Rust files (961 functions, 127 routes, 638 sinks) in 154ms · 0 netwo
 2. **CFG & Lengauer-Tarjan Dominator/Post-Dominator Analysis:** builds a directed control-flow graph per function with branch-sensitive guard refinement edges (`if !is_safe(&p) { return Err(...); }`, anchored regexes, `matches!()` literal allowlists, match-arm `.len()` guards and Axum `.route_layer(...)` / `.nest(...)` middleware auth dominance).
 3. **Field-Sensitive Alias-Aware Topological Worklist Solver:** propagates a field-qualified may-analysis taint lattice (`union` at joins, including `Arc<Mutex<T>>` lock-guard back-propagation) and a must-analysis auth/CSRF dominance lattice (`intersection` at joins) until convergence.
 
-### Properties Verified (281 CWE Rules · 5,186 Concrete Crate & Secret Matchers)
+### Properties Verified (320 CWE Rules · 5,732 Concrete Crate & Secret Matchers)
 
-`cargo-ward` ships with **281 built-in CWE security rules** compiled from modular JSON rulepacks under [`rules/`](rules/) into O(1) indexed lookup tables covering **2,817 Rust ecosystem crate sinks & weak crypto primitives**, **1,402 live provider secret & DB-URI patterns** (with Shannon entropy filtering), **532 built-in sanitizers/auth guards** and **435 structural/CFG/FFI/async/AI/cloud/supply-chain matchers** across 11 domains (`cargo ward --stats`):
+`cargo-ward` ships with **320 built-in CWE security rules** compiled from modular JSON rulepacks under [`rules/`](rules/) into O(1) indexed lookup tables covering **3,107 Rust ecosystem crate sinks & weak crypto primitives**, **1,539 live provider secret & DB-URI patterns** (with Shannon entropy filtering), **591 built-in sanitizers/auth guards** and **495 structural/CFG/FFI/async/AI/MCP/cloud/supply-chain matchers** across 11 domains (`cargo ward --stats`):
 
 | Domain | Rules | Critical | High | Medium | Highlights |
 | :--- | ---: | ---: | ---: | ---: | :--- |
-| **Unsafe & FFI** | 56 | 35 | 19 | 2 | Double-free, `Box`/`Arc::from_raw`, `ManuallyDrop`, `copy_nonoverlapping` overlap, `from_utf8_unchecked`, `NonZero`/`unreachable_unchecked`, Relaxed atomic locks, `extern static mut` aliasing, MMIO, inline asm, eBPF map deref, `no_std` ISR panic, `CString::from_raw`, `extern "C"` panics, `Pin::new_unchecked` |
-| **Crypto & TLS** | 35 | 11 | 23 | 1 | Timing side channels, `f64` money & unchecked balance overflow, non-CSPRNG keygen, missing `Zeroize`, ECDSA nonce reuse, RSA PKCS#1 v1.5 Bleichenbacher, rustls ALPN/min-TLS, weak Argon2/scrypt/PBKDF2, plaintext key file writes, MD5/SHA-1, DES/RC4/ECB, AEAD nonce reuse |
+| **Unsafe & FFI** | 61 | 39 | 20 | 2 | Double-free, `Box`/`Arc::from_raw`, `libc::malloc` allocator mismatch, `CStr::from_ptr` & `from_raw_parts_mut` null/align hazards, `u64 as usize` alloc truncation, `with_exposed_provenance` int-to-ptr, `ManuallyDrop`, `copy_nonoverlapping`, `from_utf8_unchecked`, Relaxed atomic locks, MMIO, eBPF map deref, `extern "C"` panics |
+| **AI & MCP** | 44 | 19 | 23 | 2 | MCP JSON-RPC `tools/call` args to `Command`/FS/SSRF/SQL, `.mcp.json` supply-chain verifier (`npx -y`/`uvx` unpinned exec, plaintext `env` secrets, `sh -c` wrappers, Unicode Tag `U+E0000..U+E007F` smuggling, non-TLS remote URLs), MCP `sampling` & token passthrough, unbounded stdio JSON-RPC reads, prompt template injection, hardcoded AI platform keys |
+| **Crypto & TLS** | 39 | 12 | 26 | 1 | Timing side channels, `ureq`/`lettre`/`quinn`/`isahc` TLS skip-verify, TLS 1.3 0-RTT early-data replay, HKDF `info` domain-separation collisions, fast unsalted password digests, `f64` money & unchecked balance overflow, non-CSPRNG keygen, missing `Zeroize`, ECDSA nonce reuse, RSA PKCS#1 v1.5, weak Argon2/scrypt/PBKDF2 |
+| **Async & DoS** | 37 | 0 | 19 | 18 | Unbounded stream `read_to_end` & `BodyExt::collect`, `spawn_blocking` handler loops, silent security audit channel drops, `Mutex`/`RwLock`/`RefCell` across `.await`, `mem::forget` lock guards, Wasmtime fuel/epoch & linear memory limits, `async-graphql` depth/complexity, Tonic `max_decoding_message_size`, SQLx pool limits |
 | **Injection** | 34 | 10 | 20 | 4 | SQLi, SeaORM raw queries, Redis Lua/command injection, MongoDB `$where`/BSON, vector DB filter injection, Tera/Handlebars/MiniJinja/Askama SSTI, CMD/arg injection, Rhai/Lua/JS/WASM script, LDAP, XPath, XML, GraphQL, SVG, Markdown XSS, CRLF |
-| **Async & DoS** | 34 | 0 | 18 | 16 | `Mutex`/`RwLock`/`RefCell` across `.await`, `mem::forget` lock guards, `RwLock` self-deadlock, `tokio::select!` cancel safety, Wasmtime missing fuel/epoch & unbounded linear memory, `async-graphql` depth/complexity, Tonic `max_decoding_message_size`, SQLx pool limits, regex/glob DoS |
-| **AI & MCP** | 28 | 11 | 15 | 2 | Unauthenticated `/mcp`, MCP SSE missing `Origin`, MCP tool CMD/FS/URI/env/destructive guards, agent tool arbitrary eval/code exec, vector DB filter injection, unvalidated model weight downloads, cross-tenant shared agent memory, Rig unbounded `multi_turn`, hardcoded AI SDK keys |
-| **Auth & Session** | 25 | 4 | 20 | 1 | Route auth dominance (Axum/Actix/Rocket/Salvo/Poem), Tonic gRPC auth & unauthenticated reflection, `async-graphql` introspection in prod, JWT `aud`/`iss`, alg confusion & `kid`, cookie CSRF, raw `CookieJar` flags, session fixation, auth rate limits, OAuth state/PKCE, IDOR, mass assignment |
-| **Web & Network** | 23 | 3 | 9 | 11 | SSRF, IPv4-only SSRF bypass, AWS SDK cleartext/TLS disabled, WebSocket connect & Origin, insecure proxy IP extractors, DNS lookup, HTTP smuggling, CORS, CSP, HSTS, clickjacking, `postMessage("*")`, open redirects, directory listing |
-| **FS & Deser** | 19 | 4 | 13 | 2 | `PathBuf::join`, WASI root preopen escape, path NUL byte, Zip/Tar Slip, tar symlink escape, zip/gzip bombs, `rkyv`, `bincode`, `serde_yaml`, `serde_pickle`, `memmap2`, TOCTOU, world-readable key perms |
+| **Web & Network** | 27 | 3 | 12 | 12 | CORS `mirror_request` & credentialed wildcard reflection, Tonic cleartext remote gRPC endpoints, HTTP/2 unbounded concurrent streams, `X-Forwarded-Host` URL poisoning, SSRF, IPv4-only SSRF bypass, WebSocket connect & Origin, insecure proxy IP extractors, DNS lookup, HTTP smuggling, CSP, HSTS, open redirects |
+| **Auth & Session** | 26 | 5 | 20 | 1 | Route auth dominance (Axum/Actix/Rocket/Salvo/Poem), unverified base64/unchecked JWT payload claims, JWT `aud`/`iss`, alg confusion & `kid`, Tonic gRPC auth & unauthenticated reflection, `async-graphql` introspection in prod, cookie CSRF, raw `CookieJar` flags, session fixation, auth rate limits, OAuth state/PKCE, IDOR |
+| **FS & Deser** | 22 | 4 | 16 | 2 | `bincode` length-prefix OOM bombs, XML/YAML entity & alias expansion bombs, non-atomic `temp_dir().join` TOCTOU, `PathBuf::join`, WASI root preopen escape, path NUL byte, Zip/Tar Slip, tar symlink escape, zip/gzip bombs, `rkyv`, `serde_pickle`, `memmap2`, world-readable key perms |
+| **Cloud & Infra** | 11 | 6 | 3 | 2 | AWS STS `assume_role` missing `ExternalId`, direct AWS IMDSv1 fetches, Kubernetes secrets in container CLI `args`, Cloud IMDS (`169.254.169.254`), Kubernetes RBAC wildcards & `host_path`/privileged pods, Docker `docker.sock` mount, AWS S3 `PublicRead` & presigned URL expiry, AWS SDK TLS bypass |
 | **Supply Chain** | 10 | 6 | 3 | 1 | `build.rs` network/shell download & env/SSH exfil, `#[proc_macro]` compile-time exec, unpinned/wildcard/`http://` `Cargo.toml` deps, `[patch]`/`[replace]` hijacks, workspace-escaping paths, insecure `[profile.release]` |
-| **Secrets & PII** | 9 | 2 | 4 | 3 | 1,402 provider secret prefixes & DB URI patterns, `#[derive(Debug)]` secret structs, cleartext secret & PII (`ssn`, `credit_card`, `iban`) logging, query secrets |
-| **Cloud & Infra** | 8 | 6 | 1 | 1 | Cloud IMDS (`169.254.169.254`), Kubernetes RBAC wildcards & `host_path`/hostNetwork/privileged pods, Docker `docker.sock` mount, AWS S3 `PublicRead` ACL & excessive presigned URL expiry, AWS SDK TLS bypass |
+| **Secrets & PII** | 9 | 2 | 4 | 3 | 1,539 provider secret prefixes & DB URI patterns, `#[derive(Debug)]` secret structs, cleartext secret & PII (`ssn`, `credit_card`, `iban`) logging, query secrets |
 
 <details>
 <summary><strong>Core Injection, Auth, Web & Secrets (WARD-001 to WARD-022)</strong></summary>
@@ -337,36 +341,51 @@ Checked 40 Rust files (961 functions, 127 routes, 638 sinks) in 154ms · 0 netwo
 
 </details>
 
-Run `cargo ward --stats` for domain coverage, `cargo ward --list-rules` for all 281 rules or `cargo ward --explain CWE-89` for full rule documentation, safe Rust idioms and proof-guard hints.
+<details>
+<summary><strong>AI Agent, MCP JSON-RPC & .mcp.json Supply Chain + Systems, Crypto, FFI & Cloud Pack (WARD-282 to WARD-320)</strong></summary>
+
+| Range | Coverage |
+| :--- | :--- |
+| `WARD-282` to `WARD-288` | Unsanitized MCP JSON-RPC `tools/call` arguments flowing into `Command::new` (`tokio::process::Command`), `std::fs` path traversal, `reqwest` SSRF or dynamic SQL sinks, hardcoded AI and agent platform keys (`sk-ant-`, `sk-proj-`, `sk-or-v1-`, `xai-`, `vck_`, `gsk_`, `fw_`, `klr_`), dynamic prompt template format-string injection and unbounded stdio or SSE JSON-RPC frame deserialization |
+| `WARD-289` to `WARD-297` | Built-in `.mcp.json` and `claude_desktop_config.json` static verifier (`--mcp-config`) catching unpinned `npx -y`, `uvx` and `bunx` remote packages, plaintext `env` and `headers` credentials, shell-wrapped `sh -c` and `cmd /c` commands, invisible Unicode Tag (`U+E0000..U+E007F`) and bidi prompt smuggling, non-TLS remote `http://` and `ws://` MCP URLs, broad host credential directory exposure, unapproved MCP `sampling/createMessage` prompts, MCP `Authorization` token passthrough and child tool subprocesses missing `.env_clear()` |
+| `WARD-298` to `WARD-308` | Disabled TLS, QUIC and SMTP verification (`ureq`, `lettre`, `quinn`, `isahc`), unverified base64 or unchecked JWT payload claims, fast unsalted password digests (`MD5`, `SHA-1`, `SHA-256`, `BLAKE3`), non-atomic `env::temp_dir().join(...)` TOCTOU writes, unbounded `read_to_end` and `BodyExt::collect` stream OOM DoS, narrowing `u64 as usize` and `as u32` length casts before allocation, `CStr::from_ptr` and `slice::from_raw_parts_mut` null or alignment UB, CORS `mirror_request` with credentials and `bincode`/XML/YAML deserialization bombs |
+| `WARD-309` to `WARD-320` | HKDF `info` domain-separation collisions, TLS 1.3 0-RTT early-data replay, unbounded `spawn_blocking` handler loops, silent security audit channel drops, AWS STS `assume_role` missing `ExternalId`, direct AWS IMDSv1 fetches, Kubernetes container CLI secret args, cleartext remote Tonic gRPC endpoints, HTTP/2 unbounded concurrent streams, `X-Forwarded-Host` URL poisoning, untrusted integer-to-pointer casts (`with_exposed_provenance`) and C `libc::malloc` freed via Rust `Box::from_raw` or `Vec::from_raw_parts` |
+
+</details>
+
+Run `cargo ward --stats` for domain coverage, `cargo ward --list-rules` for all 320 rules or `cargo ward --explain CWE-89` for full rule documentation, safe Rust idioms and proof-guard hints.
 
 ---
 
 ## 40-Repository Ecosystem Benchmark
 
-`cargo-ward` verifies **8.10 million lines of production Rust** across 40 flagship open-source repositories with **281 CWE rules** and **field-sensitive interprocedural lattice analysis** in **10.49 seconds** (`771k LoC/s` aggregate, up to **1.47M LoC/s** on Tokio with 10 repositories clearing `1M+ LoC/s`), emitting **34,660 mathematical safety proofs** with **zero false positives** across `alacritty`, `axum`, `clap`, `helix`, `hyper`, `ripgrep`, `serde`, `tar-rs`, `tower-http` and Klarion's own production monorepo:
+`cargo-ward` verifies **8.10 million lines of production Rust** across 40 flagship open-source repositories with **320 CWE rules** and **field-sensitive interprocedural lattice analysis** in **9.52 seconds** (`850k+ LoC/s` aggregate, up to **1.54M LoC/s** on Tokio), emitting **35,436 mathematical safety proofs** with **zero false positives** across `alacritty`, `axum`, `clap`, `helix`, `hyper`, `ripgrep`, `serde`, `tar-rs`, `tower-http` and Klarion's own production monorepo:
 
 | Repository | Prod LoC | Files | Functions | Proved Safe | Findings | Engine Time | Throughput |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tokio` | 126,538 | 459 | 4,343 | 262 | 18 | 86 ms | 1,471,372 LoC/s |
-| `tracing` | 53,473 | 103 | 1,737 | 37 | 1 | 44 ms | 1,215,295 LoC/s |
-| `diesel` | 144,615 | 449 | 3,256 | 316 | 4 | 123 ms | 1,175,731 LoC/s |
-| `sea-orm` | 127,877 | 453 | 3,625 | 447 | 15 | 113 ms | 1,131,654 LoC/s |
-| `rocket` | 64,165 | 254 | 2,142 | 123 | 2 | 59 ms | 1,087,542 LoC/s |
-| `tonic` | 153,193 | 370 | 3,907 | 231 | 11 | 141 ms | 1,086,475 LoC/s |
-| `axum` | 37,330 | 116 | 960 | 31 | 0 | 35 ms | 1,066,571 LoC/s |
-| `tower-http` | 29,127 | 112 | 955 | 18 | 0 | 28 ms | 1,040,250 LoC/s |
-| `vector` | 413,733 | 1,282 | 10,774 | 1,396 | 19 | 403 ms | 1,026,632 LoC/s |
-| `alloy` | 139,203 | 400 | 6,040 | 132 | 2 | 137 ms | 1,016,080 LoC/s |
-| `wasmtime` | 626,591 | 1,632 | 24,566 | 2,158 | 248 | 695 ms | 901,569 LoC/s |
-| `qdrant` | 517,552 | 1,902 | 17,409 | 3,665 | 56 | 619 ms | 836,109 LoC/s |
-| `surrealdb` | 1,217,651 | 2,249 | 30,970 | 3,442 | 49 | 1,485 ms | 819,967 LoC/s |
-| `deno` | 561,722 | 836 | 15,160 | 5,639 | 147 | 703 ms | 799,035 LoC/s |
-| `ruff` | 795,372 | 1,884 | 22,100 | 1,856 | 6 | 1,011 ms | 786,718 LoC/s |
-| `helix` | 98,529 | 217 | 3,163 | 603 | 0 | 137 ms | 719,189 LoC/s |
-| `uv` | 316,731 | 659 | 7,762 | 3,437 | 12 | 448 ms | 706,988 LoC/s |
-| **All 40 Repos** | **8,096,340** | **20,712** | **247,219** | **34,660** | **713** | **10,493 ms** | **771,594 LoC/s** |
+| `tokio` | 126,538 | 459 | 4,343 | 295 | 18 | 82 ms | 1,543,146 LoC/s |
+| `tracing` | 53,473 | 103 | 1,737 | 52 | 1 | 42 ms | 1,273,166 LoC/s |
+| `sea-orm` | 127,877 | 453 | 3,625 | 447 | 15 | 102 ms | 1,253,696 LoC/s |
+| `diesel` | 144,615 | 449 | 3,256 | 337 | 6 | 116 ms | 1,246,681 LoC/s |
+| `axum` | 37,330 | 116 | 960 | 31 | 0 | 31 ms | 1,204,193 LoC/s |
+| `rocket` | 64,165 | 254 | 2,142 | 125 | 3 | 54 ms | 1,188,240 LoC/s |
+| `tower-http` | 29,127 | 112 | 955 | 18 | 0 | 25 ms | 1,165,080 LoC/s |
+| `tonic` | 153,193 | 370 | 3,907 | 249 | 11 | 132 ms | 1,160,553 LoC/s |
+| `vector` | 413,733 | 1,282 | 10,774 | 1,420 | 25 | 364 ms | 1,136,629 LoC/s |
+| `alloy` | 139,203 | 400 | 6,040 | 133 | 2 | 126 ms | 1,104,785 LoC/s |
+| `poem` | 55,700 | 294 | 2,276 | 116 | 7 | 52 ms | 1,071,153 LoC/s |
+| `actix-web` | 83,206 | 219 | 2,267 | 104 | 1 | 78 ms | 1,066,743 LoC/s |
+| `burn` | 398,164 | 1,331 | 12,856 | 843 | 22 | 381 ms | 1,045,049 LoC/s |
+| `tantivy` | 173,833 | 461 | 5,371 | 498 | 6 | 171 ms | 1,016,567 LoC/s |
+| `wasmtime` | 626,591 | 1,632 | 24,566 | 2,311 | 256 | 637 ms | 983,659 LoC/s |
+| `qdrant` | 517,552 | 1,902 | 17,409 | 3,684 | 56 | 527 ms | 982,072 LoC/s |
+| `surrealdb` | 1,217,651 | 2,249 | 30,970 | 3,598 | 56 | 1,341 ms | 908,017 LoC/s |
+| `ruff` | 795,372 | 1,884 | 22,100 | 1,878 | 6 | 905 ms | 878,864 LoC/s |
+| `deno` | 561,722 | 836 | 15,160 | 5,957 | 150 | 656 ms | 856,283 LoC/s |
+| `ripgrep` | 50,430 | 82 | 2,210 | 134 | 0 | 61 ms | 826,721 LoC/s |
+| **All 40 Repos** | **8,096,340** | **20,712** | **247,219** | **35,436** | **763** | **9,524 ms** | **850,098 LoC/s** |
 
-See the full 40-repository table, real-world findings highlights, 55 RustSec/CVE regressions and 450+ scenario safe vs unsafe test corpus results in **[BENCHMARKS.md](BENCHMARKS.md)**, or reproduce locally via `./scripts/bench_ecosystem.sh`.
+See the full 40-repository table, real-world findings highlights, 55 RustSec/CVE regressions and 500+ scenario safe vs unsafe test corpus results in **[BENCHMARKS.md](BENCHMARKS.md)** or reproduce locally via `./scripts/bench_ecosystem.sh`.
 
 ---
 
@@ -382,14 +401,14 @@ All built-in rulepacks live in [`rules/`](rules/) (`sinks.json`, `methods.json`,
 
 ## Dogfood Benchmark
 
-Measured on Klarion's own production Rust monorepo (`klarion-guard/saas/crates`) on Apple Silicon with `cargo-ward` (281 active CWE rules):
+Measured on Klarion's own production Rust monorepo (`klarion-guard/saas/crates`) on Apple Silicon with `cargo-ward` (320 active CWE rules):
 
 | Metric | Result | Notes |
 | :--- | :--- | :--- |
-| **Workspace analyzed** | `40 files · 961 functions` | `127` HTTP routes, `638` security-relevant sinks |
-| **End-to-end runtime** | `154 ms` | Multi-core native binary, `0` network calls, no nightly `rustc` |
+| **Workspace analyzed** | `40 files · 988 functions` | `127` HTTP routes, `646` security-relevant sinks |
+| **End-to-end runtime** | `162 ms` | Multi-core native binary, `0` network calls, no nightly `rustc` |
 | **Real finding caught (v0.1)** | `1` timing side channel | Non-constant-time token check in `MemoryStore::resolve_api_token` (fixed with `subtle::ConstantTimeEq`) |
-| **Verified invariants** | `481 proved safe` | `86` auth-dominated routes (including `/mcp` and Stripe webhook), `0` false positives across 281 rules |
+| **Verified invariants** | `484 proved safe` | `86` auth-dominated routes (including `/mcp` and Stripe webhook), `0` false positives across 320 rules |
 | **Runtime policy export** | `127 routes` | Auto-exported via `--emit-klarion-policy` in Observe mode |
 
 Read the full technical writeup at **[klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust](https://klarion.sh/blog/introducing-cargo-ward-static-security-verifier-for-rust)**.
@@ -401,7 +420,7 @@ Read the full technical writeup at **[klarion.sh/blog/introducing-cargo-ward-sta
 Drop `cargo-ward` into any Rust repository with native GitHub Security tab integration:
 
 ```yaml
-- uses: klarionsh/cargo-ward@v0.8.1 # x-release-please-version
+- uses: klarionsh/cargo-ward@v0.8.2 # x-release-please-version
   with:
     path: '.'
     fail-on: 'high'

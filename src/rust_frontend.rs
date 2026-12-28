@@ -54,6 +54,16 @@ pub fn parse_workspace_with_opts(
     let mut regex_patterns: HashMap<String, String> = HashMap::new();
     let mut candidate_rs_files: Vec<PathBuf> = Vec::new();
     let mut cargo_tomls: Vec<PathBuf> = Vec::new();
+    let mut mcp_configs: Vec<PathBuf> = Vec::new();
+
+    if root.is_file()
+        && (crate::mcp_config::is_mcp_config_file(root)
+            || root.extension().and_then(|s| s.to_str()) == Some("json"))
+    {
+        let parent = root.parent().unwrap_or(root);
+        crate::mcp_config::audit_mcp_config_file(root, parent, &mut program, registry);
+        return program;
+    }
 
     for entry in WalkDir::new(root)
         .follow_links(false)
@@ -93,6 +103,10 @@ pub fn parse_workspace_with_opts(
             cargo_tomls.push(path.to_path_buf());
             continue;
         }
+        if config.check_mcp_configs && crate::mcp_config::is_mcp_config_file(path) {
+            mcp_configs.push(path.to_path_buf());
+            continue;
+        }
         if path.extension().and_then(|s| s.to_str()) != Some("rs") {
             continue;
         }
@@ -109,8 +123,12 @@ pub fn parse_workspace_with_opts(
 
     candidate_rs_files.sort();
     cargo_tomls.sort();
+    mcp_configs.sort();
     for toml_path in &cargo_tomls {
         audit_cargo_toml(toml_path, root, &mut program);
+    }
+    for mcp_path in &mcp_configs {
+        crate::mcp_config::audit_mcp_config_file(mcp_path, root, &mut program, registry);
     }
 
     // Pass 1: Parallel file read + SHA-256 + suppression extraction + fast const-path/regex collection
@@ -335,6 +353,7 @@ pub fn parse_workspace_with_opts(
         program.routes.extend(part.routes);
         program.hardcoded_secrets.extend(part.hardcoded_secrets);
         program.module_findings.extend(part.module_findings);
+        program.module_proofs.extend(part.module_proofs);
         program.redacted_debug_types.extend(part.redacted_debug_types);
         program.parse_errors.extend(part.parse_errors);
     }
@@ -1241,6 +1260,17 @@ impl<'a> FileLoweringCtx<'a> {
         }) = expr
         {
             let val = ls.value();
+            if let Some(agent_provider) = detect_agent_platform_key_literal(&val) {
+                let preview = safe_ascii_prefix(&val, 10);
+                self.program.module_findings.push(ModuleFindingIr {
+                    rule: RuleId::HardcodedAgentPlatformKey,
+                    subject: ident_name.to_string(),
+                    detail: format!("Hardcoded {agent_provider} credential literal in `{ident_name}`."),
+                    witness: format!("{ident_name} = \"{preview}...\""),
+                    field_type: None,
+                    span: self.span_of(ls),
+                });
+            }
             if let Some(kind) = self.registry.detect_secret_literal(ident_name, &val) {
                 let preview = if val.len() > 14 {
                     format!("{}...", &val[..10])
@@ -1346,7 +1376,49 @@ impl<'a> FileLoweringCtx<'a> {
         let is_mcp_tool = has_mcp_tool_attr(attrs)
             || name.to_ascii_lowercase().starts_with("mcp_tool_")
             || name.eq_ignore_ascii_case("handle_mcp_tool");
+        if !is_test {
+            for attr in attrs {
+                if let Some((attr_hit, attr_span)) =
+                    detect_mcp_attr_unicode_smuggling(attr, &self.file)
+                {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::McpConfigUnicodeTagSmuggling,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "MCP attribute on `{qualified_name}` contains covert Unicode {} (`{}`).",
+                            attr_hit.category, attr_hit.first_codepoint
+                        ),
+                        witness: attr_hit.witness,
+                        field_type: None,
+                        span: attr_span,
+                    });
+                }
+            }
+        }
         let fn_l = name.to_ascii_lowercase();
+        let non_client_impl = impl_ty_name
+            .map(|t| {
+                !t.contains("Client")
+                    && !t.contains("Peer")
+                    && !t.contains("Transport")
+                    && !t.contains("RunningService")
+            })
+            .unwrap_or(true);
+        let mut is_mcp_jsonrpc_handler = !is_framework_plumbing
+            && non_client_impl
+            && (matches!(
+                fn_l.as_str(),
+                "call_tool"
+                    | "handle_tools_call"
+                    | "handle_tool_call"
+                    | "dispatch_mcp_tool"
+                    | "execute_mcp_tool"
+                    | "handle_jsonrpc_tool"
+            ) || fn_l.contains("mcp_tools_call"));
+        let mut is_mcp_sampling_handler = !is_framework_plumbing
+            && (fn_l == "sampling_create_message"
+                || fn_l == "handle_sampling_request"
+                || fn_l == "handle_create_message");
         let is_mcp_resource_handler = has_mcp_resource_attr(attrs)
             || fn_l.contains("mcp_read_resource")
             || fn_l.contains("handle_read_resource")
@@ -1384,10 +1456,22 @@ impl<'a> FileLoweringCtx<'a> {
         builder.is_financial_fn = is_financial_fn;
         builder.is_non_fin_float_ctx = is_non_fin_float_ctx;
         builder.in_dev_cfg_guard = is_dev_cfg_fn;
+        builder.is_mcp_jsonrpc_ctx = file_l.contains("jsonrpc")
+            || file_l.contains("json_rpc")
+            || file_l.contains("mcp")
+            || fn_l.contains("jsonrpc")
+            || fn_l.contains("json_rpc")
+            || fn_l.contains("mcp_stdio")
+            || fn_l.contains("stdio_loop")
+            || fn_l.contains("rpc_stdio");
         let entry = builder.new_block();
         let mut params = Vec::new();
         let mut param_types = Vec::new();
-        let mut is_handler_like = is_mcp_tool || is_mcp_resource_handler || is_mcp_sse_handler;
+        let mut is_handler_like = is_mcp_tool
+            || is_mcp_resource_handler
+            || is_mcp_sse_handler
+            || is_mcp_jsonrpc_handler
+            || is_mcp_sampling_handler;
         let mut has_auth_extractor = false;
         let mut has_ws_upgrade = false;
         let mut is_tonic_grpc_mutating = false;
@@ -1439,6 +1523,13 @@ impl<'a> FileLoweringCtx<'a> {
                     }
                     if matches!(&*pt.ty, Type::Ptr(_)) {
                         builder.raw_ptr_params.insert(v.clone());
+                    }
+                    if matches!(ty_str.as_str(), "u64" | "i64" | "u128" | "i128") {
+                        builder.u64_len_vars.insert(v.clone());
+                    }
+                    if is_network_or_body_stream_type(&ty_str) {
+                        builder.network_stream_vars.insert(v.clone());
+                        is_handler_like = true;
                     }
                     if !is_non_fin_float_ctx
                         && is_float_type_str(&ty_str)
@@ -1548,11 +1639,47 @@ impl<'a> FileLoweringCtx<'a> {
                             },
                         );
                     }
-                } else if (is_mcp_tool || is_mcp_resource_handler)
+                } else if !is_framework_plumbing
+                    && non_client_impl
+                    && is_mcp_jsonrpc_param_type(&ty_str)
+                {
+                    is_mcp_jsonrpc_handler = true;
+                    is_handler_like = true;
+                    for v in &bound_vars {
+                        builder.mcp_jsonrpc_vars.insert(v.clone());
+                        builder.push_stmt(
+                            entry,
+                            IrStmt::TaintSource {
+                                var: v.clone(),
+                                mask: TaintMask::ALL_INPUT.union(TaintMask::MCP_TOOL),
+                                label: format!("MCP JSON-RPC tools/call `{v}: {ty_str}`"),
+                                span: self.span_of(pt),
+                            },
+                        );
+                    }
+                } else if !is_framework_plumbing && is_mcp_sampling_param_type(&ty_str) {
+                    is_mcp_sampling_handler = true;
+                    is_handler_like = true;
+                    for v in &bound_vars {
+                        builder.push_stmt(
+                            entry,
+                            IrStmt::TaintSource {
+                                var: v.clone(),
+                                mask: TaintMask::MCP_TOOL.union(TaintMask::PROMPT),
+                                label: format!("MCP sampling/createMessage `{v}: {ty_str}`"),
+                                span: self.span_of(pt),
+                            },
+                        );
+                    }
+                } else if (is_mcp_tool || is_mcp_resource_handler || is_mcp_jsonrpc_handler)
                     && !ty_str.contains("State")
                     && !ty_str.contains("Context")
+                    && !ty_str.contains("RequestContext")
                 {
                     for v in &bound_vars {
+                        if is_mcp_jsonrpc_handler {
+                            builder.mcp_jsonrpc_vars.insert(v.clone());
+                        }
                         builder.push_stmt(
                             entry,
                             IrStmt::TaintSource {
@@ -1567,6 +1694,17 @@ impl<'a> FileLoweringCtx<'a> {
                     // Tag parameters that represent cryptographic secrets/HMACs/tokens,
                     // excluding non-crypto compiler/Wasm/AST type signatures (e.g. `VMSharedTypeIndex`, `Signature`).
                     for v in &bound_vars {
+                        if is_handler_like && matches!(ty_str.as_str(), "u64" | "i64" | "u128" | "i128") {
+                            builder.push_stmt(
+                                entry,
+                                IrStmt::TaintSource {
+                                    var: v.clone(),
+                                    mask: TaintMask::ALLOC,
+                                    label: format!("handler 64-bit length parameter `{v}: {ty_str}`"),
+                                    span: self.span_of(pt),
+                                },
+                            );
+                        }
                         if is_secret_var_name(v) && !is_non_crypto_signature_param(v, &ty_str) {
                             builder.push_stmt(
                                 entry,
@@ -1590,6 +1728,8 @@ impl<'a> FileLoweringCtx<'a> {
         builder.is_async = is_async;
         builder.is_extern_c = is_extern_c;
         builder.is_mcp_tool = is_mcp_tool;
+        builder.is_mcp_jsonrpc_handler = is_mcp_jsonrpc_handler;
+        builder.is_mcp_sampling_handler = is_mcp_sampling_handler;
         builder.is_mcp_resource_handler = is_mcp_resource_handler;
         builder.is_agent_fetcher = is_agent_fetcher;
         builder.is_proc_macro = is_proc_macro;
@@ -2009,6 +2149,81 @@ impl<'a> FileLoweringCtx<'a> {
                     }
                 }
             }
+            // 30. Unbounded stdio/SSE JSON-RPC frame deserialization without byte cap (`WARD-MCPRPCSIZE-288`)
+            if let Some((rpc_call, rpc_span)) = builder.saw_unbounded_jsonrpc_read.take() {
+                if !builder.saw_jsonrpc_frame_cap {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::UnboundedJsonRpcStreamDeser,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "MCP/JSON-RPC stream reader `{qualified_name}` calls `{rpc_call}` without `.take(...)` or explicit frame byte cap."
+                        ),
+                        witness: "Single oversized newline-less JSON-RPC frame exhausts server memory before parsing.".into(),
+                        field_type: None,
+                        span: rpc_span,
+                    });
+                }
+            }
+            // 31. AI agent or MCP tool spawns child process without `.env_clear()` (`WARD-AGENTSANDBOX-297`)
+            if let Some((cmd_desc, cmd_span)) = builder.saw_agent_subprocess_spawn.take() {
+                if !builder.saw_cmd_env_clear {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::AgentSubprocessEnvInheritance,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "AI agent/MCP tool `{qualified_name}` spawns `{cmd_desc}` without `.env_clear()` environment secret isolation."
+                        ),
+                        witness: "Child subprocess inherits parent `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and cloud IAM secrets.".into(),
+                        field_type: None,
+                        span: cmd_span,
+                    });
+                }
+            }
+            // 32. Unverified JWT payload base64-decoded or trusted without cryptographic signature check (`WARD-JWTCLAIMS-299`)
+            if let Some((jwt_desc, jwt_span)) = builder.saw_unverified_jwt_claims_decode.take() {
+                if !builder.saw_jwt_sig_verify {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::JwtInsecureUnverifiedPayloadUse,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` extracts JWT claims via `{jwt_desc}` without verifying the cryptographic signature."
+                        ),
+                        witness: "Attacker-forged base64url JWT claims (`role: admin`) are trusted without signature verification.".into(),
+                        field_type: None,
+                        span: jwt_span,
+                    });
+                }
+            }
+            // 33. TLS 1.3 0-RTT early data enabled on server without anti-replay guard (`WARD-TLS13EARLY-310`)
+            if let Some((ed_desc, ed_span)) = builder.saw_tls13_early_data.take() {
+                if !builder.saw_early_data_replay_guard {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::RustlsEarlyDataReplayUnchecked,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` enables TLS 1.3 0-RTT early data (`{ed_desc}`) without an anti-replay guard."
+                        ),
+                        witness: "Captured 0-RTT ClientHello payload can be replayed by network attackers to duplicate requests.".into(),
+                        field_type: None,
+                        span: ed_span,
+                    });
+                }
+            }
+            // 34. Direct AWS IMDSv1 `169.254.169.254/latest/meta-data` fetch without IMDSv2 token (`WARD-IMDSV1-314`)
+            if let Some((imds_url, imds_span)) = builder.saw_imdsv1_fetch.take() {
+                if !builder.saw_imdsv2_token {
+                    self.program.module_findings.push(ModuleFindingIr {
+                        rule: RuleId::AwsImdsV1UnauthenticatedFetch,
+                        subject: qualified_name.clone(),
+                        detail: format!(
+                            "`{qualified_name}` queries AWS IMDSv1 `{imds_url}` directly without `X-aws-ec2-metadata-token` IMDSv2 session binding."
+                        ),
+                        witness: "IMDSv1 fallback permits trivial SSRF theft of EC2 instance IAM role credentials.".into(),
+                        field_type: None,
+                        span: imds_span,
+                    });
+                }
+            }
         }
 
         if !is_test {
@@ -2202,6 +2417,32 @@ struct CfgBuilder<'a> {
     saw_explicit_body_limit_layer: bool,
     vec_capacity_vars: HashMap<String, String>,
     nan_guarded_vars: HashSet<String>,
+    // Phase 8 (WARD-282..WARD-320) precision trackers
+    is_mcp_jsonrpc_handler: bool,
+    is_mcp_sampling_handler: bool,
+    is_mcp_jsonrpc_ctx: bool,
+    mcp_jsonrpc_vars: HashSet<String>,
+    saw_unbounded_jsonrpc_read: Option<(String, SourceSpan)>,
+    saw_jsonrpc_frame_cap: bool,
+    inbound_auth_token_vars: HashSet<String>,
+    saw_agent_subprocess_spawn: Option<(String, SourceSpan)>,
+    saw_cmd_env_clear: bool,
+    saw_unverified_jwt_claims_decode: Option<(String, SourceSpan)>,
+    saw_jwt_sig_verify: bool,
+    jwt_split_part_vars: HashSet<String>,
+    jwt_b64_decoded_vars: HashSet<String>,
+    predictable_temp_path_vars: HashSet<String>,
+    network_stream_vars: HashSet<String>,
+    u64_len_vars: HashSet<String>,
+    u64_truncated_vars: HashMap<String, String>,
+    nullable_c_str_ptrs: HashSet<String>,
+    c_malloc_ptrs: HashSet<String>,
+    hkdf_expand_labels: HashSet<(String, String)>,
+    saw_tls13_early_data: Option<(String, SourceSpan)>,
+    saw_early_data_replay_guard: bool,
+    saw_imdsv1_fetch: Option<(String, SourceSpan)>,
+    saw_imdsv2_token: bool,
+    forwarded_host_vars: HashSet<String>,
     depth: usize,
 }
 
@@ -2372,6 +2613,31 @@ impl<'a> CfgBuilder<'a> {
             saw_explicit_body_limit_layer: false,
             vec_capacity_vars: HashMap::new(),
             nan_guarded_vars: HashSet::new(),
+            is_mcp_jsonrpc_handler: false,
+            is_mcp_sampling_handler: false,
+            is_mcp_jsonrpc_ctx: false,
+            mcp_jsonrpc_vars: HashSet::new(),
+            saw_unbounded_jsonrpc_read: None,
+            saw_jsonrpc_frame_cap: false,
+            inbound_auth_token_vars: HashSet::new(),
+            saw_agent_subprocess_spawn: None,
+            saw_cmd_env_clear: false,
+            saw_unverified_jwt_claims_decode: None,
+            saw_jwt_sig_verify: false,
+            jwt_split_part_vars: HashSet::new(),
+            jwt_b64_decoded_vars: HashSet::new(),
+            predictable_temp_path_vars: HashSet::new(),
+            network_stream_vars: HashSet::new(),
+            u64_len_vars: HashSet::new(),
+            u64_truncated_vars: HashMap::new(),
+            nullable_c_str_ptrs: HashSet::new(),
+            c_malloc_ptrs: HashSet::new(),
+            hkdf_expand_labels: HashSet::new(),
+            saw_tls13_early_data: None,
+            saw_early_data_replay_guard: false,
+            saw_imdsv1_fetch: None,
+            saw_imdsv2_token: false,
+            forwarded_host_vars: HashSet::new(),
             depth: 0,
         }
     }
@@ -2903,6 +3169,24 @@ impl<'a> CfgBuilder<'a> {
                                 },
                             );
                         }
+                        // Detect `let _ = audit_tx.try_send(...)` silently dropping security/audit events (`WARD-AUDITDROP-312`)
+                        if !self.is_test
+                            && matches!(local.pat, Pat::Wild(_))
+                            && expr_is_audit_channel_send(&init.expr)
+                        {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::SecurityAuditChannelSilentDrop,
+                                    detail: format!(
+                                        "Security/audit event send `{}` result discarded via `let _ =`.",
+                                        compact_expr_snippet(&init.expr)
+                                    ),
+                                    witness: "Channel backpressure silently drops security audit events without alerting or failing closed.".into(),
+                                    span: self.span_of(local),
+                                },
+                            );
+                        }
                         // First check for `let Some(x) = ... else { return ...; }`
                         if let Some((_, ref diverge_expr)) = init.diverge {
                             let diverge_bid = self.new_block();
@@ -3090,6 +3374,18 @@ impl<'a> CfgBuilder<'a> {
             }) = rhs
             {
                 let val = ls.value();
+                if let Some(agent_provider) = detect_agent_platform_key_literal(&val) {
+                    let preview = safe_ascii_prefix(&val, 10);
+                    self.push_stmt(
+                        cur,
+                        IrStmt::ConfigFinding {
+                            rule: RuleId::HardcodedAgentPlatformKey,
+                            detail: format!("Hardcoded {agent_provider} credential literal in `{}`.", lhs_vars[0]),
+                            witness: format!("{} = \"{preview}...\"", lhs_vars[0]),
+                            span: self.span_of(ls),
+                        },
+                    );
+                }
                 if let Some(kind) = self.registry.detect_secret_literal(&lhs_vars[0], &val) {
                     let preview = if val.len() > 14 {
                         format!("{}...", &val[..10])
@@ -3118,28 +3414,32 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
+        let rhs_snippet = compact_expr_snippet(rhs);
+        let rhs_snippet_l = rhs_snippet.to_ascii_lowercase();
+
         // Detect `let ptr = CString::new(...).unwrap().as_ptr();` immediate use-after-free (`WARD-CSTRUAF-038` / CWE-416)
         // Note: Passing `CString::new(s)?.as_ptr()` directly as an FFI call argument is sound because Rust keeps
         // the temporary alive until the end of the enclosing statement; UAF occurs when bound to a variable!
-        if !self.is_test && lhs_vars.len() == 1 {
-            let rhs_txt = compact_expr_snippet(rhs);
-            if rhs_txt.contains("CString::new(") && rhs_txt.ends_with(".as_ptr()") {
-                self.push_stmt(
-                    cur,
-                    IrStmt::ConfigFinding {
-                        rule: RuleId::CStringUseAfterFree,
-                        detail: format!(
-                            "Temporary `CString::new(...)` dropped at end of `let {} = ...;` statement, yielding a dangling FFI pointer.",
-                            lhs_vars[0]
-                        ),
-                        witness: format!(
-                            "Using `{}` after `let {} = CString::new(...).as_ptr();` causes immediate use-after-free UB.",
-                            lhs_vars[0], lhs_vars[0]
-                        ),
-                        span: span.clone(),
-                    },
-                );
-            }
+        if !self.is_test
+            && lhs_vars.len() == 1
+            && rhs_snippet.contains("CString::new(")
+            && rhs_snippet.ends_with(".as_ptr()")
+        {
+            self.push_stmt(
+                cur,
+                IrStmt::ConfigFinding {
+                    rule: RuleId::CStringUseAfterFree,
+                    detail: format!(
+                        "Temporary `CString::new(...)` dropped at end of `let {} = ...;` statement, yielding a dangling FFI pointer.",
+                        lhs_vars[0]
+                    ),
+                    witness: format!(
+                        "Using `{}` after `let {} = CString::new(...).as_ptr();` causes immediate use-after-free UB.",
+                        lhs_vars[0], lhs_vars[0]
+                    ),
+                    span: span.clone(),
+                },
+            );
         }
 
         // Track `std::sync::Mutex::lock()` and `std::sync::RwLock::read/write()` guard acquisition
@@ -3203,12 +3503,122 @@ impl<'a> CfgBuilder<'a> {
             }
         }
 
+        let mut saw_decode_header = false;
+        let mut saw_post_mcp_args_taint = false;
+        let mut saw_post_u64_wire_taint = false;
         // Track Host header, X-Forwarded-For, Cookie/Bearer headers, MaybeUninit, and narrowing casts
         if !self.is_test && lhs_vars.len() == 1 {
             let lhs = &lhs_vars[0];
-            let rhs_l = compact_expr_snippet(rhs).to_ascii_lowercase();
+            let rhs_l = &rhs_snippet_l;
+            let rhs_idents = collect_expr_idents(rhs);
+            saw_decode_header = rhs_l.contains("decode_header(");
             if rhs_l.contains("headers.get(\"host\")") || rhs_l.contains("headers.get(host)") {
                 self.host_header_vars.insert(lhs.clone());
+            }
+            if rhs_l.contains("x-forwarded-host") || rhs_l.contains("x-forwarded-server") {
+                self.forwarded_host_vars.insert(lhs.clone());
+            }
+            let is_direct_auth_hdr = (rhs_l.contains("headers.get(\"authorization\")")
+                || rhs_l.contains("headers.get(authorization)")
+                || rhs_l.contains("headers.get(header::authorization)")
+                || rhs_l.contains("headers.get(http::header::authorization)"))
+                && !rhs_l.contains(".is_some()")
+                && !rhs_l.contains(".is_none()");
+            let is_derived_auth_hdr = rhs_idents
+                .iter()
+                .any(|v| self.inbound_auth_token_vars.contains(v))
+                && (rhs_l.contains("to_str(")
+                    || rhs_l.contains("strip_prefix(")
+                    || rhs_l.contains("trim(")
+                    || rhs_l.contains("to_string("));
+            if is_direct_auth_hdr || is_derived_auth_hdr {
+                self.inbound_auth_token_vars.insert(lhs.clone());
+            }
+            // Track MCP JSON-RPC `tools/call` arguments extraction (`params["arguments"]` / `req.arguments` / `params.get("arguments")`)
+            if (self.is_mcp_jsonrpc_ctx || self.is_mcp_jsonrpc_handler)
+                && (rhs_l.contains("\"arguments\"") || rhs_l.ends_with(".arguments") || rhs_l.contains(".arguments."))
+            {
+                self.is_mcp_jsonrpc_handler = true;
+                self.mcp_jsonrpc_vars.insert(lhs.clone());
+                saw_post_mcp_args_taint = true;
+            } else if rhs_idents
+                .iter()
+                .any(|v| self.mcp_jsonrpc_vars.contains(v))
+            {
+                self.mcp_jsonrpc_vars.insert(lhs.clone());
+            }
+            // Track predictable `env::temp_dir().join(...)` paths (`WARD-TMPTOCTOU-301`)
+            if (rhs_l.contains("temp_dir().join(") || rhs_l.contains("env::temp_dir().join("))
+                && !rhs_l.contains("uuid")
+                && !rhs_l.contains("osrng")
+                && !rhs_l.contains("rand")
+                && !rhs_l.contains("nanoid")
+                && !rhs_l.contains("ulid")
+                && !rhs_l.contains("process::id()")
+            {
+                self.predictable_temp_path_vars.insert(lhs.clone());
+            }
+            // Track C `libc::malloc`/`calloc`/`realloc`/`strdup` pointers (`WARD-ALLOCMISMATCH-320`)
+            if expr_is_c_allocator_call(rhs) {
+                self.c_malloc_ptrs.insert(lhs.clone());
+            } else if !rhs_idents
+                .iter()
+                .any(|v| self.c_malloc_ptrs.contains(v))
+            {
+                self.c_malloc_ptrs.remove(lhs);
+            }
+            // Track nullable C string return values (`libc::getenv` / `dlerror` / `strerror`) (`WARD-CSTRPTR-304`)
+            if expr_is_nullable_c_str_call(rhs) {
+                self.nullable_c_str_ptrs.insert(lhs.clone());
+            } else {
+                self.nullable_c_str_ptrs.remove(lhs);
+            }
+            // Track 64-bit wire/file length bindings and narrowing `u64 as usize` / `as u32` casts (`WARD-LENCAST-303`)
+            if pat_ty_hint.is_some_and(|t| matches!(t, "u64" | "i64" | "u128" | "i128"))
+                || rhs_l.contains(".content_length()")
+                || rhs_l.contains("u64::from_be_bytes(")
+                || rhs_l.contains("u64::from_le_bytes(")
+                || rhs_l.contains("i64::from_be_bytes(")
+                || rhs_l.contains("read_u64(")
+                || rhs_l.contains("read_u64_le(")
+                || rhs_l.contains(" metadata().len()")
+                || rhs_l.ends_with(".metadata()?.len()")
+            {
+                self.u64_len_vars.insert(lhs.clone());
+                if rhs_l.contains(".content_length()")
+                    || rhs_l.contains("from_be_bytes(")
+                    || rhs_l.contains("from_le_bytes(")
+                    || rhs_l.contains("read_u64")
+                {
+                    saw_post_u64_wire_taint = true;
+                }
+            }
+            if let Some(src_u64) = extract_u64_narrowing_cast_source(rhs, &self.u64_len_vars) {
+                if !rhs_l.contains(".min(") && !rhs_l.contains(".clamp(") {
+                    self.u64_truncated_vars.insert(lhs.clone(), src_u64);
+                }
+            } else {
+                self.u64_truncated_vars.remove(lhs);
+            }
+            // Track manual JWT `token.split('.').nth(1)` / `[1]` + base64 decode without signature check (`WARD-JWTCLAIMS-299`)
+            let is_jwt_split = (rhs_l.contains(".split('.')") || rhs_l.contains(".split(\".\")"))
+                && (rhs_l.contains("token") || rhs_l.contains("jwt") || rhs_l.contains("bearer"));
+            let is_jwt_part1 = collect_expr_idents(rhs)
+                .iter()
+                .any(|v| self.jwt_split_part_vars.contains(v))
+                && (rhs_l.contains(".nth(1)") || rhs_l.contains("[1]") || rhs_l.contains(".get(1)"));
+            if is_jwt_split || is_jwt_part1 {
+                self.jwt_split_part_vars.insert(lhs.clone());
+            }
+            if rhs_l.contains("decode(")
+                && (rhs_l.contains("base64") || rhs_l.contains("url_safe") || rhs_l.contains("b64"))
+                && (collect_expr_idents(rhs)
+                    .iter()
+                    .any(|v| self.jwt_split_part_vars.contains(v))
+                    || ((rhs_l.contains(".split('.')") || rhs_l.contains(".split(\".\")"))
+                        && (rhs_l.contains(".nth(1)") || rhs_l.contains("[1]"))))
+            {
+                self.jwt_b64_decoded_vars.insert(lhs.clone());
             }
             if rhs_l.contains("x-forwarded-for")
                 || rhs_l.contains("x-real-ip")
@@ -3305,7 +3715,7 @@ impl<'a> CfgBuilder<'a> {
             {
                 self.float_money_vars.insert(lhs.clone());
             }
-            if is_non_crypto_rng_init(rhs) {
+            if is_non_crypto_rng_init_lower(rhs_l) {
                 self.non_crypto_rng_vars.insert(lhs.clone());
             } else {
                 self.non_crypto_rng_vars.remove(lhs);
@@ -3315,7 +3725,7 @@ impl<'a> CfgBuilder<'a> {
                 || rhs_l.contains("rand::rng()")
                 || rhs_l.contains("smallrng::")
                 || rhs_l.contains("fastrand::")
-                || collect_expr_idents(rhs)
+                || rhs_idents
                     .iter()
                     .any(|v| self.non_crypto_rng_vars.contains(v)))
                 && (rhs_l.contains(".gen::<") || rhs_l.contains(".gen()") || rhs_l.contains(".random::<") || rhs_l.contains(".random()"))
@@ -3326,8 +3736,7 @@ impl<'a> CfgBuilder<'a> {
                     IrStmt::ConfigFinding {
                         rule: RuleId::NonCryptoRngForKeygen,
                         detail: format!(
-                            "Non-CSPRNG/user-space RNG generates cryptographic secret `{lhs}` via `{}`.",
-                            compact_expr_snippet(rhs)
+                            "Non-CSPRNG/user-space RNG generates cryptographic secret `{lhs}` via `{rhs_snippet}`."
                         ),
                         witness: format!(
                             "Predictable RNG output weakens cryptographic key/nonce/salt `{lhs}`."
@@ -3367,7 +3776,7 @@ impl<'a> CfgBuilder<'a> {
                 self.ptr_base_origin.remove(lhs);
             }
             // Track lock guards for `mem::forget(guard)` deadlock detection (`WARD-FORGETGUARD-276`)
-            if expr_returns_any_lock_guard(rhs) {
+            if expr_returns_any_lock_guard_lower(rhs_l) {
                 self.lock_guard_vars.insert(lhs.clone());
             } else {
                 self.lock_guard_vars.remove(lhs);
@@ -3377,7 +3786,7 @@ impl<'a> CfgBuilder<'a> {
                 self.active_refcell_guard = Some(lhs.clone());
             }
             // Track eBPF map lookup raw pointer variables (`WARD-EBPFMAPDEREF-258`)
-            if is_ebpf_map_lookup_expr(rhs) {
+            if is_ebpf_map_lookup_lower(rhs_l) {
                 self.ebpf_map_lookup_vars.insert(lhs.clone());
             } else {
                 self.ebpf_map_lookup_vars.remove(lhs);
@@ -3387,7 +3796,7 @@ impl<'a> CfgBuilder<'a> {
                 self.manually_drop_vars.insert(lhs.clone(), span.clone());
             }
             // Track Tonic service variables created without `.max_decoding_message_size(...)` (`WARD-TONICMAXSIZE-262`)
-            if let Some(svc_ty) = extract_tonic_unbounded_service_name(rhs) {
+            if let Some(svc_ty) = extract_tonic_unbounded_service_name_lower(rhs, rhs_l) {
                 self.tonic_unbounded_service_vars.insert(lhs.clone(), svc_ty);
             } else if rhs_l.contains("max_decoding_message_size(") {
                 self.tonic_unbounded_service_vars.remove(lhs);
@@ -3401,7 +3810,7 @@ impl<'a> CfgBuilder<'a> {
                 self.insecure_http_client_vars.insert(lhs.clone());
             }
             // Track unscoped AI agent memory bindings (`WARD-AGENTMEMLEAK-281`)
-            if is_unscoped_agent_memory_type("", &rhs_l) {
+            if is_unscoped_agent_memory_type("", rhs_l) {
                 self.agent_memory_vars.insert(lhs.clone());
             }
             let lhs_l = lhs.to_ascii_lowercase();
@@ -3639,14 +4048,15 @@ impl<'a> CfgBuilder<'a> {
         let is_dyn = expr_is_dynamic_format(rhs);
         let callee = self.resolve_primary_callee(rhs);
         let callee_arg_slots = extract_primary_callee_arg_slots(rhs).unwrap_or_default();
-        let (mut sanitizes, mut guard_note) = infer_expr_sanitization(rhs, self.registry);
+        let (mut sanitizes, mut guard_note) =
+            infer_expr_sanitization_with_lower(rhs, Some(&rhs_snippet_l), self.registry);
         // On `http::Request::Builder` (`builder = builder.header(k, v)` or `let req = builder.body(b)`),
         // attaching headers or a request body cannot alter the destination URL/host (SSRF); only `.uri(...)` can.
         if let Some(recv_only_vars) = extract_http_builder_header_or_body_receiver(rhs) {
             rhs_vars = recv_only_vars;
             sanitizes = sanitizes.difference(TaintMask::HEADER);
         }
-        if guard_note.is_none() && expr_uses_ct_eq(rhs) {
+        if guard_note.is_none() && expr_uses_ct_eq_lower(&rhs_snippet_l) {
             guard_note = Some("constant-time comparison via subtle::ConstantTimeEq".into());
         } else if guard_note.is_none() && expr_is_non_secret_field(rhs) {
             guard_note = Some("non-secret metadata".into());
@@ -3781,16 +4191,53 @@ impl<'a> CfgBuilder<'a> {
                 );
             }
             // Track `jsonwebtoken::decode_header(...)` unverified JWT header taint (`WARD-JWTKID-197`)
-            if !self.is_test && compact_expr_snippet(rhs).to_ascii_lowercase().contains("decode_header(") {
-                self.push_stmt(
-                    cur,
-                    IrStmt::TaintSource {
-                        var: lhs.clone(),
-                        mask: TaintMask::KID,
-                        label: "unverified JWT header (`decode_header`)".into(),
-                        span: span.clone(),
-                    },
-                );
+            if !self.is_test {
+                if saw_decode_header {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::TaintSource {
+                            var: lhs.clone(),
+                            mask: TaintMask::KID,
+                            label: "unverified JWT header (`decode_header`)".into(),
+                            span: span.clone(),
+                        },
+                    );
+                }
+                if self.forwarded_host_vars.contains(lhs)
+                    && !sanitizes.intersects(TaintMask::REDIRECT)
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::TaintSource {
+                            var: lhs.clone(),
+                            mask: TaintMask::HEADER.union(TaintMask::REDIRECT),
+                            label: "HTTP `X-Forwarded-Host` header".into(),
+                            span: span.clone(),
+                        },
+                    );
+                }
+                if saw_post_mcp_args_taint {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::TaintSource {
+                            var: lhs.clone(),
+                            mask: TaintMask::ALL_INPUT.union(TaintMask::MCP_TOOL),
+                            label: "MCP JSON-RPC `tools/call` arguments".into(),
+                            span: span.clone(),
+                        },
+                    );
+                }
+                if saw_post_u64_wire_taint {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::TaintSource {
+                            var: lhs.clone(),
+                            mask: TaintMask::ALLOC,
+                            label: format!("64-bit wire/header length `{lhs}`"),
+                            span: span.clone(),
+                        },
+                    );
+                }
             }
         }
         cur
@@ -3837,6 +4284,16 @@ impl<'a> CfgBuilder<'a> {
                 ..
             }) => {
                 if let Expr::Let(el) = cond.as_ref() {
+                    let el_l = compact_expr_snippet(&el.expr).to_ascii_lowercase();
+                    if el_l.contains("headers.get(\"authorization\")")
+                        || el_l.contains("headers.get(authorization)")
+                        || el_l.contains("headers.get(header::authorization)")
+                        || el_l.contains("headers.get(http::header::authorization)")
+                    {
+                        for v in collect_pat_idents(&el.pat) {
+                            self.inbound_auth_token_vars.insert(v);
+                        }
+                    }
                     cur = self.lower_expr(cur, &el.expr);
                 } else {
                     cur = self.lower_expr(cur, cond);
@@ -4554,6 +5011,36 @@ impl<'a> CfgBuilder<'a> {
                         },
                     );
                 }
+                // Detect untrusted integer cast directly to raw pointer inside `unsafe` (`WARD-INTTOPTR-319`)
+                if !self.is_test && matches!(&*ec.ty, Type::Ptr(_)) && self.in_unsafe {
+                    let inner_c = peel_parens_refs(&ec.expr);
+                    let inner_s = compact_expr_snippet(inner_c).to_ascii_lowercase();
+                    let is_ptr_or_ref_origin = matches!(inner_c, Expr::Reference(_) | Expr::Lit(_))
+                        || inner_s.contains("as_ptr(")
+                        || inner_s.contains("as_mut_ptr(")
+                        || inner_s.contains("null(")
+                        || inner_s.contains("null_mut(")
+                        || inner_s.contains("dangling(")
+                        || inner_s.contains("into_raw(")
+                        || inner_s.starts_with('&')
+                        || expr_single_ident(inner_c)
+                            .is_some_and(|id| self.raw_ptr_params.contains(&id));
+                    if !is_ptr_or_ref_origin {
+                        let cast_ids = collect_expr_idents(inner_c);
+                        if !cast_ids.is_empty() {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::UntrustedIntToRawPtrDereference,
+                                    sink_name: format!("integer-to-pointer cast `as {}`", type_to_compact_string(&ec.ty)),
+                                    arg_vars: cast_ids,
+                                    statically_safe_reason: None,
+                                    span: self.span_of(ec),
+                                },
+                            );
+                        }
+                    }
+                }
                 self.lower_expr(cur, &ec.expr)
             }
             Expr::Assign(ea) => {
@@ -4566,6 +5053,18 @@ impl<'a> CfgBuilder<'a> {
                         && rhs_txt == "false"
                     {
                         self.saw_validate_exp_false = Some((lhs_txt.clone(), self.span_of(ea)));
+                    }
+                    // Detect TLS 1.3 0-RTT early data enabled on server (`WARD-TLS13EARLY-310`)
+                    if lhs_txt.contains("server")
+                        && !lhs_txt.starts_with("self.")
+                        && !lhs_txt.contains("payload.")
+                        && ((lhs_txt.ends_with(".max_early_data_size")
+                            && (rhs_txt.contains("max")
+                                || expr_int_value(&ea.right).is_some_and(|n| n > 0)))
+                            || (lhs_txt.ends_with(".enable_early_data") && rhs_txt == "true"))
+                    {
+                        self.saw_tls13_early_data =
+                            Some((format!("{lhs_txt} = {rhs_txt}"), self.span_of(ea)));
                     }
                     // Detect JWT `validate_aud = false` / `aud = None` / `iss = None` (`WARD-JWTAUDISS-245`)
                     if (lhs_txt.ends_with(".validate_aud") && rhs_txt == "false")
@@ -5060,6 +5559,45 @@ impl<'a> CfgBuilder<'a> {
                                     span: self.span_of(f),
                                 },
                             );
+                        }
+                        // MCP Tool description Unicode Tag / bidi smuggling (`WARD-MCPUNICODE-292`) & dynamic poisoning (`WARD-MCPTOOLPOISON-147`)
+                        if matches!(struct_name.as_str(), "Tool" | "McpTool" | "ToolInfo")
+                            && matches!(fname.as_str(), "description" | "instructions")
+                        {
+                            if let Some(lit_str) = extract_str_lit_from_expr(&f.expr) {
+                                if let Some(hit) =
+                                    crate::mcp_config::detect_unicode_smuggling_in_text(&lit_str, false)
+                                {
+                                    self.push_stmt(
+                                        cur,
+                                        IrStmt::ConfigFinding {
+                                            rule: RuleId::McpConfigUnicodeTagSmuggling,
+                                            detail: format!(
+                                                "MCP `{struct_name}.{fname}` embeds covert Unicode {} (`{}`).",
+                                                hit.category, hit.first_codepoint
+                                            ),
+                                            witness: hit.witness,
+                                            span: self.span_of(f),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        // Kubernetes Container passing secrets in CLI `args` or `command` (`WARD-KUBESECRETCLI-315`)
+                        if struct_name == "Container" && matches!(fname.as_str(), "args" | "command") {
+                            if let Some(flag_hit) = detect_kube_cli_secret_arg(&f.expr) {
+                                self.push_stmt(
+                                    cur,
+                                    IrStmt::ConfigFinding {
+                                        rule: RuleId::KubeSecretExposedInContainerArgs,
+                                        detail: format!(
+                                            "Kubernetes `Container.{fname}` passes secret flag `{flag_hit}` on the process command line."
+                                        ),
+                                        witness: "Secrets passed in container CLI `args`/`command` are world-readable via `/proc/<pid>/cmdline` on the node.".into(),
+                                        span: self.span_of(f),
+                                    },
+                                );
+                            }
                         }
                         // MCP Tool dynamic description poisoning (`WARD-MCPTOOLPOISON-147`)
                         if matches!(struct_name.as_str(), "Tool" | "McpTool")
@@ -6350,6 +6888,439 @@ impl<'a> CfgBuilder<'a> {
                     .contains("stdlib::none")
             }) {
                 self.saw_script_sandbox_limit = true;
+            }
+            // === Phase 8 (WARD-282..WARD-320) Call-Level Rules ===
+            // 1. Scan credential-capable call arguments for hardcoded AI/LLM/agent platform API key literals (`WARD-AGENTKEY-286`)
+            if is_credential_capable_callee(&callee) {
+                for arg_expr in &ec.args {
+                    if let Expr::Lit(ExprLit {
+                        lit: Lit::Str(ls), ..
+                    }) = peel_parens_refs(arg_expr)
+                    {
+                        let raw_lit = ls.value();
+                        let stripped_lit = raw_lit
+                            .strip_prefix("Bearer ")
+                            .or_else(|| raw_lit.strip_prefix("bearer "))
+                            .unwrap_or(&raw_lit);
+                        if let Some(agent_provider) = detect_agent_platform_key_literal(stripped_lit)
+                        {
+                            let preview = safe_ascii_prefix(stripped_lit, 10);
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::HardcodedAgentPlatformKey,
+                                    detail: format!(
+                                        "Hardcoded {agent_provider} credential passed to `{callee}`."
+                                    ),
+                                    witness: format!(
+                                        "Literal `{preview}...` embedded in `{callee}` call."
+                                    ),
+                                    span: self.span_of(ls),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            // 2. Unbounded stdio/SSE JSON-RPC stream deserialization (`WARD-MCPRPCSIZE-288`)
+            if self.is_mcp_jsonrpc_ctx
+                && matches!(
+                    callee.as_str(),
+                    "serde_json::from_reader"
+                        | "serde_json::Deserializer::from_reader"
+                        | "Deserializer::from_reader"
+                )
+            {
+                if let Some(a0) = ec.args.first() {
+                    let a0_s = compact_expr_snippet(a0).to_ascii_lowercase();
+                    if (a0_s.contains("stdin") || a0_s.contains("reader") || a0_s.contains("stream"))
+                        && !a0_s.contains(".take(")
+                    {
+                        self.saw_unbounded_jsonrpc_read = Some((callee.clone(), span.clone()));
+                    }
+                }
+            }
+            // 3. AI agent / MCP tool subprocess spawn tracking (`WARD-AGENTSANDBOX-297`)
+            if (self.is_mcp_tool
+                || self.is_mcp_jsonrpc_handler
+                || self.fn_name.to_ascii_lowercase().starts_with("agent_tool_")
+                || self.fn_name.to_ascii_lowercase().contains("execute_agent_tool"))
+                && matches!(
+                    callee.as_str(),
+                    "Command::new"
+                        | "std::process::Command::new"
+                        | "tokio::process::Command::new"
+                        | "async_process::Command::new"
+                )
+            {
+                self.saw_agent_subprocess_spawn = Some((callee.clone(), span.clone()));
+            }
+            // 4. Unverified JWT payload deserialization (`WARD-JWTCLAIMS-299`) & valid signature verification tracking
+            if matches!(
+                callee.as_str(),
+                "jsonwebtoken::decode"
+                    | "jwt::VerifyWithKey::verify_with_key"
+                    | "jwt_simple::prelude::HS256Key::verify_token"
+                    | "jwt_simple::prelude::RS256PublicKey::verify_token"
+                    | "jwt_simple::prelude::Ed25519PublicKey::verify_token"
+            ) {
+                self.saw_jwt_sig_verify = true;
+            }
+            if matches!(
+                callee.as_str(),
+                "serde_json::from_slice" | "serde_json::from_str"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let ids = collect_expr_idents(a0);
+                    if ids.iter().any(|v| self.jwt_b64_decoded_vars.contains(v)) {
+                        self.saw_unverified_jwt_claims_decode =
+                            Some((format!("base64 JWT payload -> {callee}"), span.clone()));
+                    }
+                }
+            }
+            // 5. Fast unsalted digest or SHA-1/MD5 PBKDF2 on password (`WARD-PWFASTHASH-300`)
+            if matches!(
+                callee.as_str(),
+                "Md5::digest"
+                    | "md5::Md5::digest"
+                    | "md5::compute"
+                    | "Md4::digest"
+                    | "md4::Md4::digest"
+                    | "Sha1::digest"
+                    | "sha1::Sha1::digest"
+                    | "Sha256::digest"
+                    | "sha2::Sha256::digest"
+                    | "Sha384::digest"
+                    | "sha2::Sha384::digest"
+                    | "Sha512::digest"
+                    | "sha2::Sha512::digest"
+                    | "blake3::hash"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let arg_l = compact_expr_snippet(a0).to_ascii_lowercase();
+                    if is_explicit_password_expr(&arg_l) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::UnsaltedFastHashOnPassword,
+                                detail: format!(
+                                    "Password hashed directly with fast unsalted digest `{callee}({})`.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Single-pass fast digest enables multi-GH/s GPU password cracking.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 6. Predictable `env::temp_dir().join(...)` non-atomic file creation TOCTOU (`WARD-TMPTOCTOU-301`)
+            if matches!(
+                callee.as_str(),
+                "fs::write"
+                    | "std::fs::write"
+                    | "tokio::fs::write"
+                    | "File::create"
+                    | "std::fs::File::create"
+                    | "tokio::fs::File::create"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let a0_l = compact_expr_snippet(a0).to_ascii_lowercase();
+                    let inline_pred_tmp = (a0_l.contains("temp_dir().join(")
+                        || a0_l.contains("env::temp_dir().join("))
+                        && !a0_l.contains("uuid")
+                        && !a0_l.contains("rand");
+                    let tracked_pred_tmp = collect_expr_idents(a0)
+                        .iter()
+                        .any(|v| self.predictable_temp_path_vars.contains(v));
+                    if inline_pred_tmp || tracked_pred_tmp {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::TempFileNonAtomicCreationToctou,
+                                detail: format!(
+                                    "`{callee}({})` creates predictable temp file without `create_new(true)` or `NamedTempFile`.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Local attacker pre-creates a symlink at the predictable temp path to overwrite arbitrary files.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 7. `CStr::from_ptr` on null, nullable FFI return or unchecked safe/extern-C raw ptr (`WARD-CSTRPTR-304`)
+            if matches!(
+                callee.as_str(),
+                "CStr::from_ptr" | "std::ffi::CStr::from_ptr" | "core::ffi::CStr::from_ptr"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let a0_l = compact_expr_snippet(a0).to_ascii_lowercase();
+                    let is_null_lit = a0_l.contains("ptr::null(")
+                        || a0_l.contains("ptr::null_mut(")
+                        || a0_l.starts_with("0 as *");
+                    let is_nullable_call = expr_is_nullable_c_str_call(a0)
+                        || expr_single_ident(a0).is_some_and(|id| {
+                            self.nullable_c_str_ptrs.contains(&id)
+                                && !self.checked_nonnull_ptrs.contains(&id)
+                        });
+                    let is_unchecked_ffi_boundary = self.is_extern_c
+                        && expr_single_ident(a0).is_some_and(|id| {
+                            self.raw_ptr_params.contains(&id)
+                                && !self.checked_nonnull_ptrs.contains(&id)
+                        });
+                    if is_null_lit || is_nullable_call || is_unchecked_ffi_boundary {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::CStrFromPtrUnboundedOrNullUb,
+                                detail: format!(
+                                    "`{callee}({})` dereferences nullable or unvalidated C pointer without `.is_null()` check.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Null or unterminated C string pointer passed to `CStr::from_ptr` causes immediate UB.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 8. `slice::from_raw_parts_mut` on null, unaligned cast or unchecked safe/extern-C raw ptr (`WARD-RAWPARTSMUT-305`)
+            if matches!(
+                callee.as_str(),
+                "slice::from_raw_parts_mut"
+                    | "std::slice::from_raw_parts_mut"
+                    | "core::slice::from_raw_parts_mut"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let a0_l = compact_expr_snippet(a0).to_ascii_lowercase();
+                    let is_null_lit = a0_l.contains("ptr::null_mut(")
+                        || a0_l.contains("ptr::null(")
+                        || a0_l.starts_with("0 as *");
+                    let is_unchecked_boundary = self.is_extern_c
+                        && expr_single_ident(a0).is_some_and(|id| {
+                            self.raw_ptr_params.contains(&id)
+                                && !self.checked_nonnull_ptrs.contains(&id)
+                        });
+                    let is_unaligned_byte_cast = expr_is_unaligned_wide_ptr_cast(a0);
+                    if is_null_lit || is_unchecked_boundary || is_unaligned_byte_cast {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::FromRawPartsMutNullOrUnalignedUb,
+                                detail: format!(
+                                    "`{callee}({})` constructs mutable slice from null, unguarded FFI or misaligned pointer.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Null or misaligned `*mut T` in `slice::from_raw_parts_mut` violates Rust slice invariants (instant UB).".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 9. `CorsLayer::very_permissive()` (`WARD-CORSMIRROR-306`)
+            if !matches!(self.fn_name.as_str(), "permissive" | "very_permissive")
+                && matches!(
+                    callee.as_str(),
+                    "CorsLayer::very_permissive" | "tower_http::cors::CorsLayer::very_permissive"
+                )
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::CorsOriginReflectionWithCredentials,
+                        detail: format!("`{callee}()` mirrors the caller's `Origin` header and enables `Access-Control-Allow-Credentials: true`."),
+                        witness: "Any malicious website can perform credentialed cross-origin requests and read private responses.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 10. Unbounded `tokio::task::spawn_blocking` inside async handler loop (`WARD-TOKIOBLOCKING-311`)
+            if self.is_handler_like
+                && self.in_loop
+                && !self.saw_semaphore_or_joinset
+                && matches!(
+                    callee.as_str(),
+                    "tokio::task::spawn_blocking" | "task::spawn_blocking" | "spawn_blocking"
+                )
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::UnboundedSpawnBlockingInLoop,
+                        detail: format!("`{callee}` spawned inside request handler loop without a `Semaphore` concurrency bound."),
+                        witness: "Single large request spawns hundreds of blocking tasks and starves Tokio's blocking thread pool.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 11. Direct AWS IMDSv1 `http://169.254.169.254/latest/meta-data` call (`WARD-IMDSV1-314`)
+            if matches!(callee.as_str(), "reqwest::get" | "ureq::get") {
+                if let Some(a0) = ec.args.first() {
+                    if let Some(lit_u) = extract_str_lit_from_expr(a0) {
+                        let ul = lit_u.to_ascii_lowercase();
+                        if ul.starts_with("http://169.254.169.254/latest/meta-data")
+                            || ul.starts_with("http://169.254.169.254/latest/user-data")
+                        {
+                            self.saw_imdsv1_fetch = Some((lit_u, span.clone()));
+                        }
+                    }
+                }
+            }
+            // 12. Tonic gRPC `Endpoint::from_static("http://remote...")` cleartext remote channel (`WARD-GRPCTLS-316`)
+            if matches!(
+                callee.as_str(),
+                "Endpoint::from_static"
+                    | "tonic::transport::Endpoint::from_static"
+                    | "Channel::from_static"
+                    | "tonic::transport::Channel::from_static"
+                    | "Endpoint::from_shared"
+                    | "tonic::transport::Endpoint::from_shared"
+                    | "Channel::from_shared"
+                    | "tonic::transport::Channel::from_shared"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    if let Some(lit_u) = extract_str_lit_from_expr(a0) {
+                        if is_cleartext_remote_grpc_endpoint(&lit_u) {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::TonicClientCleartextRemoteEndpoint,
+                                    detail: format!(
+                                        "`{callee}(\"{lit_u}\")` connects to remote gRPC host over unencrypted HTTP/2."
+                                    ),
+                                    witness: "Cleartext gRPC channel exposes protobuf messages and `authorization` metadata in transit.".into(),
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            // 13. Cross-allocator mismatch: `libc::malloc`/`strdup` freed via `Box::from_raw` / `Vec::from_raw_parts` / `String::from_raw_parts` (`WARD-ALLOCMISMATCH-320`)
+            if matches!(
+                callee.as_str(),
+                "Box::from_raw"
+                    | "std::boxed::Box::from_raw"
+                    | "Vec::from_raw_parts"
+                    | "std::vec::Vec::from_raw_parts"
+                    | "String::from_raw_parts"
+                    | "std::string::String::from_raw_parts"
+                    | "Arc::from_raw"
+                    | "std::sync::Arc::from_raw"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let is_inline_c = expr_is_c_allocator_call(a0);
+                    let is_tracked_c = expr_single_ident(peel_casts_and_parens(a0))
+                        .is_some_and(|id| self.c_malloc_ptrs.contains(&id));
+                    if is_inline_c || is_tracked_c {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::FfiCAllocatorFreedByRustBoxOrVec,
+                                detail: format!(
+                                    "`{callee}({})` transfers a C `libc::malloc`/`strdup` pointer into Rust's `GlobalAlloc`.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Deallocating C `malloc` memory via Rust's global allocator (`jemalloc`/`mimalloc`/size-classed free) causes heap corruption UB.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 14. Prompt template format-string injection (`WARD-PROMPTFMT-287`) & Bincode/XML/YAML bombs (`WARD-307`, `WARD-308`)
+            if matches!(
+                callee.as_str(),
+                "strfmt::strfmt"
+                    | "strfmt"
+                    | "PromptTemplate::new"
+                    | "PromptTemplate::from_template"
+                    | "ChatPromptTemplate::from_template"
+                    | "langchain_rust::prompt::PromptTemplate::new"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    if !expr_is_string_literal(a0) {
+                        let ids = collect_expr_idents(a0);
+                        if !ids.is_empty() {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::PromptTemplateFormatInjection,
+                                    sink_name: callee.clone(),
+                                    arg_vars: ids,
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "bincode::deserialize"
+                    | "bincode::deserialize_from"
+                    | "bincode::decode_from_slice"
+                    | "bincode::serde::decode_from_slice"
+                    | "bincode::decode_from_std_read"
+                    | "bincode::serde::decode_from_std_read"
+            ) {
+                let has_limit = ec
+                    .args
+                    .get(1)
+                    .is_some_and(|cfg_arg| compact_expr_snippet(cfg_arg).contains("with_limit"));
+                if !has_limit {
+                    if let Some(a0) = ec.args.first() {
+                        let ids = collect_expr_idents(a0);
+                        if !ids.is_empty() {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::BincodeLengthPrefixAllocBomb,
+                                    sink_name: callee.clone(),
+                                    arg_vars: ids,
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            if matches!(
+                callee.as_str(),
+                "serde_yaml::from_reader"
+                    | "serde_yaml::from_slice"
+                    | "serde_yaml::from_str"
+                    | "serde_yml::from_reader"
+                    | "serde_yml::from_slice"
+                    | "yaml_rust::YamlLoader::load_from_str"
+                    | "yaml_rust2::YamlLoader::load_from_str"
+                    | "xmltree::Element::parse"
+                    | "quick_xml::de::from_reader"
+                    | "quick_xml::de::from_str"
+                    | "serde_xml_rs::from_reader"
+            ) {
+                if let Some(a0) = ec.args.first() {
+                    let a0_s = compact_expr_snippet(a0);
+                    if !expr_is_string_literal(a0) && !a0_s.contains(".take(") {
+                        let ids = collect_expr_idents(a0);
+                        if !ids.is_empty() {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::XmlOrYamlEntityAndAliasBomb,
+                                    sink_name: callee.clone(),
+                                    arg_vars: ids,
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
             }
             // Consume any `ManuallyDrop` variable moved into a function call (`WARD-MANDROP-271`)
             if !callee.contains("ManuallyDrop::") {
@@ -7674,11 +8645,32 @@ impl<'a> CfgBuilder<'a> {
                         IrStmt::Sink {
                             rule: RuleId::UnsafeNumericTruncation,
                             sink_name: format!("{callee}(narrowed cast)"),
-                            arg_vars: size_ids,
+                            arg_vars: size_ids.clone(),
                             statically_safe_reason: None,
                             span: span.clone(),
                         },
                     );
+                }
+                // Detect `u64 as usize` / `u64 as u32` wire/file length truncation before allocation (`WARD-LENCAST-303`)
+                let u64_src = extract_u64_narrowing_cast_source(size_arg, &self.u64_len_vars)
+                    .or_else(|| {
+                        size_ids
+                            .iter()
+                            .find_map(|v| self.u64_truncated_vars.get(v).cloned())
+                    });
+                if let Some(orig_u64) = u64_src {
+                    if !self.range_bounded_vars.contains(&orig_u64) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::U64ToUsizeOrU32AllocTruncation,
+                                sink_name: format!("{callee}(u64 length cast)"),
+                                arg_vars: vec![orig_u64],
+                                statically_safe_reason: None,
+                                span: span.clone(),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -8121,6 +9113,62 @@ impl<'a> CfgBuilder<'a> {
                             },
                         );
                     }
+                    // Phase 8: MCP JSON-RPC `tools/call` arguments reaching Command/FS/SSRF/SQL (`WARD-282..285`)
+                    if self.is_mcp_jsonrpc_handler
+                        || arg_ids.iter().any(|v| self.mcp_jsonrpc_vars.contains(v))
+                    {
+                        if spec.rule == RuleId::CommandInjection {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToCommand,
+                                    sink_name: format!("MCP tools/call -> {callee}"),
+                                    arg_vars: arg_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if spec.rule == RuleId::PathTraversal {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToFsTraversal,
+                                    sink_name: format!("MCP tools/call -> {callee}"),
+                                    arg_vars: arg_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if spec.rule == RuleId::Ssrf {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToSsrf,
+                                    sink_name: format!("MCP tools/call -> {callee}"),
+                                    arg_vars: arg_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if matches!(
+                            spec.rule,
+                            RuleId::SqlInjection
+                                | RuleId::SeaOrmRawExprInjection
+                                | RuleId::DynamicSqlWhereFormat
+                                | RuleId::DynamicSqlTableOrColumnFormat
+                        ) {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToSql,
+                                    sink_name: format!("MCP tools/call -> {callee}"),
+                                    arg_vars: arg_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
                     // Symlink follow before filesystem mutation (`WARD-SYMLINK-099`)
                     if !self.is_test
                         && !self.saw_symlink_check
@@ -8175,12 +9223,25 @@ impl<'a> CfgBuilder<'a> {
                         },
                     );
                 } else {
+                    let redirect_ids = collect_expr_idents(first_arg);
+                    if redirect_ids.iter().any(|v| self.forwarded_host_vars.contains(v)) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::ForwardedHostHeaderUrlPoisoning,
+                                sink_name: format!("X-Forwarded-Host -> {callee}"),
+                                arg_vars: redirect_ids.clone(),
+                                statically_safe_reason: None,
+                                span: span.clone(),
+                            },
+                        );
+                    }
                     self.push_stmt(
                         cur,
                         IrStmt::Sink {
                             rule: RuleId::OpenRedirect,
                             sink_name: callee.clone(),
-                            arg_vars: collect_expr_idents(first_arg),
+                            arg_vars: redirect_ids,
                             statically_safe_reason: None,
                             span,
                         },
@@ -9949,6 +11010,20 @@ impl<'a> CfgBuilder<'a> {
                         },
                     );
                 }
+                if self.is_mcp_jsonrpc_handler
+                    || arg_ids.iter().any(|v| self.mcp_jsonrpc_vars.contains(v))
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::McpJsonRpcArgsToFsTraversal,
+                            sink_name: format!("MCP tools/call -> PathBuf::{method}"),
+                            arg_vars: arg_ids.clone(),
+                            statically_safe_reason: None,
+                            span: span.clone(),
+                        },
+                    );
+                }
                 self.push_stmt(
                     cur,
                     IrStmt::Sink {
@@ -10691,6 +11766,385 @@ impl<'a> CfgBuilder<'a> {
             {
                 self.saw_agent_tenant_scope = true;
             }
+            // === Phase 8 (WARD-282..WARD-320) Method-Level Rules ===
+            // 25. Hardcoded AI/LLM/Agent platform API keys passed to `.env(...)`, `.bearer_auth(...)`, `.header(...)`, `.api_key(...)` (`WARD-AGENTKEY-286`)
+            if is_credential_capable_method(&method) {
+                for arg_expr in &emc.args {
+                    if let Expr::Lit(ExprLit {
+                        lit: Lit::Str(ls), ..
+                    }) = peel_parens_refs(arg_expr)
+                    {
+                        let raw_lit = ls.value();
+                        let stripped_lit = raw_lit
+                            .strip_prefix("Bearer ")
+                            .or_else(|| raw_lit.strip_prefix("bearer "))
+                            .unwrap_or(&raw_lit);
+                        if let Some(agent_provider) = detect_agent_platform_key_literal(stripped_lit)
+                        {
+                            let preview = safe_ascii_prefix(stripped_lit, 10);
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::HardcodedAgentPlatformKey,
+                                    detail: format!(
+                                        "Hardcoded {agent_provider} credential passed to `.{method}()`."
+                                    ),
+                                    witness: format!(
+                                        "Literal `{preview}...` embedded in `.{method}()` call."
+                                    ),
+                                    span: self.span_of(ls),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            // 26. Unbounded stdio/SSE JSON-RPC stream `.read_line` / `.read_until` (`WARD-MCPRPCSIZE-288`)
+            if self.is_mcp_jsonrpc_ctx {
+                if method == "take" {
+                    self.saw_jsonrpc_frame_cap = true;
+                }
+                if matches!(method.as_str(), "read_line" | "read_until" | "next_line")
+                    && !recv_lower.contains(".take(")
+                {
+                    self.saw_unbounded_jsonrpc_read =
+                        Some((format!("{}.{method}()", compact_expr_snippet(&emc.receiver)), span.clone()));
+                }
+            }
+            // 27. MCP `sampling/createMessage` unvalidated prompt forwarded to LLM completion (`WARD-MCPSAMPLING-295`)
+            if self.is_mcp_sampling_handler
+                && !self.saw_human_approval
+                && matches!(
+                    method.as_str(),
+                    "prompt" | "chat" | "complete" | "send_message" | "create_message" | "generate"
+                )
+                && !arg_vars.is_empty()
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::Sink {
+                        rule: RuleId::McpSamplingUnvalidatedPrompt,
+                        sink_name: format!("LLM .{method}()"),
+                        arg_vars: arg_vars.clone(),
+                        statically_safe_reason: None,
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 28. MCP token passthrough confused-deputy: inbound client `Authorization` forwarded upstream (`WARD-MCPOAUTH-296`)
+            if (self.is_mcp_tool
+                || self.is_mcp_resource_handler
+                || self.is_mcp_jsonrpc_handler
+                || self.is_mcp_jsonrpc_ctx)
+                && ((method == "bearer_auth"
+                    && arg_vars.iter().any(|v| self.inbound_auth_token_vars.contains(v)))
+                    || (method == "header"
+                        && emc.args.len() >= 2
+                        && compact_expr_snippet(&emc.args[0])
+                            .to_ascii_lowercase()
+                            .contains("authorization")
+                        && collect_expr_idents(&emc.args[1])
+                            .iter()
+                            .any(|v| self.inbound_auth_token_vars.contains(v))))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::McpTokenPassthroughConfusedDeputy,
+                        detail: format!(
+                            "MCP handler `{}` forwards inbound client `Authorization` token directly to upstream `.{method}()`.",
+                            self.fn_name
+                        ),
+                        witness: "Upstream third-party API receives client's raw bearer token, enabling cross-service confused-deputy impersonation.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 29. Track `.env_clear()` on `Command` builders (`WARD-AGENTSANDBOX-297`)
+            if method == "env_clear" {
+                self.saw_cmd_env_clear = true;
+            }
+            // 30. Native TLS / QUIC / SMTP skip certificate/hostname verification (`WARD-TLSCLIENT-298`)
+            if (matches!(
+                method.as_str(),
+                "disable_verification"
+                    | "dangerous_accept_invalid_certs"
+                    | "dangerous_accept_invalid_hostnames"
+                    | "accept_invalid_certs"
+                    | "accept_invalid_hostnames"
+            ) && arg0_l == "true")
+                || (method == "set_certificate_verifier"
+                    && (arg0_l.contains("skipserver")
+                        || arg0_l.contains("nocertificate")
+                        || arg0_l.contains("insecure")))
+                || (method == "ssl_options"
+                    && (arg0_l.contains("danger_accept_invalid_certs")
+                        || arg0_l.contains("danger_accept_invalid_hosts")))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::NativeTlsAndQuicSkipVerify,
+                        detail: format!(
+                            "`.{method}({})` disables TLS/QUIC/SMTP peer certificate or hostname verification.",
+                            emc.args.first().map(compact_expr_snippet).unwrap_or_default()
+                        ),
+                        witness: "Active network MitM can intercept or modify TLS/QUIC/SMTP traffic using any self-signed certificate.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 31. `jwt_compact::UntrustedToken::deserialize_claims_unchecked` (`WARD-JWTCLAIMS-299`)
+            if method == "deserialize_claims_unchecked" {
+                self.saw_unverified_jwt_claims_decode =
+                    Some((".deserialize_claims_unchecked()".into(), span.clone()));
+            }
+            if matches!(method.as_str(), "validate" | "verify" | "verify_token")
+                && (recv_lower.contains("jwt")
+                    || recv_lower.contains("validator")
+                    || recv_lower.contains("key")
+                    || recv_lower.contains("alg"))
+            {
+                self.saw_jwt_sig_verify = true;
+            }
+            // 32. Track `OpenOptions::create_new(true)` clearing predictable temp TOCTOU (`WARD-TMPTOCTOU-301`)
+            if method == "create_new" && arg0_l == "true" {
+                self.predictable_temp_path_vars.clear();
+            }
+            // 33. Unbounded stream `.read_to_end` / `.read_to_string` or `BodyExt::collect` in handlers (`WARD-READTOEND-302`)
+            if self.is_handler_like
+                && matches!(method.as_str(), "read_to_end" | "read_to_string")
+                && !recv_lower.contains(".take(")
+                && (recv_vars.iter().any(|v| self.network_stream_vars.contains(v))
+                    || recv_lower.contains("tcpstream")
+                    || recv_lower.contains("unixstream")
+                    || recv_lower.contains("tlsstream")
+                    || recv_lower.contains("incoming"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::UnboundedStreamReadToEndDos,
+                        detail: format!(
+                            "Handler `{}` calls unbounded `.{method}()` on network/request stream `{}` without `.take(MAX_BYTES)`.",
+                            self.fn_name,
+                            compact_expr_snippet(&emc.receiver)
+                        ),
+                        witness: "Multi-gigabyte network stream grows buffer until process OOM abort.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if self.is_handler_like
+                && method == "collect"
+                && emc.args.is_empty()
+                && recv_vars.iter().any(|v| self.network_stream_vars.contains(v))
+                && !recv_lower.contains("limited::new")
+                && !self.saw_explicit_body_limit_layer
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::UnboundedStreamReadToEndDos,
+                        detail: format!(
+                            "Handler `{}` collects raw `Incoming`/`Body` `{}` into memory without `http_body_util::Limited`.",
+                            self.fn_name,
+                            compact_expr_snippet(&emc.receiver)
+                        ),
+                        witness: "Unbounded streaming HTTP body exhausts server RAM in a single request.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 34. CORS `AllowOrigin::mirror_request()` / `predicate(|_, _| true)` or reverse-order `.allow_credentials(true).allow_origin(Any)` (`WARD-CORSMIRROR-306`)
+            if !matches!(self.fn_name.as_str(), "permissive" | "very_permissive")
+                && method == "allow_credentials"
+                && arg0_l == "true"
+                && (recv_lower.contains("mirror_request")
+                    || (recv_lower.contains("alloworigin::predicate")
+                        && recv_lower.contains("true")))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::CorsOriginReflectionWithCredentials,
+                        detail: "CORS reflects caller `Origin` (`mirror_request` / unconditional `predicate`) with `allow_credentials(true)`.".into(),
+                        witness: "Arbitrary attacker origin receives `Access-Control-Allow-Origin: <evil>` + `Access-Control-Allow-Credentials: true`.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if !matches!(self.fn_name.as_str(), "permissive" | "very_permissive")
+                && method == "allow_origin"
+                && recv_lower.contains("allow_credentials(true)")
+                && (arg0_l == "any"
+                    || arg0_l.ends_with("::any")
+                    || arg0_l.contains("mirror_request")
+                    || (arg0_l.contains("predicate") && arg0_l.contains("true")))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::CorsOriginReflectionWithCredentials,
+                        detail: format!(
+                            "CORS `.allow_credentials(true).allow_origin({})` permits arbitrary credentialed cross-origin requests.",
+                            emc.args.first().map(compact_expr_snippet).unwrap_or_default()
+                        ),
+                        witness: "Any external origin can issue authenticated cross-site requests and read responses.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 35. HKDF domain-separation `info` collision across multiple `.expand(info, okm)` calls (`WARD-HKDFEMPTY-309`)
+            if method == "expand" && emc.args.len() >= 2 {
+                let is_hkdf = recv_lower.contains("hkdf")
+                    || recv_lower.contains("prk")
+                    || recv_vars.iter().any(|v| {
+                        let vl = v.to_ascii_lowercase();
+                        vl.contains("hkdf")
+                            || vl.contains("prk")
+                            || self.var_types.get(v).is_some_and(|t| {
+                                let tl = t.to_ascii_lowercase();
+                                tl.contains("hkdf") || tl.contains("prk")
+                            })
+                    });
+                if is_hkdf {
+                    if let Some(info_label) = extract_const_hkdf_info_label(&emc.args[0]) {
+                        let recv_key = compact_expr_snippet(&emc.receiver);
+                        if !self
+                            .hkdf_expand_labels
+                            .insert((recv_key.clone(), info_label.clone()))
+                        {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::ConfigFinding {
+                                    rule: RuleId::HkdfDomainSeparationCollision,
+                                    detail: format!(
+                                        "HKDF `{recv_key}.expand({info_label}, ...)` reuses identical `info` context label across multiple subkey derivations."
+                                    ),
+                                    witness: "Identical `(PRK, info)` inputs derive identical output key material for distinct cryptographic keys.".into(),
+                                    span: span.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            // 36. Track TLS 1.3 early-data anti-replay check (`WARD-TLS13EARLY-310`) & IMDSv2 token header (`WARD-IMDSV1-314`)
+            if method.contains("anti_replay") || method.contains("strike_register") || method.contains("check_replay") {
+                self.saw_early_data_replay_guard = true;
+            }
+            if method == "header"
+                && arg0_l.contains("x-aws-ec2-metadata-token")
+            {
+                self.saw_imdsv2_token = true;
+            }
+            // 37. Security/audit channel `.try_send(...).ok()` silent drop (`WARD-AUDITDROP-312`)
+            if method == "ok" && emc.args.is_empty() && expr_is_audit_channel_send(&emc.receiver) {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::SecurityAuditChannelSilentDrop,
+                        detail: format!(
+                            "Security/audit event `{}.ok()` silently discards channel send failure.",
+                            compact_expr_snippet(&emc.receiver)
+                        ),
+                        witness: "Audit channel saturation drops security records silently without backpressure or alerting.".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            // 38. AWS STS `assume_role().role_arn(tainted).send()` missing `.external_id(...)` (`WARD-STSCONFUSED-313`)
+            if method == "role_arn"
+                && (recv_lower.contains("assume_role") || recv_lower.contains("sts"))
+                && !emc.args.is_empty()
+                && !expr_is_string_literal(&emc.args[0])
+                && !recv_lower.contains(".external_id(")
+            {
+                // Check if `.external_id(` is chained later? Defer if chained, or check on `.send()`!
+            }
+            if method == "send"
+                && recv_lower.contains("assume_role")
+                && recv_lower.contains(".role_arn(")
+                && !recv_lower.contains(".external_id(")
+            {
+                if let Some(arn_ids) = extract_chained_role_arn_idents(&emc.receiver) {
+                    if !arn_ids.is_empty() {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::Sink {
+                                rule: RuleId::AwsStsAssumeRoleMissingExternalId,
+                                sink_name: "sts.assume_role().send()".into(),
+                                arg_vars: arn_ids,
+                                statically_safe_reason: None,
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 39. HTTP/2 unbounded `max_concurrent_streams(None | u32::MAX)` or excessive `max_frame_size` (`WARD-HTTP2LIMIT-317`)
+            if matches!(
+                method.as_str(),
+                "http2_max_concurrent_streams" | "max_concurrent_streams"
+            ) && (arg0_l == "none"
+                || arg0_l.contains("u32::max")
+                || arg0_l.contains("usize::max"))
+            {
+                self.push_stmt(
+                    cur,
+                    IrStmt::ConfigFinding {
+                        rule: RuleId::Http2UnboundedStreamsOrWindowSize,
+                        detail: format!(
+                            "HTTP/2 `.{method}({})` removes concurrent stream cap (Rapid Reset / stream multiplexing DoS).",
+                            emc.args.first().map(compact_expr_snippet).unwrap_or_default()
+                        ),
+                        witness: "Single HTTP/2 client can open unlimited concurrent streams on one TCP connection (CVE-2023-44487).".into(),
+                        span: span.clone(),
+                    },
+                );
+            }
+            if matches!(method.as_str(), "http2_max_frame_size" | "max_frame_size") {
+                if let Some(a0) = emc.args.first() {
+                    if expr_int_value(a0).is_some_and(|n| n > 4 * 1024 * 1024) {
+                        self.push_stmt(
+                            cur,
+                            IrStmt::ConfigFinding {
+                                rule: RuleId::Http2UnboundedStreamsOrWindowSize,
+                                detail: format!(
+                                    "HTTP/2 `.{method}({})` configures frame size > 4 MiB.",
+                                    compact_expr_snippet(a0)
+                                ),
+                                witness: "Oversized HTTP/2 frame buffer allocation amplifies per-connection memory exhaustion.".into(),
+                                span: span.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            // 40. Prompt template `.render_str(&tainted, ...)` (`WARD-PROMPTFMT-287`)
+            if matches!(method.as_str(), "render_str" | "from_template")
+                && !emc.args.is_empty()
+                && !expr_is_string_literal(&emc.args[0])
+                && (recv_lower.contains("prompt")
+                    || self.fn_name.to_ascii_lowercase().contains("prompt")
+                    || self.fn_name.to_ascii_lowercase().contains("agent")
+                    || self.fn_name.to_ascii_lowercase().contains("llm"))
+            {
+                let ids = collect_expr_idents(&emc.args[0]);
+                if !ids.is_empty() {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::PromptTemplateFormatInjection,
+                            sink_name: format!(".{method}()"),
+                            arg_vars: ids,
+                            statically_safe_reason: None,
+                            span: span.clone(),
+                        },
+                    );
+                }
+            }
         }
 
         // Redis `cmd("EVAL").arg(tainted)` Lua injection (`WARD-REDISEVAL-209`) & `pipe.cmd(tainted)` (`WARD-REDISRESP-210`)
@@ -10964,11 +12418,66 @@ impl<'a> CfgBuilder<'a> {
                             IrStmt::Sink {
                                 rule: RuleId::McpResourceReadUnvalidatedUri,
                                 sink_name: format!("MCP read_resource -> .{method}()"),
-                                arg_vars: target_ids,
+                                arg_vars: target_ids.clone(),
                                 statically_safe_reason: None,
-                                span,
+                                span: span.clone(),
                             },
                         );
+                    }
+                    if self.is_mcp_jsonrpc_handler
+                        || target_ids.iter().any(|v| self.mcp_jsonrpc_vars.contains(v))
+                    {
+                        if spec.rule == RuleId::CommandInjection {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToCommand,
+                                    sink_name: format!("MCP tools/call -> .{method}()"),
+                                    arg_vars: target_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if spec.rule == RuleId::PathTraversal {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToFsTraversal,
+                                    sink_name: format!("MCP tools/call -> .{method}()"),
+                                    arg_vars: target_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if spec.rule == RuleId::Ssrf {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToSsrf,
+                                    sink_name: format!("MCP tools/call -> .{method}()"),
+                                    arg_vars: target_ids.clone(),
+                                    statically_safe_reason: None,
+                                    span: span.clone(),
+                                },
+                            );
+                        } else if matches!(
+                            spec.rule,
+                            RuleId::SqlInjection
+                                | RuleId::SeaOrmRawExprInjection
+                                | RuleId::DynamicSqlWhereFormat
+                                | RuleId::DynamicSqlTableOrColumnFormat
+                        ) {
+                            self.push_stmt(
+                                cur,
+                                IrStmt::Sink {
+                                    rule: RuleId::McpJsonRpcArgsToSql,
+                                    sink_name: format!("MCP tools/call -> .{method}()"),
+                                    arg_vars: target_ids,
+                                    statically_safe_reason: None,
+                                    span,
+                                },
+                            );
+                        }
                     }
                 }
                 return cur;
@@ -11014,6 +12523,20 @@ impl<'a> CfgBuilder<'a> {
                         IrStmt::Sink {
                             rule: RuleId::McpToolCommandInjection,
                             sink_name: format!("MCP tool -> Command::shell.{method}()"),
+                            arg_vars: ids.clone(),
+                            statically_safe_reason: None,
+                            span: span.clone(),
+                        },
+                    );
+                }
+                if self.is_mcp_jsonrpc_handler
+                    || ids.iter().any(|v| self.mcp_jsonrpc_vars.contains(v))
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::McpJsonRpcArgsToCommand,
+                            sink_name: format!("MCP tools/call -> Command::shell.{method}()"),
                             arg_vars: ids,
                             statically_safe_reason: None,
                             span,
@@ -11112,6 +12635,20 @@ impl<'a> CfgBuilder<'a> {
                         IrStmt::Sink {
                             rule: RuleId::AgentFetcherSsrf,
                             sink_name: format!("Agent fetcher HttpClient::{method}()"),
+                            arg_vars: ids.clone(),
+                            statically_safe_reason: None,
+                            span: span.clone(),
+                        },
+                    );
+                }
+                if self.is_mcp_jsonrpc_handler
+                    || ids.iter().any(|v| self.mcp_jsonrpc_vars.contains(v))
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::McpJsonRpcArgsToSsrf,
+                            sink_name: format!("MCP tools/call -> HttpClient::{method}()"),
                             arg_vars: ids,
                             statically_safe_reason: None,
                             span,
@@ -11555,6 +13092,20 @@ impl<'a> CfgBuilder<'a> {
                             rule: RuleId::HostHeaderInjection,
                             detail: "Untrusted HTTP `Host` header interpolated into absolute URL via `format!(...)`.".into(),
                             witness: "Forged `Host: evil.example` poisons password-reset or callback URLs.".into(),
+                            span: self.span_of(mac),
+                        },
+                    );
+                }
+                if (lower.starts_with("https://") || lower.starts_with("http://"))
+                    && vars.iter().any(|v| self.forwarded_host_vars.contains(v))
+                {
+                    self.push_stmt(
+                        cur,
+                        IrStmt::Sink {
+                            rule: RuleId::ForwardedHostHeaderUrlPoisoning,
+                            sink_name: "format!(X-Forwarded-Host URL)".into(),
+                            arg_vars: vars.clone(),
+                            statically_safe_reason: None,
                             span: self.span_of(mac),
                         },
                     );
@@ -12748,6 +14299,14 @@ fn infer_checked_call_guard(
 }
 
 fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, Option<String>) {
+    infer_expr_sanitization_with_lower(expr, None, registry)
+}
+
+fn infer_expr_sanitization_with_lower(
+    expr: &Expr,
+    precomputed_lower: Option<&str>,
+    registry: &RuleRegistry,
+) -> (TaintMask, Option<String>) {
     // Fast-path: bare numeric/bool/char/byte literals and unit `()` never match sanitizer calls
     match expr {
         Expr::Lit(ExprLit {
@@ -12819,7 +14378,14 @@ fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, 
             }
         }
     }
-    let txt = compact_expr_snippet(expr).to_ascii_lowercase();
+    let owned_txt;
+    let txt: &str = match precomputed_lower {
+        Some(s) => s,
+        None => {
+            owned_txt = compact_expr_snippet(expr).to_ascii_lowercase();
+            &owned_txt
+        }
+    };
     // Server-configured framework state/limits (`req.rocket().state::<T>()`, `req.limits().get(...)`,
     // `.app_data::<T>()`, `.extensions().get::<T>()`) originate from server configuration/middleware,
     // never attacker-supplied HTTP input.
@@ -12843,7 +14409,7 @@ fn infer_expr_sanitization(expr: &Expr, registry: &RuleRegistry) -> (TaintMask, 
             Some("newly constructed empty container".into()),
         );
     }
-    let (mut mask, mut reason) = registry.match_sanitizer(&txt);
+    let (mut mask, mut reason) = registry.match_sanitizer(txt);
     // Avoid over-sanitizing when an untrusted fallback is provided to `.unwrap_or(tainted)` / `.unwrap_or_else(|| tainted)`
     if !mask.is_empty() && expr_has_tainted_fallback_arg(expr) {
         mask = TaintMask::EMPTY;
@@ -14606,6 +16172,32 @@ fn compact_expr_snippet(expr: &Expr) -> String {
             self.visit_expr(&i.index);
             self.0.push(']');
         }
+        fn visit_block(&mut self, i: &'ast syn::Block) {
+            let last_idx = i.stmts.len().saturating_sub(1);
+            for (idx, stmt) in i.stmts.iter().enumerate() {
+                if self.0.len() >= 128 && idx < last_idx {
+                    continue;
+                }
+                self.visit_stmt(stmt);
+            }
+        }
+        fn visit_expr_match(&mut self, i: &'ast syn::ExprMatch) {
+            self.visit_expr(&i.expr);
+            for arm in &i.arms {
+                if self.0.len() >= 128 {
+                    break;
+                }
+                self.visit_arm(arm);
+            }
+        }
+        fn visit_expr_array(&mut self, i: &'ast syn::ExprArray) {
+            for elem in &i.elems {
+                if self.0.len() >= 128 {
+                    break;
+                }
+                self.visit_expr(elem);
+            }
+        }
     }
     let mut v = SnippetVisitor(String::with_capacity(64));
     v.visit_expr(expr);
@@ -15947,6 +17539,10 @@ fn infer_typed_parse_sanitization(pat: &Pat, rhs: &Expr) -> Option<(TaintMask, S
 
 fn expr_uses_ct_eq(expr: &Expr) -> bool {
     let txt = compact_expr_snippet(expr).to_ascii_lowercase();
+    expr_uses_ct_eq_lower(&txt)
+}
+
+fn expr_uses_ct_eq_lower(txt: &str) -> bool {
     txt.contains(".ct_eq(")
         || txt.contains("constanttimeeq::ct_eq(")
         || txt.contains("verify_slices_are_equal(")
@@ -17693,6 +19289,10 @@ fn expr_is_float_expr(expr: &Expr, known_float_vars: &HashSet<String>) -> bool {
 
 fn is_non_crypto_rng_init(expr: &Expr) -> bool {
     let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    is_non_crypto_rng_init_lower(&s)
+}
+
+fn is_non_crypto_rng_init_lower(s: &str) -> bool {
     s.contains("thread_rng(")
         || s.contains("rand::rng(")
         || s.contains("smallrng::")
@@ -17948,6 +19548,10 @@ fn extract_inline_asm_runtime_vars(tokens: &proc_macro2::TokenStream) -> Vec<Str
 
 fn is_ebpf_map_lookup_expr(expr: &Expr) -> bool {
     let s = compact_expr_snippet(expr).to_ascii_lowercase();
+    is_ebpf_map_lookup_lower(&s)
+}
+
+fn is_ebpf_map_lookup_lower(s: &str) -> bool {
     s.contains(".get_ptr(")
         || s.contains(".get_ptr_mut(")
         || s.contains("bpf_map_lookup_elem(")
@@ -17955,8 +19559,11 @@ fn is_ebpf_map_lookup_expr(expr: &Expr) -> bool {
 }
 
 fn extract_tonic_unbounded_service_name(expr: &Expr) -> Option<String> {
-    let s = compact_expr_snippet(expr);
-    let sl = s.to_ascii_lowercase();
+    let sl = compact_expr_snippet(expr).to_ascii_lowercase();
+    extract_tonic_unbounded_service_name_lower(expr, &sl)
+}
+
+fn extract_tonic_unbounded_service_name_lower(expr: &Expr, sl: &str) -> Option<String> {
     if sl.contains("max_decoding_message_size(") {
         return None;
     }
@@ -18208,19 +19815,17 @@ fn copy_nonoverlapping_proven_disjoint(src: &Expr, dst: &Expr, count: &Expr) -> 
 
 fn expr_returns_any_lock_guard(expr: &Expr) -> bool {
     let s = compact_expr_snippet(expr).to_ascii_lowercase();
-    let has_lock_call = s.contains(".lock()")
+    expr_returns_any_lock_guard_lower(&s)
+}
+
+fn expr_returns_any_lock_guard_lower(s: &str) -> bool {
+    s.contains(".lock()")
         || s.contains(".try_lock()")
         || s.contains(".lock_owned()")
         || s.contains(".write()")
         || s.contains(".try_write()")
         || s.contains(".read()")
-        || s.contains(".try_read()");
-    if !has_lock_call {
-        return false;
-    }
-    // Exclude non-lock `file.read()` / `stream.write()` I/O calls (which take buffer arguments!)
-    // `.lock()`, `.write()`, `.read()` on Mutex/RwLock take 0 arguments!
-    true
+        || s.contains(".try_read()")
 }
 
 fn expr_returns_refcell_guard(expr: &Expr) -> bool {
@@ -18891,5 +20496,398 @@ fn exceeds_max_delimiter_depth(src: &str, max_depth: usize) -> Option<usize> {
         Some(max_seen)
     } else {
         None
+    }
+}
+
+// === Phase 8 (WARD-282..WARD-320) Precision Structural Helpers ===
+
+fn safe_ascii_prefix(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+fn is_credential_capable_method(method: &str) -> bool {
+    matches!(
+        method,
+        "env"
+            | "bearer_auth"
+            | "basic_auth"
+            | "header"
+            | "append_header"
+            | "insert_header"
+            | "api_key"
+            | "with_api_key"
+            | "token"
+            | "auth_token"
+            | "secret"
+            | "set_api_key"
+    )
+}
+
+fn is_credential_capable_callee(callee: &str) -> bool {
+    callee.contains("api_key")
+        || callee.contains("from_static")
+        || callee.contains("HeaderValue")
+        || callee.contains("set_var")
+        || callee.contains("Client::new")
+        || callee.contains("from_secret")
+        || callee.contains("Token")
+}
+
+fn detect_agent_platform_key_literal(val: &str) -> Option<&'static str> {
+    let trimmed = val.trim();
+    let tb = trimmed.as_bytes();
+    if tb.len() < 20
+        || !matches!(tb[0], b's' | b'x' | b'v' | b'g' | b'f' | b'k')
+        || tb.iter().any(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("example")
+        || lower.contains("dummy")
+        || lower.contains("test")
+        || lower.contains("fake")
+        || lower.contains("mock")
+        || lower.contains("placeholder")
+        || lower.contains("changeme")
+        || lower.contains("your_")
+        || lower.contains("replace_me")
+        || lower.contains("redacted")
+        || lower.contains("not_a_real")
+    {
+        return None;
+    }
+    const AGENT_PREFIXES: &[(&str, &str)] = &[
+        ("sk-ant-", "Anthropic Claude API Key"),
+        ("sk-proj-", "OpenAI Project API Key"),
+        ("sk-svcacct-", "OpenAI Service Account Key"),
+        ("sk-or-v1-", "OpenRouter LLM Gateway Key"),
+        ("sk-or-prov-", "OpenRouter Provisioning Key"),
+        ("xai-", "xAI Grok API Key"),
+        ("vck_", "Vercel AI Cloud Key"),
+        ("gsk_", "Groq LPU Inference Key"),
+        ("fw_", "Fireworks AI API Key"),
+        ("klr_pht_", "Klarion Phantom Broker Token"),
+        ("klr_agt_", "Klarion Agent Runtime Key"),
+        ("klr_live_", "Klarion Production API Key"),
+        ("klr_sk_", "Klarion Secret Key"),
+        ("klr_", "Klarion Platform Key"),
+    ];
+    for &(prefix, label) in AGENT_PREFIXES {
+        if let Some(suffix) = trimmed.strip_prefix(prefix) {
+            if suffix.len() < 12 {
+                continue;
+            }
+            let is_snake_or_kebab_ident = (suffix.contains('_') || suffix.contains('-'))
+                && suffix.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                });
+            if is_snake_or_kebab_ident {
+                continue;
+            }
+            if crate::registry::shannon_entropy(suffix) < 3.0 {
+                continue;
+            }
+            return Some(label);
+        }
+    }
+    None
+}
+
+fn detect_mcp_attr_unicode_smuggling(
+    attr: &Attribute,
+    file: &Path,
+) -> Option<(crate::mcp_config::UnicodeSmugglingHit, SourceSpan)> {
+    let last_seg = attr.path().segments.last()?.ident.to_string();
+    if !matches!(
+        last_seg.as_str(),
+        "tool" | "mcp_tool" | "prompt" | "mcp_prompt" | "resource" | "mcp_resource"
+    ) {
+        return None;
+    }
+    let syn::Meta::List(ml) = &attr.meta else {
+        return None;
+    };
+    let s = ml.tokens.to_string();
+    let hit = crate::mcp_config::detect_unicode_smuggling_in_text(&s, false)?;
+    let start = attr.span().start();
+    Some((
+        hit,
+        SourceSpan {
+            file: file.to_path_buf(),
+            line: start.line,
+            col: start.column + 1,
+        },
+    ))
+}
+
+fn is_mcp_jsonrpc_param_type(ty_str: &str) -> bool {
+    ty_str.contains("CallToolRequestParam")
+        || ty_str.contains("CallToolRequest")
+        || ty_str.contains("CallToolParams")
+        || ty_str.contains("ToolCallParams")
+        || ty_str.contains("ToolCallRequest")
+        || ty_str.contains("McpToolCall")
+        || ty_str.contains("McpCallRequest")
+        || ty_str.contains("JsonRpcToolCall")
+}
+
+fn is_mcp_sampling_param_type(ty_str: &str) -> bool {
+    ty_str.contains("CreateMessageRequestParam")
+        || ty_str.contains("CreateMessageParams")
+        || ty_str.contains("SamplingCreateMessage")
+        || ty_str.contains("SamplingRequest")
+}
+
+fn is_network_or_body_stream_type(ty_str: &str) -> bool {
+    ty_str.contains("TcpStream")
+        || ty_str.contains("UnixStream")
+        || ty_str.contains("TlsStream")
+        || ty_str.contains("hyper::body::Incoming")
+        || ty_str == "Incoming"
+        || ty_str.contains("axum::body::Body")
+}
+
+fn extract_str_lit_from_expr(expr: &Expr) -> Option<String> {
+    match peel_parens_refs(expr) {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(ls), ..
+        }) => Some(ls.value()),
+        Expr::Call(ec) => ec.args.first().and_then(extract_str_lit_from_expr),
+        Expr::MethodCall(emc)
+            if matches!(
+                emc.method.to_string().as_str(),
+                "to_string" | "to_owned" | "into"
+            ) =>
+        {
+            extract_str_lit_from_expr(&emc.receiver)
+        }
+        _ => None,
+    }
+}
+
+fn detect_kube_cli_secret_arg(expr: &Expr) -> Option<String> {
+    for needle in [
+        "--password=",
+        "--api-key=",
+        "--api_key=",
+        "--apikey=",
+        "--client-secret=",
+        "--secret-key=",
+        "--db-password=",
+        "--auth-token=",
+        "--token=sk-",
+        "$(secret_",
+    ] {
+        if expr_contains_substr_deep(expr, needle) {
+            return Some(needle.to_string());
+        }
+    }
+    None
+}
+
+fn expr_contains_substr_deep(expr: &Expr, needle_lower: &str) -> bool {
+    match peel_parens_refs(expr) {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(ls), ..
+        }) => ls.value().to_ascii_lowercase().contains(needle_lower),
+        Expr::Macro(em) => em
+            .mac
+            .tokens
+            .to_string()
+            .to_ascii_lowercase()
+            .contains(needle_lower),
+        Expr::Call(ec) => ec
+            .args
+            .iter()
+            .any(|a| expr_contains_substr_deep(a, needle_lower)),
+        Expr::MethodCall(emc) => {
+            expr_contains_substr_deep(&emc.receiver, needle_lower)
+                || emc
+                    .args
+                    .iter()
+                    .any(|a| expr_contains_substr_deep(a, needle_lower))
+        }
+        Expr::Array(ea) => ea
+            .elems
+            .iter()
+            .any(|a| expr_contains_substr_deep(a, needle_lower)),
+        _ => false,
+    }
+}
+
+fn expr_is_audit_channel_send(expr: &Expr) -> bool {
+    let mut cur = peel_parens_refs(expr);
+    if let Expr::Await(ea) = cur {
+        cur = peel_parens_refs(&ea.base);
+    }
+    let Expr::MethodCall(emc) = cur else {
+        return false;
+    };
+    if !matches!(emc.method.to_string().as_str(), "try_send" | "send") {
+        return false;
+    }
+    let recv_l = compact_expr_snippet(&emc.receiver).to_ascii_lowercase();
+    recv_l.contains("audit_tx")
+        || recv_l.contains("audit_log")
+        || recv_l.contains("audit_chan")
+        || recv_l.contains("audit_sender")
+        || recv_l.contains("siem_tx")
+        || recv_l.contains("forensic_tx")
+        || recv_l.contains("security_event_tx")
+}
+
+fn peel_casts_and_parens(mut expr: &Expr) -> &Expr {
+    loop {
+        match expr {
+            Expr::Paren(ep) => expr = &ep.expr,
+            Expr::Cast(ec) => expr = &ec.expr,
+            Expr::Reference(er) => expr = &er.expr,
+            Expr::Unsafe(eu) if eu.block.stmts.len() == 1 => {
+                if let Stmt::Expr(inner, None) = &eu.block.stmts[0] {
+                    expr = inner;
+                } else {
+                    return expr;
+                }
+            }
+            Expr::Block(eb) if eb.block.stmts.len() == 1 => {
+                if let Stmt::Expr(inner, None) = &eb.block.stmts[0] {
+                    expr = inner;
+                } else {
+                    return expr;
+                }
+            }
+            _ => return expr,
+        }
+    }
+}
+
+fn extract_const_hkdf_info_label(expr: &Expr) -> Option<String> {
+    match peel_parens_refs(expr) {
+        Expr::Lit(ExprLit {
+            lit: Lit::ByteStr(lbs),
+            ..
+        }) => Some(format!("b\"{}\"", String::from_utf8_lossy(&lbs.value()))),
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(ls), ..
+        }) => Some(format!("\"{}\"", ls.value())),
+        Expr::Array(ea) if ea.elems.is_empty() => Some("&[]".into()),
+        Expr::MethodCall(emc) if emc.method == "as_bytes" && emc.args.is_empty() => {
+            extract_const_hkdf_info_label(&emc.receiver)
+        }
+        _ => None,
+    }
+}
+
+fn expr_is_c_allocator_call(expr: &Expr) -> bool {
+    let inner = peel_casts_and_parens(expr);
+    let Expr::Call(ec) = inner else {
+        return false;
+    };
+    let p = expr_path_string(&ec.func);
+    matches!(
+        p.as_str(),
+        "libc::malloc"
+            | "libc::calloc"
+            | "libc::realloc"
+            | "libc::strdup"
+            | "libc::strndup"
+            | "libc::aligned_alloc"
+            | "malloc"
+            | "calloc"
+            | "strdup"
+    )
+}
+
+fn expr_is_nullable_c_str_call(expr: &Expr) -> bool {
+    let inner = peel_casts_and_parens(expr);
+    let Expr::Call(ec) = inner else {
+        return false;
+    };
+    let p = expr_path_string(&ec.func);
+    matches!(
+        p.as_str(),
+        "libc::getenv"
+            | "libc::dlerror"
+            | "libc::strerror"
+            | "libc::realpath"
+            | "getenv"
+            | "dlerror"
+    )
+}
+
+fn extract_u64_narrowing_cast_source(
+    expr: &Expr,
+    u64_vars: &HashSet<String>,
+) -> Option<String> {
+    let Expr::Cast(ec) = peel_parens_refs(expr) else {
+        return None;
+    };
+    let dst_ty = type_to_compact_string(&ec.ty);
+    if !matches!(dst_ty.as_str(), "usize" | "u32" | "u16" | "i32") {
+        return None;
+    }
+    let inner = peel_parens_refs(&ec.expr);
+    if let Some(id) = expr_single_ident(inner) {
+        if u64_vars.contains(&id) {
+            return Some(id);
+        }
+    }
+    let inner_s = compact_expr_snippet(inner).to_ascii_lowercase();
+    if inner_s.contains(".content_length()")
+        || inner_s.contains("u64::from_be_bytes(")
+        || inner_s.contains("u64::from_le_bytes(")
+        || inner_s.contains("read_u64(")
+    {
+        return collect_expr_idents(inner).into_iter().next();
+    }
+    None
+}
+
+fn is_explicit_password_expr(arg_l: &str) -> bool {
+    (arg_l.contains("password") || arg_l.contains("passphrase") || arg_l.contains("raw_passwd"))
+        && !arg_l.contains("hash")
+        && !arg_l.contains("salt")
+        && !arg_l.contains("pbkdf")
+        && !arg_l.contains("argon")
+        && !arg_l.contains("scrypt")
+        && !arg_l.contains("bcrypt")
+}
+
+fn is_cleartext_remote_grpc_endpoint(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("http://") else {
+        return false;
+    };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = if let Some(b) = host_port.strip_prefix('[') {
+        b.split(']').next().unwrap_or(b)
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    !host.is_empty()
+        && host != "localhost"
+        && !host.ends_with(".localhost")
+        && host != "127.0.0.1"
+        && !host.starts_with("127.")
+        && host != "::1"
+        && host != "::"
+        && host != "0.0.0.0"
+}
+
+fn extract_chained_role_arn_idents(mut expr: &Expr) -> Option<Vec<String>> {
+    loop {
+        match peel_parens_refs(expr) {
+            Expr::MethodCall(emc) => {
+                if emc.method == "role_arn" && !emc.args.is_empty() {
+                    if expr_is_string_literal(&emc.args[0]) {
+                        return None;
+                    }
+                    return Some(collect_expr_idents(&emc.args[0]));
+                }
+                expr = &emc.receiver;
+            }
+            _ => return None,
+        }
     }
 }

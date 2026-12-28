@@ -71,8 +71,8 @@ fn assert_clean(rep: &VerificationReport, scope: &str) {
 fn verifies_v083_registry_281_rules_5150_plus_matchers_and_metadata() {
     let reg = RuleRegistry::builtin();
     let st = reg.stats();
-    assert_eq!(RuleId::ALL.len(), 281);
-    assert_eq!(st.cwe_rules, 281);
+    assert_eq!(RuleId::ALL.len(), 320);
+    assert_eq!(st.cwe_rules, 320);
     assert!(
         st.total_concrete_rules() >= 5150,
         "expected >= 5150 concrete matchers, got {}",

@@ -590,6 +590,8 @@ pub fn is_path_prep_sink(sink_name: &str) -> bool {
             | "canonicalize"
             | ".canonicalize()"
     ) || sink_name.ends_with("::canonicalize")
+        || sink_name.ends_with("PathBuf::join")
+        || sink_name.ends_with("PathBuf::push")
 }
 
 /// Proves via edge-blocking CFG reachability whether a path-preparation sink (`join`/`canonicalize`)
@@ -626,8 +628,13 @@ pub fn path_prep_sink_is_post_guarded(
                     sink_name: sname,
                     statically_safe_reason: None,
                     ..
-                } if matches!(rule, RuleId::PathTraversal | RuleId::ZipSlipTraversal)
-                    && !is_path_prep_sink(sname) =>
+                } if matches!(
+                    rule,
+                    RuleId::PathTraversal
+                        | RuleId::ZipSlipTraversal
+                        | RuleId::McpWorkspaceEscape
+                        | RuleId::McpJsonRpcArgsToFsTraversal
+                ) && !is_path_prep_sink(sname) =>
                 {
                     return false;
                 }
@@ -648,8 +655,13 @@ pub fn path_prep_sink_is_post_guarded(
                     sink_name: sname,
                     statically_safe_reason: None,
                     ..
-                } if matches!(rule, RuleId::PathTraversal | RuleId::ZipSlipTraversal)
-                    && !is_path_prep_sink(sname) =>
+                } if matches!(
+                    rule,
+                    RuleId::PathTraversal
+                        | RuleId::ZipSlipTraversal
+                        | RuleId::McpWorkspaceEscape
+                        | RuleId::McpJsonRpcArgsToFsTraversal
+                ) && !is_path_prep_sink(sname) =>
                 {
                     return false;
                 }
@@ -725,7 +737,11 @@ pub fn path_prep_sink_is_post_guarded(
                         matches!(
                             s,
                             IrStmt::Sink {
-                                rule: RuleId::PathTraversal | RuleId::ZipSlipTraversal,
+                                rule:
+                                    RuleId::PathTraversal
+                                        | RuleId::ZipSlipTraversal
+                                        | RuleId::McpWorkspaceEscape
+                                        | RuleId::McpJsonRpcArgsToFsTraversal,
                                 sink_name: sname,
                                 statically_safe_reason: None,
                                 ..
