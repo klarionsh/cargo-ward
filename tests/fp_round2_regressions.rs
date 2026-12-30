@@ -636,3 +636,212 @@ fn fp_round2_unsafe_ffi_panic_auth_bodylimit_and_graphql() {
         RuleId::McpResourceReadUnvalidatedUri,
     );
 }
+
+#[test]
+fn ffi_panic_unwind_default_allows_catch_unwind_and_flags_raw_panic() {
+    let rep = analyze_files(&[
+        (
+            "Cargo.toml",
+            r#"
+            [package]
+            name = "ffi-unwind-demo"
+            version = "0.1.0"
+            edition = "2021"
+            "#,
+        ),
+        (
+            "src/lib.rs",
+            r#"
+            #[no_mangle]
+            pub extern "C" fn safe_unwind_catch_unwind(x: Option<i32>) -> i32 {
+                std::panic::catch_unwind(|| x.unwrap()).unwrap_or(-1)
+            }
+
+            #[no_mangle]
+            pub extern "C" fn vuln_unwind_no_catch(x: Option<i32>) -> i32 {
+                x.unwrap()
+            }
+            "#,
+        ),
+    ]);
+
+    assert_safe(&rep, "safe_unwind_catch_unwind");
+    assert_unsafe(&rep, "vuln_unwind_no_catch", RuleId::FfiUncaughtPanicUb);
+    let f = rep
+        .findings
+        .iter()
+        .find(|f| f.rule == RuleId::FfiUncaughtPanicUb && f.function.contains("vuln_unwind_no_catch"))
+        .expect("expected WARD-FFIPANIC-039 on vuln_unwind_no_catch");
+    assert!(
+        f.witness.contains("1.81+"),
+        "expected Rust 1.81+ abort-on-FFI note in witness, got: {}",
+        f.witness
+    );
+}
+
+#[test]
+fn ffi_panic_abort_profile_rejects_ineffective_catch_unwind_and_accepts_fallible_error_code() {
+    // 1. Single-crate Cargo.toml with `[profile.release] panic = "abort"`
+    let rep_release_abort = analyze_files(&[
+        (
+            "Cargo.toml",
+            r#"
+            [package]
+            name = "ffi-abort-demo"
+            version = "0.1.0"
+            edition = "2021"
+
+            [profile.release]
+            panic = "abort"
+            "#,
+        ),
+        (
+            "src/lib.rs",
+            r#"
+            #[no_mangle]
+            pub extern "C" fn vuln_abort_catch_unwind_unwrap(x: Option<i32>) -> i32 {
+                std::panic::catch_unwind(|| x.unwrap()).unwrap_or(-1)
+            }
+
+            #[no_mangle]
+            pub extern "C" fn vuln_abort_catch_unwind_panic_macro(bad: bool) -> i32 {
+                std::panic::catch_unwind(|| {
+                    if bad {
+                        panic!("fatal ffi state");
+                    }
+                    0
+                })
+                .unwrap_or(-1)
+            }
+
+            #[no_mangle]
+            pub extern "C" fn vuln_abort_raw_expect(x: Option<i32>) -> i32 {
+                x.expect("non-null value")
+            }
+
+            #[no_mangle]
+            pub extern "C" fn safe_abort_fallible_match(ptr: *const u8, len: usize) -> i32 {
+                if ptr.is_null() {
+                    return -1;
+                }
+                let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+                match std::str::from_utf8(bytes) {
+                    Ok(s) => s.len() as i32,
+                    Err(_) => -2,
+                }
+            }
+            "#,
+        ),
+    ]);
+
+    assert_safe(&rep_release_abort, "safe_abort_fallible_match");
+    assert_unsafe(
+        &rep_release_abort,
+        "vuln_abort_catch_unwind_unwrap",
+        RuleId::FfiUncaughtPanicUb,
+    );
+    assert_unsafe(
+        &rep_release_abort,
+        "vuln_abort_catch_unwind_panic_macro",
+        RuleId::FfiUncaughtPanicUb,
+    );
+    assert_unsafe(
+        &rep_release_abort,
+        "vuln_abort_raw_expect",
+        RuleId::FfiUncaughtPanicUb,
+    );
+
+    let caught_unwrap = rep_release_abort
+        .findings
+        .iter()
+        .find(|f| {
+            f.rule == RuleId::FfiUncaughtPanicUb
+                && f.function.contains("vuln_abort_catch_unwind_unwrap")
+        })
+        .unwrap();
+    assert!(
+        caught_unwrap.detail.contains("[profile.release]")
+            && caught_unwrap.detail.contains("panic = \"abort\"")
+            && caught_unwrap.detail.contains("no-op"),
+        "expected detail to explain ineffective catch_unwind under [profile.release] panic = \"abort\", got: {}",
+        caught_unwrap.detail
+    );
+
+    let raw_expect = rep_release_abort
+        .findings
+        .iter()
+        .find(|f| f.rule == RuleId::FfiUncaughtPanicUb && f.function.contains("vuln_abort_raw_expect"))
+        .unwrap();
+    assert!(
+        !raw_expect.detail.contains("without `catch_unwind`")
+            && raw_expect.detail.contains("panic = \"abort\""),
+        "must not tell user to add catch_unwind when panic = \"abort\" is set, got: {}",
+        raw_expect.detail
+    );
+
+    // 2. Workspace root Cargo.toml with `[profile.dev] panic = "abort"` and member crate scanned directly
+    let ws_dir = TempDir::new().unwrap();
+    std::fs::write(
+        ws_dir.path().join("Cargo.toml"),
+        r#"
+        [workspace]
+        members = ["crates/ffi-member"]
+
+        [profile.dev]
+        panic = "abort"
+        "#,
+    )
+    .unwrap();
+    let member_dir = ws_dir.path().join("crates/ffi-member");
+    std::fs::create_dir_all(member_dir.join("src")).unwrap();
+    std::fs::write(
+        member_dir.join("Cargo.toml"),
+        r#"
+        [package]
+        name = "ffi-member"
+        version = "0.1.0"
+        edition = "2021"
+        "#,
+    )
+    .unwrap();
+    std::fs::write(
+        member_dir.join("src/lib.rs"),
+        r#"
+        #[no_mangle]
+        pub extern "C" fn member_catch_unwind_under_ws_abort(x: Option<i32>) -> i32 {
+            std::panic::catch_unwind(|| x.unwrap()).unwrap_or(-1)
+        }
+
+        #[no_mangle]
+        pub extern "C" fn member_safe_option_match(x: Option<i32>) -> i32 {
+            match x {
+                Some(v) => v,
+                None => -1,
+            }
+        }
+        "#,
+    )
+    .unwrap();
+
+    let rep_member = analyze_path(&member_dir, false).1;
+    assert_safe(&rep_member, "member_safe_option_match");
+    assert_unsafe(
+        &rep_member,
+        "member_catch_unwind_under_ws_abort",
+        RuleId::FfiUncaughtPanicUb,
+    );
+}
+
+#[test]
+fn ffi_panic_advisory_and_explain_distinguish_unwind_vs_abort() {
+    let rem = cargo_ward::prover::remediation_for(RuleId::FfiUncaughtPanicUb);
+    assert!(rem.contains("panic = \"unwind\""), "remediation missing unwind guidance: {rem}");
+    assert!(rem.contains("panic = \"abort\""), "remediation missing abort guidance: {rem}");
+    assert!(rem.contains("no-op"), "remediation should explain catch_unwind is a no-op under abort: {rem}");
+
+    let idiom = cargo_ward::prover::safe_rust_idiom(RuleId::FfiUncaughtPanicUb);
+    assert!(idiom.contains("panic = \"abort\"") && idiom.contains("match"));
+
+    let hints = cargo_ward::prover::proof_guard_hints(RuleId::FfiUncaughtPanicUb).join("\n");
+    assert!(hints.contains("panic = \"unwind\"") && hints.contains("panic = \"abort\""));
+}

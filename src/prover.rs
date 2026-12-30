@@ -1357,6 +1357,8 @@ pub fn safe_rust_idiom(rule: RuleId) -> &'static str {
         "let safe_html = ammonia::clean(&untrusted_html);\n// Or escape text nodes:\nlet safe_text = html_escape::encode_text(&q.term);"
     } else if rule == RuleId::TimingSideChannel {
         "use subtle::ConstantTimeEq;\nlet valid = bool::from(provided_sig.as_bytes().ct_eq(expected_sig.as_bytes()));\nif !valid { return Err(StatusCode::UNAUTHORIZED); }"
+    } else if rule == RuleId::FfiUncaughtPanicUb {
+        "// Safe under both `panic = \"abort\"` and `panic = \"unwind\"`:\n#[no_mangle]\npub extern \"C\" fn parse_len(ptr: *const u8, len: usize, out: *mut usize) -> i32 {\n    if ptr.is_null() || out.is_null() {\n        return -1;\n    }\n    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };\n    match std::str::from_utf8(bytes) {\n        Ok(s) => { unsafe { *out = s.len(); } 0 }\n        Err(_) => -2,\n    }\n}\n// Under `panic = \"unwind\"` only (`catch_unwind` is a no-op when `Cargo.toml` sets `panic = \"abort\"`):\n// std::panic::catch_unwind(|| ...).unwrap_or(-1)"
     } else if taint.intersects(TaintMask::UNSAFE_MEM) {
         "if idx < buf.len() {\n    // Dominated bounds proof or prefer safe `.get(idx)`:\n    let val = buf.get(idx).ok_or(StatusCode::BAD_REQUEST)?;\n}"
     } else if taint.intersects(TaintMask::ALLOC.union(TaintMask::SLEEP).union(TaintMask::TOKENS)) {
@@ -1389,6 +1391,10 @@ pub fn proof_guard_hints(rule: RuleId) -> Vec<&'static str> {
         hints.push("`html_escape::encode_text`, `ammonia::clean` or anchored `Regex::is_match` clears XSS/SVG taint.");
     } else if rule == RuleId::TimingSideChannel {
         hints.push("`subtle::ConstantTimeEq::ct_eq`, `ring::constant_time::verify_slices_are_equal` or `hmac::Mac::verify_slice` emits a PROVED SAFE timing certificate.");
+    } else if rule == RuleId::FfiUncaughtPanicUb {
+        hints.push("Replace `.unwrap()`, `.expect()` and `panic!()` inside `extern \"C\"` with `match` or `if let` returning a C error code or null pointer (safe under both `panic = \"abort\"` and `panic = \"unwind\"`).");
+        hints.push("When `Cargo.toml` uses `panic = \"unwind\"` (the default), wrapping the `extern \"C\"` body in `std::panic::catch_unwind(|| ...)` catches panics before the FFI boundary.");
+        hints.push("When `Cargo.toml` sets `panic = \"abort\"` in `[profile.*]`, `std::panic::catch_unwind` is a no-op and does not suppress `WARD-FFIPANIC-039`.");
     } else if taint.intersects(TaintMask::ALLOC.union(TaintMask::SLEEP).union(TaintMask::TOKENS)) {
         hints.push("`.min(MAX_BOUND)`, `.clamp(0, MAX_BOUND)` or dominating `if n > MAX_BOUND { return Err(...); }` clears ALLOC/SLEEP/TOKENS taint.");
     } else if taint.intersects(TaintMask::PANIC.union(TaintMask::UNSAFE_MEM)) {
@@ -1517,7 +1523,7 @@ pub fn concrete_witness(rule: RuleId, var: &str, sink: &str) -> String {
             "Temporary `CString` drops at semicolon while raw `*const c_char` pointer dangles into freed memory".into()
         }
         RuleId::FfiUncaughtPanicUb => {
-            "Unwinding across `extern \"C\"` triggers undefined behavior / process abort".into()
+            "Unwinding across plain `extern \"C\"` forces an immediate process abort on Rust 1.81+ (and undefined behavior on pre-1.81 toolchains); under `panic = \"abort\"`, `catch_unwind` is a no-op and still aborts the host process".into()
         }
         RuleId::MutableStaticGlobalUb => {
             "Concurrent access to `static mut` creates aliased mutable references (UB) and data races".into()
@@ -2482,7 +2488,7 @@ pub fn remediation_for(rule: RuleId) -> &'static str {
             "Bind `let c_str = CString::new(...)?;` to a local variable that outlives the FFI call before calling `c_str.as_ptr()`."
         }
         RuleId::FfiUncaughtPanicUb => {
-            "Wrap `extern \"C\"` bodies in `std::panic::catch_unwind` and return an error code rather than panicking across FFI."
+            "Eliminate panicking calls (`.unwrap()`, `.expect()`, `panic!()`) inside `extern \"C\"` and return a C error code via `match`, `Option` or `Result`. Under `panic = \"unwind\"`, wrap FFI entrypoints in `std::panic::catch_unwind`; under `Cargo.toml` `panic = \"abort\"`, `catch_unwind` is a no-op and does not catch panics."
         }
         RuleId::MutableStaticGlobalUb => {
             "Replace `static mut` with `OnceLock`, `Mutex`, `RwLock` or `std::sync::atomic::Atomic*`."

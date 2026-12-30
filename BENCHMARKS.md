@@ -1,14 +1,14 @@
 # cargo-ward Ecosystem Benchmarks
 
-`cargo-ward` was stress-tested across **40 major open-source Rust repositories** totaling **8.10 million lines of production Rust code** alongside a **160-test verification suite covering 500+ paired safe vs unsafe scenarios, 55 RustSec/CVE regressions, `.mcp.json` supply-chain configs and a 520-file seeded AST fuzzer** (`tests/ecosystem_safe_unsafe_corpus.rs`, `tests/cve_and_rustsec_regressions.rs`, `tests/mcp_and_agentic_rulepack_tests.rs`, `tests/real_world_fp_regression_tests.rs`, `tests/fp_round2_regressions.rs`, `tests/v082_rulepack_tests.rs`, `tests/v083_rulepack_tests.rs`, `tests/prover_v082_tests.rs`, `tests/syntax_fuzz_and_rust2024_tests.rs`, `tests/cli_and_workflow_tests.rs` and `tests/prover_tests.rs`) plus Klarion's own production Rust monorepo.
+`cargo-ward` was stress-tested across **40 major open-source Rust repositories** totaling **8.10 million lines of production Rust code** alongside a **163-test verification suite covering 500+ paired safe vs unsafe scenarios, 55 RustSec/CVE regressions, `.mcp.json` supply-chain configs and a 520-file seeded AST fuzzer** (`tests/ecosystem_safe_unsafe_corpus.rs`, `tests/cve_and_rustsec_regressions.rs`, `tests/mcp_and_agentic_rulepack_tests.rs`, `tests/real_world_fp_regression_tests.rs`, `tests/fp_round2_regressions.rs`, `tests/v082_rulepack_tests.rs`, `tests/v083_rulepack_tests.rs`, `tests/prover_v082_tests.rs`, `tests/syntax_fuzz_and_rust2024_tests.rs`, `tests/cli_and_workflow_tests.rs` and `tests/prover_tests.rs`) plus Klarion's own production Rust monorepo.
 
-Every benchmark below runs a single native release binary (`v0.8.2`) with **320 built-in CWE rules**, **5,732 concrete crate, secret and structural matchers** (`3,107` crate sinks, `1,539` secret and DB-URI patterns, `591` sanitizers/auth and `495` structural), **field-sensitive interprocedural lattice verification**, **zero `cargo build`**, **zero nightly toolchain** and **zero network calls**.
+Every benchmark below runs a single native release binary (`v0.8.3`) with **320 built-in CWE rules**, **5,732 concrete crate, secret and structural matchers** (`3,107` crate sinks, `1,539` secret and DB-URI patterns, `591` sanitizers/auth and `495` structural), **field-sensitive interprocedural lattice verification**, **zero `cargo build`**, **zero nightly toolchain** and **zero network calls**.
 
 ---
 
 ## 40-Repository Real-World Ecosystem Benchmark
 
-Measured on Apple Silicon (`cargo-ward` v0.8.2, 320 active CWE rules, default production mode excluding `tests/`, `examples/`, `benches/`, `testbench/`, `*_testing/` and generated `*.pb.rs`):
+Measured on Apple Silicon (`cargo-ward` v0.8.3, 320 active CWE rules, default production mode excluding `tests/`, `examples/`, `benches/`, `testbench/`, `*_testing/` and generated `*.pb.rs`):
 
 | Repository | Prod LoC | Files | Functions | Sinks | Proved Safe | Findings | Engine Time | Throughput |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -95,7 +95,7 @@ Because `cargo-ward` verifies security invariants without executing code, it sur
 
 ## Safe vs Unsafe Adversarial Corpus & Prover Test Suites
 
-Beyond real-world repository scans, `cargo-ward` ships with **160 automated tests across 11 integration test suites** covering **500+ paired vulnerable and hardened Rust scenarios**, **55 RustSec & CVE regression suites**, `.mcp.json` and `claude_desktop_config.json` supply-chain configs, a **520-file seeded AST fuzzer** and end-to-end CLI/SARIF/baseline/git-diff workflows:
+Beyond real-world repository scans, `cargo-ward` ships with **163 automated tests across 11 integration test suites** covering **500+ paired vulnerable and hardened Rust scenarios**, **55 RustSec & CVE regression suites**, `.mcp.json` and `claude_desktop_config.json` supply-chain configs, a **520-file seeded AST fuzzer** and end-to-end CLI/SARIF/baseline/git-diff workflows:
 
 | Test Suite | Scope | True-Positive Recall | Safe-Pattern False Positives |
 | :--- | :--- | ---: | ---: |
@@ -105,7 +105,7 @@ Beyond real-world repository scans, `cargo-ward` ships with **160 automated test
 | `v083_rulepack_tests` (6 suites) | All 40 new CWE rules (`WARD-242` to `WARD-281`): financial/Web3 & crypto (`f64` money, non-CSPRNG keygen, missing zeroize, JWT `aud`/`iss`, weak Argon2/scrypt/PBKDF2, rustls ALPN/min-TLS, ECDSA nonce reuse, RSA PKCS#1 v1.5, unchecked balance overflow, plaintext key file perms), Wasm/embedded/eBPF (fuel/epoch, WASI root preopen, linear memory limits, MMIO, inline asm, `extern static mut`, eBPF map lookup, `no_std` ISR panic), cloud-native (async-graphql depth/introspection, Tonic max size/reflection, K8s RBAC/hostPath, S3 presigned expiry, AWS TLS, SQLx pool, regex/glob), deep Rust memory/atomics (Relaxed lock sync, `ManuallyDrop`, `Box`/`Arc::from_raw`, `from_utf8_unchecked`, `NonZero`/`unreachable_unchecked`, `copy_nonoverlapping`, `mem::forget` guards, `RefCell` across `.await`) and 2026 AI agents (tool code exec, vector DB filter injection, unvalidated model weight downloads, cross-tenant agent memory) | 100% | 0 |
 | `v082_rulepack_tests` (7 suites) | All 41 CWE rules (`WARD-201` to `WARD-241`): SeaORM, Rocket, Salvo, Poem, Redis Lua, MongoDB, Kafka, Tera/Handlebars/MiniJinja/Askama SSTI, Rig/MCP/RAG, `Pin::new_unchecked`, `slice::from_raw_parts`, `CString::from_raw`, lifetime transmutes, `Cargo.toml` `[patch]` hijacks and multithreaded `env::set_var` | 100% | 0 |
 | `syntax_fuzz_and_rust2024_tests` (11 suites) | Rust 2024 syntax (`r#ident`, `async ||`, `let...else`, `let` chains, `#[unsafe(no_mangle)]`, `c"..."`), Unicode identifiers & inline format captures, 520-file deterministic seeded AST fuzzer (0 panics, bit-for-bit reproducible), 2,200-function stress file, 1,500-deep nested AST recursion & delimiter guards, symlink loops, oversized files and malformed UTF-8 | 100% | 0 |
-| `fp_round2_regressions` (3 suites) | Round-2 precision hardening from the 40-repo audit: `WARD-CRYPTO-006` operand taint, positional `return_param_mask` interprocedural filtering, `DefaultBodyLimit::disable` + `RequestBodyLimitLayer`, NaN-guarded `partial_cmp` in FFI, fixed-slice `try_into` and `PathAndQuery`/`Uuid` type refinement | 100% | 0 |
+| `fp_round2_regressions` (6 suites) | Round-2 precision hardening from the 40-repo audit plus `Cargo.toml` `panic = "abort"` vs `panic = "unwind"` `WARD-FFIPANIC-039` semantics: `WARD-CRYPTO-006` operand taint, positional `return_param_mask` interprocedural filtering, `DefaultBodyLimit::disable` + `RequestBodyLimitLayer`, NaN-guarded `partial_cmp` in FFI, fixed-slice `try_into` and `PathAndQuery`/`Uuid` type refinement | 100% | 0 |
 | `prover_v082_tests` (6 suites) | Field-sensitive struct/tuple lattice, multi-hop (2 to 8 hop) interprocedural taint and cross-function sanitizer return proofs, `Arc<Mutex<T>>` lock-guard aliasing, `tokio::spawn` taint propagation, anchored regex & `matches!()` guards, `--explain` diagnostics and rich SARIF 2.1.0 | 100% | 0 |
 | `real_world_fp_regression_tests` (4 suites, 48 paired scenarios) | `CString` shadow & length-delimited FFI, `Pin` sub-field replace, range-guarded enum transmute, NLL shadowed `&mut` reborrow, ZST `MaybeUninit`, `Arc::new_uninit_slice` `*mut` init, opaque `*mut c_void` & `Sync`-bounded guards, full-AST MiniJinja callbacks, `splitn().next().unwrap()`, match-arm `.len()` guards, `str::find()` char boundaries, `Err(e)` isolation, `.map_err()` error-closure isolation, paired `for` tuple separation, external-crate lookup isolation, `v_html5escape` format intersection, Actix typed auth extractors and redacted `impl Debug` | 100% | 0 |
 | `cli_and_workflow_tests` (11 suites) | `--diff`, `--baseline` line-shift resilience, `--explain`, `--list-rules`, `--stats`, `--show-proofs`, `--cert` / `--verify-cert` Ed25519 tamper detection, `--format sarif|json|github|markdown`, `ward.toml` custom rulepacks, `--fail-on` exit codes and malformed-UTF-8/Rust resilience | 100% | 0 |
@@ -131,7 +131,7 @@ cargo install --path . --force
 ./scripts/bench_ecosystem.sh
 ```
 
-Or run the full 160-test verification suite (covering all 320 CWE rules, 5,732 concrete matchers and 500+ safe vs unsafe scenarios):
+Or run the full 163-test verification suite (covering all 320 CWE rules, 5,732 concrete matchers and 500+ safe vs unsafe scenarios):
 
 ```bash
 cargo test --locked

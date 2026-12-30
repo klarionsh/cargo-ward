@@ -124,8 +124,34 @@ pub fn parse_workspace_with_opts(
     candidate_rs_files.sort();
     cargo_tomls.sort();
     mcp_configs.sort();
+    let mut panic_abort_dirs: HashMap<PathBuf, String> = HashMap::new();
     for toml_path in &cargo_tomls {
         audit_cargo_toml(toml_path, root, &mut program);
+        if let Some(prof) = extract_cargo_toml_panic_abort_profile(toml_path) {
+            if let Some(dir) = toml_path.parent() {
+                panic_abort_dirs.insert(dir.to_path_buf(), prof);
+            }
+        }
+    }
+    let start_anc = if root.is_file() {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    };
+    let root_has_cargo_toml = start_anc.join("Cargo.toml").is_file();
+    for anc in start_anc.ancestors().skip(1).take(4) {
+        let cand = anc.join("Cargo.toml");
+        if cand.is_file() {
+            let is_ws = cargo_toml_has_workspace_section(&cand);
+            if is_ws || !root_has_cargo_toml {
+                if let Some(prof) = extract_cargo_toml_panic_abort_profile(&cand) {
+                    panic_abort_dirs.insert(anc.to_path_buf(), prof);
+                }
+            }
+            if is_ws {
+                break;
+            }
+        }
     }
     for mcp_path in &mcp_configs {
         crate::mcp_config::audit_mcp_config_file(mcp_path, root, &mut program, registry);
@@ -231,7 +257,8 @@ pub fn parse_workspace_with_opts(
     // in exact deterministic original file order.
     let lower_one = |lf: &LoadedFile,
                      const_ref: &HashMap<String, String>,
-                     regex_ref: &HashMap<String, String>|
+                     regex_ref: &HashMap<String, String>,
+                     abort_dirs_ref: &HashMap<PathBuf, String>|
      -> ProgramIr {
         let mut local_prog = ProgramIr::default();
         if let Some(depth) = exceeds_max_delimiter_depth(&lf.src, MAX_PARSE_DELIM_DEPTH) {
@@ -250,6 +277,8 @@ pub fn parse_workspace_with_opts(
                     .and_then(|s| s.to_str())
                     .map(|n| n == "build.rs")
                     .unwrap_or(false);
+                let panic_abort_profile =
+                    resolve_panic_abort_profile_for_file(&lf.path, abort_dirs_ref);
                 let mut ctx = FileLoweringCtx {
                     file: lf.path.clone(),
                     const_paths: const_ref,
@@ -257,6 +286,7 @@ pub fn parse_workspace_with_opts(
                     registry,
                     program: &mut local_prog,
                     is_build_script,
+                    panic_abort_profile,
                     file_mut_statics: HashSet::new(),
                     file_extern_mut_statics: HashSet::new(),
                     global_agent_memory_statics: HashSet::new(),
@@ -283,13 +313,14 @@ pub fn parse_workspace_with_opts(
             let files_slice = loaded_files.as_slice();
             let const_ref = &const_paths;
             let regex_ref = &regex_patterns;
+            let abort_dirs_ref = &panic_abort_dirs;
             let lower_ref = &lower_one;
             std::thread::Builder::new()
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn_scoped(scope, move || {
                     files_slice
                         .iter()
-                        .map(|lf| lower_ref(lf, const_ref, regex_ref))
+                        .map(|lf| lower_ref(lf, const_ref, regex_ref, abort_dirs_ref))
                         .collect::<Vec<_>>()
                 })
                 .expect("failed to spawn Pass 2 single worker thread")
@@ -314,6 +345,7 @@ pub fn parse_workspace_with_opts(
             let mut handles = Vec::with_capacity(n_threads);
             let const_ref = &const_paths;
             let regex_ref = &regex_patterns;
+            let abort_dirs_ref = &panic_abort_dirs;
             let next_ref = &next_pos;
             let lower_ref = &lower_one;
             for _ in 0..n_threads {
@@ -328,7 +360,12 @@ pub fn parse_workspace_with_opts(
                                     break;
                                 }
                                 let orig_idx = order_slice[pos];
-                                let p = lower_ref(&files_slice[orig_idx], const_ref, regex_ref);
+                                let p = lower_ref(
+                                    &files_slice[orig_idx],
+                                    const_ref,
+                                    regex_ref,
+                                    abort_dirs_ref,
+                                );
                                 local.push((orig_idx, p));
                             }
                             local
@@ -776,6 +813,75 @@ fn audit_cargo_toml(path: &Path, workspace_root: &Path, program: &mut ProgramIr)
     }
 }
 
+fn extract_cargo_toml_panic_abort_profile(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let doc = raw.parse::<toml::Table>().ok()?;
+    let profile = doc.get("profile")?.as_table()?;
+    let is_abort = |tbl: &toml::Table| -> bool {
+        tbl.get("panic")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("abort"))
+    };
+    if profile
+        .get("release")
+        .and_then(toml::Value::as_table)
+        .is_some_and(is_abort)
+    {
+        return Some("[profile.release]".into());
+    }
+    if profile
+        .get("dev")
+        .and_then(toml::Value::as_table)
+        .is_some_and(is_abort)
+    {
+        return Some("[profile.dev]".into());
+    }
+    let mut custom_names: Vec<&str> = profile
+        .keys()
+        .map(String::as_str)
+        .filter(|n| !matches!(*n, "release" | "dev" | "test" | "bench"))
+        .collect();
+    custom_names.sort_unstable();
+    for name in custom_names {
+        if profile
+            .get(name)
+            .and_then(toml::Value::as_table)
+            .is_some_and(is_abort)
+        {
+            return Some(format!("[profile.{name}]"));
+        }
+    }
+    None
+}
+
+fn cargo_toml_has_workspace_section(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| raw.parse::<toml::Table>().ok())
+        .is_some_and(|doc| doc.contains_key("workspace"))
+}
+
+fn resolve_panic_abort_profile_for_file<'a>(
+    rs_file: &Path,
+    panic_abort_dirs: &'a HashMap<PathBuf, String>,
+) -> Option<&'a str> {
+    if panic_abort_dirs.is_empty() {
+        return None;
+    }
+    let mut found: Option<&'a str> = None;
+    for anc in rs_file.ancestors().skip(1) {
+        if let Some(prof) = panic_abort_dirs.get(anc) {
+            if prof == "[profile.release]" {
+                return Some(prof.as_str());
+            }
+            if found.is_none() {
+                found = Some(prof.as_str());
+            }
+        }
+    }
+    found
+}
+
 fn is_ignored_dir(name: &str) -> bool {
     matches!(
         name,
@@ -790,6 +896,7 @@ struct FileLoweringCtx<'a> {
     registry: &'a RuleRegistry,
     program: &'a mut ProgramIr,
     is_build_script: bool,
+    panic_abort_profile: Option<&'a str>,
     file_mut_statics: HashSet<String>,
     file_extern_mut_statics: HashSet<String>,
     global_agent_memory_statics: HashSet<String>,
@@ -1736,6 +1843,7 @@ impl<'a> FileLoweringCtx<'a> {
         builder.is_framework_plumbing = is_framework_plumbing;
         builder.is_drop_impl = is_drop_impl && name == "drop";
         builder.is_build_script = self.is_build_script;
+        builder.panic_abort_profile = self.panic_abort_profile;
         let _exit = builder.lower_fn_body(entry, block);
 
         // Post-function structural checks (zero-FP whole-body guards!)
@@ -2319,6 +2427,7 @@ struct CfgBuilder<'a> {
     all_local_vars: HashSet<String>,
     in_unsafe: bool,
     in_catch_unwind: bool,
+    panic_abort_profile: Option<&'a str>,
     in_spawn_closure: bool,
     in_loop: bool,
     in_predicate_arg: bool,
@@ -2517,6 +2626,7 @@ impl<'a> CfgBuilder<'a> {
             all_local_vars: HashSet::new(),
             in_unsafe: false,
             in_catch_unwind: false,
+            panic_abort_profile: None,
             in_spawn_closure: false,
             in_loop: false,
             in_predicate_arg: false,
@@ -10253,17 +10363,41 @@ impl<'a> CfgBuilder<'a> {
                 );
             }
             // Detect uncaught `.unwrap()` / `.expect()` inside `extern "C"` FFI boundary (`WARD-FFIPANIC-039`)
+            let catch_unwind_effective =
+                self.in_catch_unwind && self.panic_abort_profile.is_none();
             if self.is_extern_c
-                && !self.in_catch_unwind
+                && !catch_unwind_effective
                 && matches!(method.as_str(), "unwrap" | "expect")
                 && !expr_is_nan_guarded_partial_cmp(&emc.receiver, &self.nan_guarded_vars)
             {
+                let (detail, witness) = match (self.panic_abort_profile, self.in_catch_unwind) {
+                    (Some(prof), true) => (
+                        format!(
+                            "`.{method}()` inside `extern \"C\"` function: `std::panic::catch_unwind` is a no-op because `Cargo.toml` sets `{prof} panic = \"abort\"`."
+                        ),
+                        format!(
+                            "Under `{prof} panic = \"abort\"`, `catch_unwind` cannot catch panics and `.{method}()` immediately aborts the host process instead of returning a C error code."
+                        ),
+                    ),
+                    (Some(prof), false) => (
+                        format!(
+                            "`.{method}()` inside `extern \"C\"` function under `{prof} panic = \"abort\"` (`catch_unwind` cannot catch panics in abort mode)."
+                        ),
+                        format!(
+                            "Under `{prof} panic = \"abort\"`, panicking inside `extern \"C\"` immediately aborts the host process; replace `.{method}()` with `match`, `Option` or `Result` returning a C error code."
+                        ),
+                    ),
+                    (None, _) => (
+                        format!("`.{method}()` inside `extern \"C\"` function without `catch_unwind`."),
+                        "Unwinding across plain `extern \"C\"` forces an immediate process abort on Rust 1.81+ (and undefined behavior on pre-1.81 toolchains).".into(),
+                    ),
+                };
                 self.push_stmt(
                     cur,
                     IrStmt::ConfigFinding {
                         rule: RuleId::FfiUncaughtPanicUb,
-                        detail: format!("`.{method}()` inside `extern \"C\"` function without `catch_unwind`."),
-                        witness: "Unwinding across C FFI boundary triggers immediate undefined behavior.".into(),
+                        detail,
+                        witness,
                         span: self.span_of(emc),
                     },
                 );
@@ -12911,17 +13045,40 @@ impl<'a> CfgBuilder<'a> {
                 }
             }
         }
+        let catch_unwind_effective = self.in_catch_unwind && self.panic_abort_profile.is_none();
         if self.is_extern_c
-            && !self.in_catch_unwind
+            && !catch_unwind_effective
             && !self.is_test
             && matches!(name.as_str(), "panic" | "todo" | "unimplemented" | "unreachable")
         {
+            let (detail, witness) = match (self.panic_abort_profile, self.in_catch_unwind) {
+                (Some(prof), true) => (
+                    format!(
+                        "`{name}!()` invoked inside `extern \"C\"` function: `std::panic::catch_unwind` is a no-op because `Cargo.toml` sets `{prof} panic = \"abort\"`."
+                    ),
+                    format!(
+                        "Under `{prof} panic = \"abort\"`, `catch_unwind` cannot catch panics and `{name}!()` immediately aborts the host process instead of returning a C error code."
+                    ),
+                ),
+                (Some(prof), false) => (
+                    format!(
+                        "`{name}!()` invoked inside `extern \"C\"` function under `{prof} panic = \"abort\"` (`catch_unwind` cannot catch panics in abort mode)."
+                    ),
+                    format!(
+                        "Under `{prof} panic = \"abort\"`, `{name}!()` inside `extern \"C\"` immediately aborts the host process; return an explicit C error code via `match`, `Option` or `Result`."
+                    ),
+                ),
+                (None, _) => (
+                    format!("`{name}!()` invoked inside `extern \"C\"` function without `catch_unwind`."),
+                    "Unwinding across plain `extern \"C\"` forces an immediate process abort on Rust 1.81+ (and undefined behavior on pre-1.81 toolchains).".into(),
+                ),
+            };
             self.push_stmt(
                 cur,
                 IrStmt::ConfigFinding {
                     rule: RuleId::FfiUncaughtPanicUb,
-                    detail: format!("`{name}!()` invoked inside `extern \"C\"` function without `catch_unwind`."),
-                    witness: "Panicking across C FFI boundary triggers undefined behavior.".into(),
+                    detail,
+                    witness,
                     span: self.span_of(mac),
                 },
             );

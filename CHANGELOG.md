@@ -2,6 +2,11 @@
 
 All notable changes to **cargo-ward** follow [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.8.3](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.3) (2026-12-30)
+
+### Bug Fixes
+- Fixed `WARD-FFIPANIC-039` (`CWE-248`) to parse `Cargo.toml` `[profile.*]` `panic = "abort"`, stop treating `std::panic::catch_unwind` as a valid FFI panic guard when `panic = "abort"` makes `catch_unwind` a no-op and update advisory/remediation guidance to distinguish `panic = "unwind"` from `panic = "abort"` alongside Rust 1.81+ FFI abort semantics ([#1](https://github.com/klarionsh/cargo-ward/issues/1))
+
 ## [0.8.2](https://github.com/klarionsh/cargo-ward/releases/tag/v0.8.2) (2026-12-28)
 
 ### Features

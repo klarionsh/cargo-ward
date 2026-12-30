@@ -219,7 +219,7 @@ Checked 40 Rust files (961 functions, 127 routes, 638 sinks) in 154ms · 0 netwo
 | `WARD-OLDTLS-036` | CWE-757 | `High` | Deprecated TLS 1.0 / 1.1 protocol version permitted |
 | `WARD-UNINIT-037` | CWE-908 | `Critical` | Uninitialized memory UB (`std::mem::uninitialized()`) |
 | `WARD-CSTRUAF-038` | CWE-416 | `Critical` | Immediate FFI use-after-free via temporary `CString::new(...).unwrap().as_ptr()` drop |
-| `WARD-FFIPANIC-039` | CWE-248 | `Critical` | Uncaught `.unwrap()` / `.expect()` / `panic!()` inside `extern "C"` without `std::panic::catch_unwind` |
+| `WARD-FFIPANIC-039` | CWE-248 | `Critical` | Uncaught `.unwrap()` / `.expect()` / `panic!()` inside `extern "C"` (process abort on Rust 1.81+ / pre-1.81 UB; flags ineffective `catch_unwind` when `Cargo.toml` sets `panic = "abort"`) |
 | `WARD-STATICMUT-040` | CWE-758 | `High` | Mutable global `static mut` risking data races and UB |
 | `WARD-RKYV-041` | CWE-502 | `Critical` | Unchecked zero-copy deserialization (`rkyv::from_bytes_unchecked`, `archived_root`, `access_unchecked`) |
 | `WARD-ZIPBOMB-042` | CWE-409 | `High` | Unbounded decompression (`GzDecoder`/`ZlibDecoder`/`zstd::Decoder` -> `read_to_end` without `.take()`) |
@@ -420,7 +420,7 @@ Read the full technical writeup at **[klarion.sh/blog/introducing-cargo-ward-sta
 Drop `cargo-ward` into any Rust repository with native GitHub Security tab integration:
 
 ```yaml
-- uses: klarionsh/cargo-ward@v0.8.2 # x-release-please-version
+- uses: klarionsh/cargo-ward@v0.8.3 # x-release-please-version
   with:
     path: '.'
     fail-on: 'high'

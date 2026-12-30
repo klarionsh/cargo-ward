@@ -1801,7 +1801,7 @@ impl RuleId {
             Self::WeakTlsProtocolVersion => "Deprecated TLS 1.0 / 1.1 protocol version permitted",
             Self::UninitializedMemoryUb => "Use of uninitialized memory (`mem::uninitialized` / unverified `assume_init`)",
             Self::CStringUseAfterFree => "Immediate use-after-free via `CString::new(...).as_ptr()` temporary drop",
-            Self::FfiUncaughtPanicUb => "Uncaught Rust panic across `extern \"C\"` FFI boundary (undefined behavior)",
+            Self::FfiUncaughtPanicUb => "Uncaught Rust panic across `extern \"C\"` FFI boundary (process abort on Rust 1.81+ / pre-1.81 UB)",
             Self::MutableStaticGlobalUb => "Mutable global `static mut` risks data races and undefined behavior",
             Self::UncheckedZeroCopyDeser => "Unchecked zero-copy deserialization (`rkyv` unchecked) causes UB on untrusted bytes",
             Self::DecompressionBomb => "Unbounded decompression (`read_to_end`) without `.take()` limit risks OOM bomb",
