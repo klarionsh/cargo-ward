@@ -604,7 +604,7 @@ reason = "corporate strict SQL allowlist"
 }
 
 #[test]
-fn cli_show_proofs_and_ed25519_certificate_issue_verify_and_tamper_detection() {
+fn cli_show_proofs_and_ecdsa_p384_certificate_issue_verify_and_tamper_detection() {
     let dir = TempDir::new().unwrap();
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).unwrap();
@@ -643,17 +643,18 @@ fn cli_show_proofs_and_ed25519_certificate_issue_verify_and_tamper_detection() {
     assert!(stdout.contains("VERIFIED CLEAN"));
     assert!(cert_path.exists());
 
-    // Verify authentic Ed25519 certificate
+    // Verify authentic ECDSA P-384 certificate
     let verify_ok = Command::new(bin)
         .args(["--verify-cert", cert_path.to_str().unwrap()])
         .output()
         .unwrap();
     assert_eq!(verify_ok.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&verify_ok.stdout).contains("VERIFIED [Ed25519]"));
+    assert!(String::from_utf8_lossy(&verify_ok.stdout).contains("VERIFIED [ECDSA-P384]"));
 
-    // Tamper with certificate payload and confirm Ed25519 verification fails
+    // Tamper with certificate payload and confirm ECDSA P-384 verification fails
     let mut cert_json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&cert_path).unwrap()).unwrap();
+    assert_eq!(cert_json["payload"]["schema"], "cargo-ward.proof.v2");
     cert_json["payload"]["proved_safe_count"] = serde_json::json!(9999);
     let tampered_path = dir.path().join("tampered-cert.json");
     std::fs::write(&tampered_path, serde_json::to_string_pretty(&cert_json).unwrap()).unwrap();
@@ -663,7 +664,7 @@ fn cli_show_proofs_and_ed25519_certificate_issue_verify_and_tamper_detection() {
         .output()
         .unwrap();
     assert_eq!(verify_fail.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&verify_fail.stderr).contains("FAILED [Ed25519]"));
+    assert!(String::from_utf8_lossy(&verify_fail.stderr).contains("FAILED [ECDSA-P384]"));
 }
 
 #[test]

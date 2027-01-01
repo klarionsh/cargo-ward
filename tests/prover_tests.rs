@@ -173,8 +173,11 @@ fn proves_timing_side_channel_remote_panic_unsafe_and_route_auth_dominance() {
     assert!(rep.findings.iter().any(|f| f.rule == RuleId::MissingRouteAuth && f.function.contains("admin_delete_unguarded")));
     assert!(!rep.findings.iter().any(|f| f.rule == RuleId::MissingRouteAuth && f.function.contains("admin_delete_guarded")));
 
-    // Certificate sign + verify + tamper detection
+    // Certificate sign + verify + tamper detection (ECDSA P-384)
     let mut cert = issue_certificate(&prog, &rep);
+    assert_eq!(cert.payload.schema, "cargo-ward.proof.v2");
+    assert_eq!(cert.public_key_hex.len(), 98); // 49-byte compressed SEC1 P-384 pubkey
+    assert_eq!(cert.signature_hex.len(), 192); // 96-byte P-384 ECDSA signature
     assert!(verify_certificate(&cert).is_ok());
     cert.payload.proved_unsafe_count = 0;
     assert!(verify_certificate(&cert).is_err());
@@ -183,6 +186,64 @@ fn proves_timing_side_channel_remote_panic_unsafe_and_route_auth_dominance() {
     let sarif = to_sarif(&rep, std::path::Path::new("."));
     assert_eq!(sarif["version"], "2.1.0");
     assert!(!sarif["runs"][0]["results"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn cstr_from_ptr_respects_lazy_bool_then_null_guard_and_flags_eager_then_some() {
+    let code = r#"
+        use std::ffi::{c_char, CStr};
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn do_stuff_caught(input: *const c_char) {
+            let _bytes = if input.is_null() {
+                None
+            } else {
+                Some(unsafe { CStr::from_ptr(input) }.to_bytes())
+            };
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn do_stuff_then_lazy_safe(input: *const c_char) {
+            let _bytes = (!input.is_null()).then(|| unsafe { CStr::from_ptr(input) }.to_bytes());
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn do_stuff_then_conjunction_safe(a: *const c_char, b: *const c_char) {
+            let _pair = (!a.is_null() && !b.is_null()).then(|| unsafe {
+                (CStr::from_ptr(a).to_bytes(), CStr::from_ptr(b).to_bytes())
+            });
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn do_stuff_then_some_eager_vuln(input: *const c_char) {
+            let _bytes = (!input.is_null()).then_some(unsafe { CStr::from_ptr(input) }.to_bytes());
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn do_stuff_inverted_then_vuln(input: *const c_char) {
+            let _bytes = input.is_null().then(|| unsafe { CStr::from_ptr(input) }.to_bytes());
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn do_stuff_post_then_unguarded_vuln(input: *const c_char) {
+            let _ = (!input.is_null()).then(|| 1usize);
+            let _bad = unsafe { CStr::from_ptr(input) }.to_bytes();
+        }
+    "#;
+    let (_prog, rep) = analyze_snippet(code);
+    let cstr_fns: Vec<&str> = rep
+        .findings
+        .iter()
+        .filter(|f| f.rule == RuleId::CStrFromPtrUnboundedOrNullUb)
+        .map(|f| f.function.as_str())
+        .collect();
+
+    assert!(!cstr_fns.iter().any(|f| f.contains("do_stuff_caught")), "if-guard FP: {cstr_fns:?}");
+    assert!(!cstr_fns.iter().any(|f| f.contains("do_stuff_then_lazy_safe")), "lazy .then() FP: {cstr_fns:?}");
+    assert!(!cstr_fns.iter().any(|f| f.contains("do_stuff_then_conjunction_safe")), "conjunction .then() FP: {cstr_fns:?}");
+    assert!(cstr_fns.iter().any(|f| f.contains("do_stuff_then_some_eager_vuln")), "eager .then_some() MUST flag: {cstr_fns:?}");
+    assert!(cstr_fns.iter().any(|f| f.contains("do_stuff_inverted_then_vuln")), "inverted is_null().then() MUST flag: {cstr_fns:?}");
+    assert!(cstr_fns.iter().any(|f| f.contains("do_stuff_post_then_unguarded_vuln")), "post-.then() unguarded call MUST flag: {cstr_fns:?}");
 }
 
 #[test]

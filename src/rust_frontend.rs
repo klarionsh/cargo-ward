@@ -9809,6 +9809,18 @@ impl<'a> CfgBuilder<'a> {
         } else {
             Vec::new()
         };
+        // Lazy `bool::then(|| ...)` non-null pointer guard:
+        // `(!input.is_null()).then(|| unsafe { CStr::from_ptr(input) }.to_bytes())`
+        // ONLY applies to lazy `.then(closure)` (never eager `.then_some(val)` and never un-negated
+        // `input.is_null().then(|| ...)`), and is strictly scoped to the closure body.
+        let then_nonnull_vars = if method == "then"
+            && emc.args.len() == 1
+            && matches!(peel_parens_refs(&emc.args[0]), Expr::Closure(_))
+        {
+            extract_then_nonnull_ptrs(&emc.receiver)
+        } else {
+            Vec::new()
+        };
         if !checked_sub_guard_vars.is_empty() {
             let map_bid = self.new_block();
             let cont_bid = self.new_block();
@@ -9827,6 +9839,29 @@ impl<'a> CfgBuilder<'a> {
             let m_end = self.lower_expr(map_bid, &emc.args[0]);
             if !self.blocks[m_end].terminates {
                 self.add_edge(m_end, cont_bid, EdgeKind::Unconditional);
+            }
+            cur = cont_bid;
+        } else if !then_nonnull_vars.is_empty() {
+            let then_bid = self.new_block();
+            let cont_bid = self.new_block();
+            let saved_nonnull = self.checked_nonnull_ptrs.clone();
+            let mut facts = Vec::with_capacity(then_nonnull_vars.len());
+            for v in then_nonnull_vars {
+                self.checked_nonnull_ptrs.insert(v.clone());
+                facts.push(GuardFact {
+                    target_var: Some(v),
+                    sanitizes: TaintMask::UNSAFE_MEM,
+                    establishes_auth: false,
+                    establishes_csrf: false,
+                    reason: "dominating `(!ptr.is_null()).then(...)` lazy null check".into(),
+                });
+            }
+            self.add_edge(cur, then_bid, EdgeKind::RefineTrue(facts));
+            self.add_edge(cur, cont_bid, EdgeKind::Unconditional);
+            let t_end = self.lower_expr(then_bid, &emc.args[0]);
+            self.checked_nonnull_ptrs = saved_nonnull;
+            if !self.blocks[t_end].terminates {
+                self.add_edge(t_end, cont_bid, EdgeKind::Unconditional);
             }
             cur = cont_bid;
         } else {
@@ -20954,6 +20989,57 @@ fn expr_is_c_allocator_call(expr: &Expr) -> bool {
             | "calloc"
             | "strdup"
     )
+}
+
+/// Extract pointer identifiers guaranteed non-null when `expr` evaluates to `true`
+/// (e.g. `(!input.is_null())`, `(!a.is_null() && !b.is_null())`, `(input != std::ptr::null())`).
+/// Used for lazy `bool::then(|| ...)` combinators; intentionally does NOT match un-negated
+/// `input.is_null()` or eager `bool::then_some(...)`.
+fn extract_then_nonnull_ptrs(expr: &Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_then_nonnull_ptrs(expr, &mut out);
+    out
+}
+
+fn collect_then_nonnull_ptrs(expr: &Expr, out: &mut Vec<String>) {
+    match peel_parens_refs(expr) {
+        Expr::Binary(eb) if matches!(eb.op, BinOp::And(_)) => {
+            collect_then_nonnull_ptrs(&eb.left, out);
+            collect_then_nonnull_ptrs(&eb.right, out);
+        }
+        Expr::Unary(eu) if matches!(eu.op, syn::UnOp::Not(_)) => {
+            if let Expr::MethodCall(mc) = peel_parens_refs(&eu.expr) {
+                if mc.method == "is_null" && mc.args.is_empty() {
+                    if let Some(id) = expr_single_ident(peel_casts_and_parens(&mc.receiver)) {
+                        if !out.contains(&id) {
+                            out.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        Expr::Binary(eb) if matches!(eb.op, BinOp::Ne(_)) => {
+            let lhs_l = compact_expr_snippet(&eb.left).to_ascii_lowercase();
+            let rhs_l = compact_expr_snippet(&eb.right).to_ascii_lowercase();
+            let is_null_side = |s: &str| {
+                s.contains("ptr::null(") || s.contains("ptr::null_mut(") || s.starts_with("0 as *")
+            };
+            if is_null_side(&rhs_l) {
+                if let Some(id) = expr_single_ident(peel_casts_and_parens(&eb.left)) {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            } else if is_null_side(&lhs_l) {
+                if let Some(id) = expr_single_ident(peel_casts_and_parens(&eb.right)) {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn expr_is_nullable_c_str_call(expr: &Expr) -> bool {

@@ -53,7 +53,7 @@
 - **Zero build & zero execution:** parses Rust source files directly in parallel without `cargo build` or nightly toolchains
 - **100% offline & deterministic:** zero network calls, zero LLM tokens, identical proof output on every run
 - **320 built-in CWE rules & 5,732 concrete matchers:** covering SQLi, SeaORM, Redis, MongoDB, Kafka, SSTI, SSRF, XSS, unsafe/FFI/atomics soundness, Tokio async DoS, Rustls/RustCrypto/Web3 crypto, Wasmtime/eBPF/embedded, K8s/AWS/gRPC/GraphQL, AI/MCP agents, `.mcp.json` configs and Cargo supply chain
-- **PR-ready CI workflows:** `--diff main` git-diff mode, line-shift-resilient `--baseline`, native GitHub Code Scanning `--format sarif` (SARIF 2.1.0), `--explain <RULE|CWE>`, `--format terminal|json|markdown|github` and Ed25519 Merkle proof certificates
+- **PR-ready CI workflows:** `--diff main` git-diff mode, line-shift-resilient `--baseline`, native GitHub Code Scanning `--format sarif` (SARIF 2.1.0), `--explain <RULE|CWE>`, `--format terminal|json|markdown|github` and ECDSA P-384 Merkle proof certificates
 - **Static-to-runtime bridge:** exports discovered Axum and Actix routes directly into a fail-open Observe-mode [Klarion Guard](https://klarion.sh) policy
 
 ---
@@ -108,7 +108,7 @@ cargo ward --rules ./security/company-rules.json
 # Verify a specific directory and display mathematically proved-safe invariants
 cargo ward ./crates --show-proofs
 
-# Issue and verify an Ed25519 Merkle proof certificate
+# Issue and verify an ECDSA P-384 Merkle proof certificate
 cargo ward --cert ward.cert.json
 cargo ward --verify-cert ward.cert.json
 

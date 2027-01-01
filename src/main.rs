@@ -78,11 +78,11 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     sarif: Option<PathBuf>,
 
-    /// Write an Ed25519-signed proof certificate binding workspace hashes and verification counts
+    /// Write an ECDSA P-384 signed proof certificate binding workspace hashes and verification counts
     #[arg(long, value_name = "FILE")]
     cert: Option<PathBuf>,
 
-    /// Verify an existing Ed25519 proof certificate and exit
+    /// Verify an existing ECDSA P-384 proof certificate and exit
     #[arg(long, value_name = "FILE")]
     verify_cert: Option<PathBuf>,
 
@@ -285,9 +285,10 @@ fn main() -> ExitCode {
         };
         match verify_certificate(&cert) {
             Ok(()) => {
+                let merkle_prefix: String = cert.payload.workspace_merkle_root.chars().take(16).collect();
                 println!(
-                    "VERIFIED [Ed25519] merkle={} files={} proved_safe={} proved_unsafe={}",
-                    &cert.payload.workspace_merkle_root[..16],
+                    "VERIFIED [ECDSA-P384] merkle={} files={} proved_safe={} proved_unsafe={}",
+                    merkle_prefix,
                     cert.payload.files_verified,
                     cert.payload.proved_safe_count,
                     cert.payload.proved_unsafe_count
@@ -295,7 +296,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             Err(e) => {
-                eprintln!("FAILED [Ed25519] {e}");
+                eprintln!("FAILED [ECDSA-P384] {e}");
                 return ExitCode::from(1);
             }
         }

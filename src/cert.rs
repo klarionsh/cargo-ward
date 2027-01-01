@@ -1,9 +1,12 @@
-//! Tamper-evident Ed25519 verification proof certificates binding workspace file Merkle roots
+//! Tamper-evident ECDSA P-384 verification proof certificates binding workspace file Merkle roots
 //! to proved safety counts and findings.
 
 use crate::ir::ProgramIr;
 use crate::prover::VerificationReport;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use p384::ecdsa::{
+    signature::{Signer, Verifier},
+    Signature, SigningKey, VerifyingKey,
+};
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -45,15 +48,15 @@ pub fn issue_certificate(
     program: &ProgramIr,
     report: &VerificationReport,
 ) -> SignedProofCertificate {
-    let signing_key = SigningKey::generate(&mut OsRng);
-    let verifying_key = signing_key.verifying_key();
+    let signing_key = SigningKey::random(&mut OsRng);
+    let verifying_key = VerifyingKey::from(&signing_key);
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
     let payload = ProofCertificatePayload {
-        schema: "cargo-ward.proof.v1".into(),
+        schema: "cargo-ward.proof.v2".into(),
         tool: report.tool.clone(),
         version: report.version.clone(),
         issued_at_unix: now_unix,
@@ -66,30 +69,29 @@ pub fn issue_certificate(
     };
 
     let canonical = serde_json::to_vec(&payload).expect("certificate payload serializes");
-    let sig = signing_key.sign(&canonical);
+    let sig: Signature = signing_key.sign(&canonical);
 
     SignedProofCertificate {
         payload,
-        public_key_hex: hex::encode(verifying_key.to_bytes()),
+        public_key_hex: hex::encode(verifying_key.to_encoded_point(true).as_bytes()),
         signature_hex: hex::encode(sig.to_bytes()),
     }
 }
 
 pub fn verify_certificate(cert: &SignedProofCertificate) -> Result<(), String> {
-    let pk_bytes = hex::decode(&cert.public_key_hex).map_err(|e| format!("invalid pubkey hex: {e}"))?;
-    let pk_arr: [u8; 32] = pk_bytes
-        .try_into()
-        .map_err(|_| "public key must be 32 bytes".to_string())?;
-    let vk = VerifyingKey::from_bytes(&pk_arr).map_err(|e| format!("invalid Ed25519 key: {e}"))?;
+    let pk_bytes =
+        hex::decode(&cert.public_key_hex).map_err(|e| format!("invalid pubkey hex: {e}"))?;
+    let vk = VerifyingKey::from_sec1_bytes(&pk_bytes)
+        .map_err(|e| format!("invalid ECDSA P-384 SEC1 public key: {e}"))?;
 
-    let sig_bytes = hex::decode(&cert.signature_hex).map_err(|e| format!("invalid sig hex: {e}"))?;
-    let sig_arr: [u8; 64] = sig_bytes
-        .try_into()
-        .map_err(|_| "signature must be 64 bytes".to_string())?;
-    let sig = Signature::from_bytes(&sig_arr);
+    let sig_bytes =
+        hex::decode(&cert.signature_hex).map_err(|e| format!("invalid sig hex: {e}"))?;
+    let sig = Signature::from_slice(&sig_bytes)
+        .map_err(|e| format!("invalid ECDSA P-384 signature: {e}"))?;
 
     let canonical =
         serde_json::to_vec(&cert.payload).map_err(|e| format!("payload serialize error: {e}"))?;
-    vk.verify(&canonical, &sig)
-        .map_err(|_| "Ed25519 signature verification failed (certificate tampered)".to_string())
+    vk.verify(&canonical, &sig).map_err(|_| {
+        "ECDSA P-384 signature verification failed (certificate tampered)".to_string()
+    })
 }
